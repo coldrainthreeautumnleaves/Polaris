@@ -425,6 +425,18 @@ button:disabled {
   letter-spacing: -0.01em;
 }
 
+.header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+}
+
+.export-notice {
+  margin-bottom: 12px;
+  word-break: break-all;
+}
+
 .panel-header p {
   margin: 6px 0 0;
   font-size: 12.5px;
@@ -664,6 +676,38 @@ button:disabled {
 .chat-panel {
   padding: 0;
   overflow: hidden;
+}
+
+.chat-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  background: #ffffff;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: 0 4px 14px rgba(24, 32, 64, 0.03);
+}
+
+.chat-task-select {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
+}
+
+.chat-task-select select {
+  flex: 1;
+  min-width: 0;
+  max-width: 620px;
+  padding: 7px 9px;
+  color: #3e4764;
+  font-size: 12px;
+  background: #fbfcff;
+  border: 1px solid #d7dcec;
+  border-radius: 8px;
 }
 
 .chat-stream {

@@ -258,6 +258,51 @@ pub fn delete_memory(state: tauri::State<'_, AppState>, id: String) -> Result<bo
     delete_memory_row(&conn, &id)
 }
 
+pub fn export_memories_to(
+    conn: &Connection,
+    directory: &std::path::Path,
+) -> Result<(String, usize), String> {
+    let sql = format!("SELECT {MEMORY_COLUMNS} FROM memories ORDER BY updated_at DESC");
+    let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
+    let rows = stmt.query_map([], map_memory).map_err(|e| e.to_string())?;
+    let memories = rows
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(directory).map_err(|e| format!("创建导出目录失败：{e}"))?;
+    let filename = format!("memories-{}.json", Utc::now().format("%Y%m%d-%H%M%S"));
+    let path = directory.join(filename);
+    let payload = serde_json::json!({
+        "exportedAt": now(),
+        "schema": "desktop-agent-platform/memories-v1",
+        "count": memories.len(),
+        "memories": memories,
+    });
+    let pretty = serde_json::to_string_pretty(&payload).map_err(|e| e.to_string())?;
+    std::fs::write(&path, pretty).map_err(|e| format!("写入导出文件失败：{e}"))?;
+    Ok((path.to_string_lossy().into_owned(), memories.len()))
+}
+
+#[tauri::command]
+pub fn export_memories(state: tauri::State<'_, AppState>) -> Result<String, String> {
+    let conn = lock_db(&state)?;
+    let directory = state
+        .db_path
+        .parent()
+        .map(|parent| parent.join("exports"))
+        .unwrap_or_else(|| std::path::PathBuf::from("exports"));
+    let (path, count) = export_memories_to(&conn, &directory)?;
+    let _ = crate::audit::append_audit(
+        &conn,
+        None,
+        "user",
+        "memory.export",
+        Some("L1"),
+        Some("allowed"),
+        Some(&serde_json::json!({"path": path, "count": count})),
+    );
+    Ok(path)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -319,5 +364,19 @@ mod tests {
     fn rejects_empty_memory() {
         let conn = test_conn();
         assert!(insert_memory(&conn, input("   ")).is_err());
+    }
+
+    #[test]
+    fn exports_memories_to_json_file() {
+        let conn = test_conn();
+        let created = insert_memory(&conn, input("需要导出的记忆")).unwrap();
+        let directory = tempfile::tempdir().unwrap();
+        let (path, count) = export_memories_to(&conn, directory.path()).unwrap();
+        assert_eq!(count, 1);
+        let text = std::fs::read_to_string(path).unwrap();
+        let value: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(value["count"], 1);
+        assert_eq!(value["memories"][0]["id"], created.id);
+        assert_eq!(value["memories"][0]["content"], "需要导出的记忆");
     }
 }

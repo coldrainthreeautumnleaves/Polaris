@@ -244,6 +244,15 @@ function ChatPage({
   const [error, setError] = useState<string | null>(null);
   const [loadingHistory, setLoadingHistory] = useState(true);
   const [modelReady, setModelReady] = useState<boolean | null>(null);
+  const [tasks, setTasks] = useState<TaskSummary[]>([]);
+
+  const refreshTasks = useCallback(async () => {
+    try {
+      setTasks(await invoke<TaskSummary[]>("list_tasks", { limit: 30 }));
+    } catch {
+      // 任务列表刷新失败不影响当前对话
+    }
+  }, []);
 
   useEffect(() => {
     let alive = true;
@@ -259,9 +268,11 @@ function ChatPage({
         if (alive) setModelReady(false);
       }
       try {
-        const tasks = await invoke<TaskSummary[]>("list_tasks", { limit: 1 });
-        if (tasks.length > 0) {
-          const state = await invoke<AgentView>("agent_get_state", { taskId: tasks[0].id });
+        const list = await invoke<TaskSummary[]>("list_tasks", { limit: 30 });
+        if (!alive) return;
+        setTasks(list);
+        if (list.length > 0) {
+          const state = await invoke<AgentView>("agent_get_state", { taskId: list[0].id });
           if (alive && state.messages.length > 0) setView(state);
         }
       } catch {
@@ -276,6 +287,38 @@ function ChatPage({
 
   const pendingCount = view?.pending.length ?? 0;
 
+  const openTask = async (taskId: string) => {
+    if (!taskId || taskId === view?.taskId) return;
+    if (
+      pendingCount > 0 &&
+      !window.confirm("当前任务还有待批准的工具调用；切换后它们会保留，可稍后回来处理。继续切换？")
+    ) {
+      return;
+    }
+    setLoadingHistory(true);
+    setError(null);
+    try {
+      setView(await invoke<AgentView>("agent_get_state", { taskId }));
+      setDraft("");
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setLoadingHistory(false);
+    }
+  };
+
+  const newChat = () => {
+    if (
+      pendingCount > 0 &&
+      !window.confirm("当前任务还有待批准的工具调用；新开对话后它们会保留在旧任务里。继续？")
+    ) {
+      return;
+    }
+    setView(null);
+    setDraft("");
+    setError(null);
+  };
+
   const submit = async (event?: FormEvent) => {
     event?.preventDefault();
     const text = draft.trim();
@@ -289,7 +332,7 @@ function ChatPage({
       });
       setView(next);
       setDraft("");
-      await refreshOverview();
+      await Promise.all([refreshOverview(), refreshTasks()]);
     } catch (err) {
       setError(errorText(err));
     } finally {
@@ -308,7 +351,7 @@ function ChatPage({
         approve,
       });
       setView(next);
-      await refreshOverview();
+      await Promise.all([refreshOverview(), refreshTasks()]);
     } catch (err) {
       setError(errorText(err));
     } finally {
@@ -371,6 +414,28 @@ function ChatPage({
           填写 Base URL、聊天模型与 API Key（存 Windows 凭据管理器）。
         </Notice>
       ) : null}
+
+      <div className="chat-toolbar">
+        <label className="chat-task-select">
+          <span className="small muted">任务历史</span>
+          <select
+            value={view?.taskId ?? ""}
+            onChange={(event) => void openTask(event.target.value)}
+            aria-label="选择历史任务"
+          >
+            <option value="">新对话（尚未发送）</option>
+            {tasks.map((task) => (
+              <option key={task.id} value={task.id}>
+                {task.status === "done" ? "✓ " : "● "}
+                {task.title.length > 44 ? `${task.title.slice(0, 44)}…` : task.title} · {formatDate(task.updatedAt)}
+              </option>
+            ))}
+          </select>
+        </label>
+        <button className="button button-small" type="button" onClick={newChat}>
+          新对话
+        </button>
+      </div>
 
       <section className="panel chat-panel">
         <div className="chat-stream" aria-live="polite">
@@ -552,6 +617,7 @@ function MemoryPage({ refreshOverview }: { refreshOverview: () => Promise<void> 
   const [error, setError] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editContent, setEditContent] = useState("");
+  const [exportNotice, setExportNotice] = useState<string | null>(null);
 
   const load = useCallback(async (q = "") => {
     setLoading(true);
@@ -628,6 +694,15 @@ function MemoryPage({ refreshOverview }: { refreshOverview: () => Promise<void> 
     }
   };
 
+  const exportMemories = async () => {
+    setError(null);
+    try {
+      setExportNotice(await invoke<string>("export_memories"));
+    } catch (err) {
+      setError(errorText(err));
+    }
+  };
+
   return (
     <div className="page-stack">
       <section className="panel">
@@ -637,8 +712,18 @@ function MemoryPage({ refreshOverview }: { refreshOverview: () => Promise<void> 
             <h2>长期记忆</h2>
             <p className="muted">写入本地 SQLite；FTS5 失效时自动回退到 LIKE 子串搜索。</p>
           </div>
-          <Tag tone="accent">FTS5</Tag>
+          <div className="header-actions">
+            <Tag tone="accent">FTS5</Tag>
+            <button className="button button-small" type="button" onClick={() => void exportMemories()}>
+              导出记忆
+            </button>
+          </div>
         </div>
+        {exportNotice ? (
+          <div className="export-notice">
+            <Notice tone="ok">已导出到：<span className="mono">{exportNotice}</span></Notice>
+          </div>
+        ) : null}
         <form className="form-grid" onSubmit={add}>
           <textarea
             className="span-2"

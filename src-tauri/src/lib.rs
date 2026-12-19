@@ -82,6 +82,7 @@ pub fn run() {
             memory::create_memory,
             memory::update_memory,
             memory::delete_memory,
+            memory::export_memories,
             embeddings::search_memories,
             knowledge::list_documents,
             knowledge::add_document,

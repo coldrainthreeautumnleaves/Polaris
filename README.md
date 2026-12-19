@@ -33,6 +33,15 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
   terminal or model chat capability. Terminal runs, model tool requests,
   approve/deny decisions, tool results and capability edits append to the
   `audit_log`; recent entries are shown in Settings.
+- **Task history + new chat**: the chat toolbar lists recent tasks with their
+  status/updated time; select one to restore its persisted agent state or start
+  a new conversation. Pending tool approvals stay with their task.
+- **Memory export**: “导出记忆” writes a timestamped JSON export
+  (`memories-*.json`, marked `desktop-agent-platform/memories-v1`) under the app
+  data `exports/` directory and shows the path.
+- **Tauri command allowlist**: `build.rs` declares `AppManifest::commands` for
+  every application command, and the main-window capability lists only the
+  generated `allow-*` permissions it needs (verified in sync with the handler).
 - **Vector retrieval (v1.0 main feature)**: save an OpenAI-compatible Base URL,
   chat model, embedding model, and API key in Settings; the key is stored in
   Windows Credential Manager (never returned to the frontend). “重建向量索引”
