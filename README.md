@@ -114,7 +114,9 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
 - **Frameless window chrome**: the Tauri window runs with
   `decorations: false`; the app draws its own slim title bar (drag region via
   `data-tauri-drag-region`) with self-drawn **minimize / maximize-restore /
-  close** buttons. It requests only the matching `core:window:*` permissions
+  close** buttons. The bar's background blends into the sidebar/canvas split
+  instead of forming a separate grey strip, and the app name appears once in
+  the sidebar brand. It requests only the matching `core:window:*` permissions
   (`minimize`, `toggle-maximize`, `close`, `is-maximized`, `start-dragging`).
 
 ## Not connected yet

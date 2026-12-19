@@ -2576,11 +2576,8 @@ function WindowChrome() {
   };
 
   return (
-    <header className="window-chrome" data-tauri-drag-region>
-      <div className="window-chrome-title" data-tauri-drag-region>
-        <span className="window-chrome-dot" aria-hidden="true" />
-        桌面 Agent 平台
-      </div>
+    <header className="window-chrome" data-tauri-drag-region aria-label="桌面 Agent 平台窗口标题栏">
+      <div className="window-chrome-drag" data-tauri-drag-region />
       <div className="window-controls">
         <button
           type="button"
