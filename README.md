@@ -14,7 +14,9 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
 - **System-level terminal** via `portable-pty` / Windows ConPTY:
   Windows PowerShell, PowerShell 7, `cmd`; output capture, exit code, timeout,
   cancellation, process-tree cleanup. This is a real OS process, not a Web
-  terminal simulator.
+  terminal simulator. Agent terminal calls validate `cwd` inside the task
+  workspace and default to it when omitted; an approved shell command can still
+  access absolute paths, so user approval remains the boundary there.
 - **Long-term memory** in local SQLite:
   add / edit / delete / search; FTS5 `trigram` index for Chinese substring
   queries; LIKE fallback for queries shorter than 3 characters. The tokenizer
