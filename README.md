@@ -1,0 +1,89 @@
+# Desktop Agent Platform
+
+**Working repository name only — the product has no name yet.**
+
+Early development of **v1.0 (记忆与知识库)**: a native Windows desktop agent
+with a visual interface, a real system-level terminal, local memory/knowledge
+base, and an OpenAI-compatible model adapter (BYOK) in progress.
+
+> Plan: [桌面Agent平台-计划书](../桌面Agent平台-计划书/README.md) (local)
+> · Current version plan: [04-版本开发路线](../桌面Agent平台-计划书/04-版本开发路线.md)
+> · Status: **v1.0 in progress — not released**
+
+## Current slice (what actually works)
+
+- **System-level terminal** via `portable-pty` / Windows ConPTY:
+  Windows PowerShell, PowerShell 7, `cmd`; output capture, exit code, timeout,
+  cancellation, process-tree cleanup. This is a real OS process, not a Web
+  terminal simulator.
+- **Long-term memory** in local SQLite:
+  add / edit / delete / search; FTS5 index; LIKE fallback for Chinese substring
+  queries while the tokenizer benchmark is pending.
+- **Knowledge base** in local SQLite:
+  paste text → chunk → FTS5 search → show source document; delete cascades to
+  chunks and index.
+- **Task checkpoints** (basic): tasks and state snapshots stored in SQLite.
+- **Capability center v1**: shows only capabilities with a working backend
+  entry point.
+- **Visual shell**: dialog + execution process layout, memory manager,
+  knowledge base, terminal, capabilities, settings/status.
+
+## Not connected yet
+
+- Embedding / vector retrieval (part of the v1.0 main feature)
+- Model chat loop (BYOK, OpenAI-compatible) and agent tool loop
+- Context budget / compaction UI / automatic memory extraction
+- Auto-update, v1.0 installers / signing
+- MCP, Skill packs, image/video generation, small games (v2.0 / v3.0)
+- WSL terminal (later v1.x small version)
+- USB / wireless (later)
+
+## Prerequisites (Windows 11 x64)
+
+- Node.js + pnpm
+- Rust stable MSVC toolchain (`rustup default stable-x86_64-pc-windows-msvc`)
+- Microsoft C++ Build Tools (Desktop development with C++)
+- WebView2 Runtime (normally already present on Windows 11)
+
+## Develop
+
+```powershell
+pnpm install
+pnpm tauri dev
+```
+
+Checks:
+
+```powershell
+pnpm typecheck
+pnpm build
+cd src-tauri
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo test
+```
+
+## Layout
+
+```text
+src/                 React + TypeScript UI
+src-tauri/           Tauri 2 Rust host
+  src/db.rs          SQLite schema / migrations
+  src/memory.rs      long-term memory CRUD + search
+  src/knowledge.rs   documents, chunks, search
+  src/terminal.rs    ConPTY terminal core
+  src/tasks.rs       tasks + checkpoints
+  src/capabilities.rs current runtime capability list
+```
+
+## Safety / scope rules
+
+- The model is not authoritative for permissions; the permission layer stays
+  local (this first slice only has direct panel actions).
+- Never commit secrets or local databases.
+- Capability list shows runtime facts only — not promises.
+- No telemetry by default.
+
+## License
+
+MIT — see [LICENSE](./LICENSE). Copyright (c) 2026 The Project Contributors.

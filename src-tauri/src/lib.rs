@@ -1,0 +1,86 @@
+mod capabilities;
+mod db;
+mod knowledge;
+mod memory;
+mod tasks;
+mod terminal;
+
+use rusqlite::Connection;
+use serde::Serialize;
+use std::path::PathBuf;
+use std::sync::Mutex;
+use tauri::{Manager, State};
+
+pub struct AppState {
+    pub db: Mutex<Connection>,
+    pub db_path: PathBuf,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AppOverview {
+    version: String,
+    db_path: String,
+    memory_count: i64,
+    document_count: i64,
+    task_count: i64,
+    default_cwd: String,
+}
+
+#[tauri::command]
+fn get_overview(state: State<'_, AppState>) -> Result<AppOverview, String> {
+    let conn = state
+        .db
+        .lock()
+        .map_err(|_| "数据库状态已损坏（锁被污染）".to_string())?;
+    let count = |sql: &str| -> Result<i64, String> {
+        conn.query_row(sql, [], |row| row.get(0))
+            .map_err(|e| e.to_string())
+    };
+    let default_cwd = std::env::var("USERPROFILE").unwrap_or_else(|_| ".".into());
+    Ok(AppOverview {
+        version: env!("CARGO_PKG_VERSION").to_string(),
+        db_path: state.db_path.to_string_lossy().into_owned(),
+        memory_count: count("SELECT count(*) FROM memories WHERE status = 'active'")?,
+        document_count: count("SELECT count(*) FROM documents")?,
+        task_count: count("SELECT count(*) FROM tasks")?,
+        default_cwd,
+    })
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .setup(|app| {
+            let data_dir = app.path().app_data_dir()?;
+            let db_path = data_dir.join("agent.db");
+            let conn = db::open_database(&db_path)?;
+            app.manage(AppState {
+                db: Mutex::new(conn),
+                db_path,
+            });
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            get_overview,
+            capabilities::list_capabilities,
+            memory::list_memories,
+            memory::create_memory,
+            memory::update_memory,
+            memory::delete_memory,
+            memory::search_memories,
+            knowledge::list_documents,
+            knowledge::add_document,
+            knowledge::delete_document,
+            knowledge::search_knowledge,
+            tasks::list_tasks,
+            tasks::create_task,
+            tasks::update_task_status,
+            tasks::save_task_checkpoint,
+            tasks::list_task_checkpoints,
+            terminal::list_shells,
+            terminal::run_terminal_command,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running desk agent platform");
+}

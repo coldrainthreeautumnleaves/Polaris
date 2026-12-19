@@ -1,0 +1,1054 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { FormEvent, ReactNode } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import "./App.css";
+
+type Page = "chat" | "memory" | "knowledge" | "terminal" | "capabilities" | "settings";
+
+type Overview = {
+  version: string;
+  dbPath: string;
+  memoryCount: number;
+  documentCount: number;
+  taskCount: number;
+  defaultCwd: string;
+};
+
+type Memory = {
+  id: string;
+  kind: string;
+  scope: string;
+  content: string;
+  sourceType: string;
+  sourceId: string | null;
+  importance: number;
+  confidence: number;
+  createdAt: string;
+  updatedAt: string;
+  expiresAt: string | null;
+  status: string;
+  supersedesId: string | null;
+};
+
+type DocumentSummary = {
+  id: string;
+  title: string;
+  chunkCount: number;
+  createdAt: string;
+  updatedAt: string;
+};
+
+type KnowledgeHit = {
+  chunkId: string;
+  documentId: string;
+  title: string;
+  content: string;
+};
+
+type Capability = {
+  id: string;
+  name: string;
+  description: string;
+  kind: string;
+  risk: string;
+  permissions: string[];
+  available: boolean;
+};
+
+type TerminalResult = {
+  output: string;
+  exitCode: number | null;
+  timedOut: boolean;
+  durationMs: number;
+};
+
+type ShellInfo = {
+  id: string;
+  label: string;
+  available: boolean;
+};
+
+type ChatMessage = {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+  muted?: boolean;
+};
+
+type NavItem = {
+  id: Page;
+  label: string;
+  icon: string;
+  title: string;
+  subtitle: string;
+};
+
+const NAV: NavItem[] = [
+  { id: "chat", label: "对话框", icon: "◌", title: "对话框", subtitle: "交代任务、看执行过程、拿结果" },
+  { id: "memory", label: "记忆", icon: "◈", title: "记忆", subtitle: "v1.0 主功能 · 本地长期记忆与检索" },
+  { id: "knowledge", label: "知识库", icon: "▤", title: "知识库", subtitle: "导入资料、切块、检索、引用" },
+  { id: "terminal", label: "终端", icon: "⌘", title: "系统级终端", subtitle: "ConPTY · PowerShell / cmd · 本机真实进程" },
+  { id: "capabilities", label: "能力", icon: "✦", title: "能力中心", subtitle: "只显示当前真正可用的能力" },
+  { id: "settings", label: "设置", icon: "⚙", title: "设置与状态", subtitle: "本地数据、版本与开发进度" },
+];
+
+const KIND_LABEL: Record<string, string> = {
+  fact: "事实",
+  preference: "偏好",
+  decision: "决定",
+  episode: "事件",
+  other: "其他",
+};
+
+function errorText(error: unknown): string {
+  if (typeof error === "string") return error;
+  if (error instanceof Error) return error.message;
+  return JSON.stringify(error);
+}
+
+function formatDate(value: string): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  return date.toLocaleString("zh-CN", {
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+function stripAnsi(value: string): string {
+  // eslint-disable-next-line no-control-regex
+  return value.replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, "").replace(/\r\n/g, "\n");
+}
+
+function Notice({ tone = "info", children }: { tone?: "info" | "error" | "ok"; children: ReactNode }) {
+  return <div className={`notice notice-${tone}`}>{children}</div>;
+}
+
+function Empty({ title, children }: { title: string; children?: ReactNode }) {
+  return (
+    <div className="empty-state">
+      <div className="empty-mark">◌</div>
+      <strong>{title}</strong>
+      {children ? <p>{children}</p> : null}
+    </div>
+  );
+}
+
+function Tag({ children, tone = "neutral" }: { children: ReactNode; tone?: "neutral" | "accent" | "warn" | "ok" }) {
+  return <span className={`tag tag-${tone}`}>{children}</span>;
+}
+
+/* ------------------------------------------------------------------ */
+/* 对话框：当前只做任务记录；模型循环在后续开发接入                    */
+/* ------------------------------------------------------------------ */
+
+function ChatPage({
+  onGo,
+  refreshOverview,
+}: {
+  onGo: (page: Page) => void;
+  refreshOverview: () => Promise<void>;
+}) {
+  const [draft, setDraft] = useState("");
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [messages, setMessages] = useState<ChatMessage[]>([
+    {
+      id: "welcome",
+      role: "assistant",
+      content:
+        "v1.0“记忆与知识库”开发中。\n当前已接通的底座能力：系统级终端、长期记忆（FTS5 + LIKE 回退）、知识库。\n对话模型尚未接入——这里先记录任务并保存一个任务 checkpoint，不会假装已经执行。",
+    },
+  ]);
+
+  const submit = async (event?: FormEvent) => {
+    event?.preventDefault();
+    const text = draft.trim();
+    if (!text || sending) return;
+    setSending(true);
+    setError(null);
+    try {
+      const task = await invoke<{ id: string }>("create_task", {
+        input: { title: text.slice(0, 120), workingDir: null },
+      });
+      await invoke("save_task_checkpoint", {
+        taskId: task.id,
+        stateJson: {
+          goal: text,
+          stage: "recorded",
+          note: "v1.0 开发中：模型对话/工具循环尚未接入",
+        },
+      });
+      setMessages((current) => [
+        ...current,
+        { id: `u-${crypto.randomUUID()}`, role: "user", content: text },
+        {
+          id: `a-${crypto.randomUUID()}`,
+          role: "assistant",
+          muted: true,
+          content: `任务已记录（${task.id.slice(0, 8)}），已写入任务 checkpoint。\n模型对话与工具循环尚未接入；不会伪造模型回复。`,
+        },
+      ]);
+      setDraft("");
+      await refreshOverview();
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const statusCards: { title: string; state: "已接通" | "未接入" | "骨架"; text: string; target: Page }[] = [
+    { title: "系统级终端", state: "已接通", text: "ConPTY · PowerShell / cmd", target: "terminal" },
+    { title: "长期记忆", state: "已接通", text: "本地 SQLite + FTS5 检索", target: "memory" },
+    { title: "知识库", state: "已接通", text: "导入文本、切块、引用", target: "knowledge" },
+    { title: "模型对话循环", state: "未接入", text: "下一步开发：BYOK 模型 + Agent 工具循环", target: "settings" },
+  ];
+
+  return (
+    <div className="page-stack">
+      <section className="hero-card">
+        <div>
+          <span className="eyebrow">v1.0 主线 · 记忆与知识库</span>
+          <h2>先有一个能跑、能记住、能找到证据的桌面底座。</h2>
+          <p>
+            今天的能力清单以运行时为准：只有真正接通的功能才会出现在能力中心。现在可以运行系统级终端、
+            写入并检索长期记忆、导入知识库并检索出处。
+          </p>
+        </div>
+        <div className="hero-stamp" aria-hidden="true">
+          <span>v1</span>
+          <small>development</small>
+        </div>
+      </section>
+
+      <div className="status-grid">
+        {statusCards.map((card) => (
+          <button className="status-card" key={card.title} onClick={() => onGo(card.target)}>
+            <span id={`state-${card.title}`} className={`dot ${card.state === "已接通" ? "dot-on" : "dot-off"}`} />
+            <div className="status-card-body">
+              <div className="status-card-top">
+                <strong>{card.title}</strong>
+                <span className="small muted">{card.state}</span>
+              </div>
+              <span className="small muted">{card.text}</span>
+            </div>
+          </button>
+        ))}
+      </div>
+
+      <section className="panel chat-panel">
+        <div className="chat-stream" aria-live="polite">
+          {messages.map((message) => (
+            <div key={message.id} className={`bubble-row bubble-${message.role}`}>
+              <div className="bubble-avatar">{message.role === "user" ? "你" : "A"}</div>
+              <div className={`bubble ${message.muted ? "bubble-muted" : ""}`}>
+                {message.content.split("\n").map((line, index) => (
+                  <span key={index}>
+                    {line}
+                    {index < message.content.split("\n").length - 1 ? <br /> : null}
+                  </span>
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+        {error ? <Notice tone="error">{error}</Notice> : null}
+        <form className="composer" onSubmit={submit}>
+          <textarea
+            value={draft}
+            onChange={(event) => setDraft(event.target.value)}
+            onKeyDown={(event) => {
+              if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
+                void submit(event);
+              }
+            }}
+            placeholder="输入一个任务，例如：帮我记住——周报每周五下午提交……（模型循环尚未接入，当前会记录为任务）"
+            rows={3}
+          />
+          <div className="composer-row">
+            <span className="small muted">Ctrl / ⌘ + Enter 发送</span>
+            <button className="button button-primary" type="submit" disabled={sending || draft.trim().length === 0}>
+              {sending ? "记录中……" : "记录任务"}
+            </button>
+          </div>
+        </form>
+      </section>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* 记忆                                                                 */
+/* ------------------------------------------------------------------ */
+
+function MemoryPage({ refreshOverview }: { refreshOverview: () => Promise<void> }) {
+  const [memories, setMemories] = useState<Memory[]>([]);
+  const [content, setContent] = useState("");
+  const [kind, setKind] = useState("fact");
+  const [scope, setScope] = useState("global");
+  const [query, setQuery] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editContent, setEditContent] = useState("");
+
+  const load = useCallback(async (q = "") => {
+    setLoading(true);
+    setError(null);
+    try {
+      const rows = q.trim()
+        ? await invoke<Memory[]>("search_memories", { query: q.trim(), limit: 100 })
+        : await invoke<Memory[]>("list_memories");
+      setMemories(rows);
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const add = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!content.trim() || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await invoke<Memory>("create_memory", {
+        input: { content, kind, scope, importance: 0.6 },
+      });
+      setContent("");
+      await load(query);
+      await refreshOverview();
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const search = async (event: FormEvent) => {
+    event.preventDefault();
+    await load(query);
+  };
+
+  const remove = async (memory: Memory) => {
+    if (!window.confirm("删除这条记忆？该操作会立刻从检索中移除。")) return;
+    try {
+      await invoke("delete_memory", { id: memory.id });
+      await load(query);
+      await refreshOverview();
+    } catch (err) {
+      setError(errorText(err));
+    }
+  };
+
+  const startEdit = (memory: Memory) => {
+    setEditingId(memory.id);
+    setEditContent(memory.content);
+  };
+
+  const saveEdit = async (id: string) => {
+    if (!editContent.trim()) {
+      setError("记忆内容不能为空");
+      return;
+    }
+    try {
+      await invoke("update_memory", { id, patch: { content: editContent } });
+      setEditingId(null);
+      setEditContent("");
+      await load(query);
+      await refreshOverview();
+    } catch (err) {
+      setError(errorText(err));
+    }
+  };
+
+  return (
+    <div className="page-stack">
+      <section className="panel">
+        <div className="panel-header">
+          <div>
+            <span className="eyebrow">v1.0 主功能</span>
+            <h2>长期记忆</h2>
+            <p className="muted">写入本地 SQLite；FTS5 失效时自动回退到 LIKE 子串搜索。</p>
+          </div>
+          <Tag tone="accent">FTS5</Tag>
+        </div>
+        <form className="form-grid" onSubmit={add}>
+          <textarea
+            className="span-2"
+            rows={3}
+            value={content}
+            onChange={(event) => setContent(event.target.value)}
+            placeholder="写一条值得长期记住的事。例如：用户偏好——回答时优先给出结论。"
+          />
+          <label className="field">
+            <span>类型</span>
+            <select value={kind} onChange={(event) => setKind(event.target.value)}>
+              <option value="fact">事实</option>
+              <option value="preference">偏好</option>
+              <option value="decision">决定</option>
+              <option value="episode">事件</option>
+              <option value="other">其他</option>
+            </select>
+          </label>
+          <label className="field">
+            <span>作用域</span>
+            <input value={scope} onChange={(event) => setScope(event.target.value)} placeholder="global" />
+          </label>
+          <div className="form-actions span-2">
+            <span className="small muted">显式写入 · 可编辑 / 可删除</span>
+            <button className="button button-primary" type="submit" disabled={busy || !content.trim()}>
+              {busy ? "写入中……" : "添加记忆"}
+            </button>
+          </div>
+        </form>
+      </section>
+
+      {error ? <Notice tone="error">{error}</Notice> : null}
+
+      <section className="panel">
+        <form className="search-row" onSubmit={search}>
+          <input
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="搜索记忆：关键词或中文子串"
+            aria-label="搜索记忆"
+          />
+          <button className="button" type="submit">搜索</button>
+          {query ? (
+            <button
+              className="button button-ghost"
+              type="button"
+              onClick={() => {
+                setQuery("");
+                void load("");
+              }}
+            >
+              清空
+            </button>
+          ) : null}
+        </form>
+
+        {loading ? (
+          <div className="loading-line">正在读取本地记忆……</div>
+        ) : memories.length === 0 ? (
+          <Empty title={query ? "没有匹配的记忆" : "还没有记忆"}>
+            {query ? "换个关键词，或清空搜索查看全部。" : "在上方写第一条。记忆是底座能力，不依赖模型升级。"}
+          </Empty>
+        ) : (
+          <div className="card-list">
+            {memories.map((memory) => (
+              <article className="data-card" key={memory.id}>
+                <div className="data-card-head">
+                  <div className="tag-row">
+                    <Tag tone="accent">{KIND_LABEL[memory.kind] ?? memory.kind}</Tag>
+                    <Tag>{memory.scope}</Tag>
+                    <Tag tone="neutral">来源 {memory.sourceType}</Tag>
+                  </div>
+                  <span className="small muted">{formatDate(memory.updatedAt)}</span>
+                </div>
+                {editingId === memory.id ? (
+                  <div className="edit-block">
+                    <textarea rows={3} value={editContent} onChange={(event) => setEditContent(event.target.value)} />
+                    <div className="card-actions">
+                      <button className="button button-primary button-small" onClick={() => void saveEdit(memory.id)}>
+                        保存
+                      </button>
+                      <button
+                        className="button button-ghost button-small"
+                        onClick={() => {
+                          setEditingId(null);
+                          setEditContent("");
+                        }}
+                      >
+                        取消
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <>
+                    <p className="memory-content">{memory.content}</p>
+                    <div className="card-footer">
+                      <span className="small muted">重要度 {memory.importance.toFixed(2)} · 置信度 {memory.confidence.toFixed(2)}</span>
+                      <div className="card-actions">
+                        <button className="button button-ghost button-small" onClick={() => startEdit(memory)}>
+                          编辑
+                        </button>
+                        <button className="button button-danger button-small" onClick={() => void remove(memory)}>
+                          删除
+                        </button>
+                      </div>
+                    </div>
+                  </>
+                )}
+              </article>
+            ))}
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* 知识库                                                               */
+/* ------------------------------------------------------------------ */
+
+function KnowledgePage({ refreshOverview }: { refreshOverview: () => Promise<void> }) {
+  const [documents, setDocuments] = useState<DocumentSummary[]>([]);
+  const [title, setTitle] = useState("");
+  const [body, setBody] = useState("");
+  const [query, setQuery] = useState("");
+  const [hits, setHits] = useState<KnowledgeHit[] | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      setDocuments(await invoke<DocumentSummary[]>("list_documents"));
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const add = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!body.trim() || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await invoke<DocumentSummary>("add_document", {
+        input: { title: title.trim() || "未命名资料", content: body, sourcePath: null },
+      });
+      setTitle("");
+      setBody("");
+      setHits(null);
+      await load();
+      await refreshOverview();
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const remove = async (document: DocumentSummary) => {
+    if (!window.confirm(`删除知识库文档「${document.title}」？切块与索引会一并移除。`)) return;
+    try {
+      await invoke("delete_document", { id: document.id });
+      await load();
+      await refreshOverview();
+    } catch (err) {
+      setError(errorText(err));
+    }
+  };
+
+  const search = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!query.trim()) {
+      setHits(null);
+      return;
+    }
+    setError(null);
+    try {
+      setHits(await invoke<KnowledgeHit[]>("search_knowledge", { query: query.trim(), limit: 20 }));
+    } catch (err) {
+      setError(errorText(err));
+    }
+  };
+
+  return (
+    <div className="page-stack">
+      <section className="panel">
+        <div className="panel-header">
+          <div>
+            <span className="eyebrow">v1.0 主功能</span>
+            <h2>知识库</h2>
+            <p className="muted">粘贴资料 → 切块 → SQLite FTS5 检索 → 引用出处。当前先收纯文本。</p>
+          </div>
+          <Tag tone="accent">{documents.length} 份资料</Tag>
+        </div>
+        <form className="form-grid" onSubmit={add}>
+          <label className="field span-2">
+            <span>标题</span>
+            <input value={title} onChange={(event) => setTitle(event.target.value)} placeholder="例如：团队周报模板" />
+          </label>
+          <label className="field span-2">
+            <span>正文</span>
+            <textarea
+              rows={6}
+              value={body}
+              onChange={(event) => setBody(event.target.value)}
+              placeholder="粘贴文本资料。将按段落切块（每块约 1200 字）。"
+            />
+          </label>
+          <div className="form-actions span-2">
+            <span className="small muted">纯文本 · 本地保存 · 可删除</span>
+            <button className="button button-primary" type="submit" disabled={busy || !body.trim()}>
+              {busy ? "导入中……" : "导入知识库"}
+            </button>
+          </div>
+        </form>
+      </section>
+
+      {error ? <Notice tone="error">{error}</Notice> : null}
+
+      <section className="panel">
+        <form className="search-row" onSubmit={search}>
+          <input
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="在知识库里查找一个词或一句短语"
+            aria-label="搜索知识库"
+          />
+          <button className="button" type="submit">检索</button>
+          {hits ? (
+            <button
+              className="button button-ghost"
+              type="button"
+              onClick={() => {
+                setQuery("");
+                setHits(null);
+              }}
+            >
+              清空
+            </button>
+          ) : null}
+        </form>
+
+        {hits ? (
+          hits.length === 0 ? (
+            <Empty title="没有命中">试试更短的中文子串。</Empty>
+          ) : (
+            <div className="hit-list">
+              {hits.map((hit) => (
+                <article className="hit-card" key={hit.chunkId}>
+                  <div className="hit-source">▤ {hit.title}</div>
+                  <p>{hit.content.length > 360 ? `${hit.content.slice(0, 360)}……` : hit.content}</p>
+                </article>
+              ))}
+            </div>
+          )
+        ) : loading ? (
+          <div className="loading-line">正在读取知识库……</div>
+        ) : documents.length === 0 ? (
+          <Empty title="知识库还是空的">先从一段文字资料开始；文件导入与 PDF 解析在后续迭代中处理。</Empty>
+        ) : (
+          <div className="card-list">
+            {documents.map((document) => (
+              <article className="data-card doc-card" key={document.id}>
+                <div className="doc-icon">▤</div>
+                <div className="doc-main">
+                  <strong>{document.title}</strong>
+                  <span className="small muted">
+                    {document.chunkCount} 个切块 · {formatDate(document.createdAt)}
+                  </span>
+                </div>
+                <button className="button button-danger button-small" onClick={() => void remove(document)}>
+                  删除
+                </button>
+              </article>
+            ))}
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* 终端                                                                 */
+/* ------------------------------------------------------------------ */
+
+function TerminalPage({ defaultCwd }: { defaultCwd: string }) {
+  const [shell, setShell] = useState<"powershell" | "pwsh" | "cmd">("powershell");
+  const [shells, setShells] = useState<ShellInfo[]>([
+    { id: "powershell", label: "Windows PowerShell", available: true },
+    { id: "pwsh", label: "PowerShell 7", available: true },
+    { id: "cmd", label: "cmd", available: true },
+  ]);
+  const [cwd, setCwd] = useState(defaultCwd);
+  const [command, setCommand] = useState("");
+  const [result, setResult] = useState<TerminalResult | null>(null);
+  const [running, setRunning] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    if (!cwd && defaultCwd) setCwd(defaultCwd);
+  }, [defaultCwd, cwd]);
+
+  useEffect(() => {
+    let alive = true;
+    void invoke<ShellInfo[]>("list_shells")
+      .then((list) => {
+        if (!alive) return;
+        setShells(list);
+        setShell((current) => {
+          const currentInfo = list.find((item) => item.id === current);
+          if (currentInfo?.available) return current;
+          const fallback = list.find((item) => item.available);
+          return (fallback?.id as typeof current) ?? current;
+        });
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const run = async (event?: FormEvent) => {
+    event?.preventDefault();
+    if (!command.trim() || running) return;
+    setRunning(true);
+    setError(null);
+    setResult(null);
+    try {
+      const response = await invoke<TerminalResult>("run_terminal_command", {
+        request: {
+          command: command.trim(),
+          shell,
+          cwd: cwd.trim() || null,
+          timeoutMs: 120_000,
+        },
+      });
+      setResult(response);
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setRunning(false);
+      inputRef.current?.focus();
+    }
+  };
+
+  const example = shell === "cmd" ? "cd" : "Get-Location";
+
+  return (
+    <div className="page-stack">
+      <section className="panel terminal-panel">
+        <div className="panel-header">
+          <div>
+            <span className="eyebrow">系统级终端 · 真实进程</span>
+            <h2>ConPTY 终端</h2>
+            <p className="muted">这不是 Web 终端模拟：命令由 Rust 侧通过 Windows ConPTY 启动真实的 PowerShell / cmd 进程执行。</p>
+          </div>
+          <Tag tone="warn">L2 权限</Tag>
+        </div>
+
+        <div className="shell-tabs" role="tablist" aria-label="选择终端">
+          {shells.map((item) => (
+            <button
+              key={item.id}
+              role="tab"
+              aria-selected={shell === item.id}
+              disabled={!item.available}
+              title={item.available ? undefined : "当前系统未安装或不在 PATH"}
+              className={`shell-tab ${shell === item.id ? "shell-tab-active" : ""}`}
+              onClick={() => setShell(item.id as typeof shell)}
+            >
+              {item.label}
+              {!item.available ? " · 未安装" : ""}
+            </button>
+          ))}
+        </div>
+
+        <form onSubmit={run}>
+          <label className="field">
+            <span>工作目录</span>
+            <input value={cwd} onChange={(event) => setCwd(event.target.value)} spellCheck={false} />
+          </label>
+          <label className="field">
+            <span>命令</span>
+            <textarea
+              ref={inputRef}
+              rows={3}
+              value={command}
+              onChange={(event) => setCommand(event.target.value)}
+              placeholder={shell === "cmd" ? "例如：dir" : "例如：Get-ChildItem"}
+              spellCheck={false}
+              onKeyDown={(event) => {
+                if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
+                  void run(event);
+                }
+              }}
+            />
+          </label>
+          <div className="form-actions">
+            <button className="button button-ghost button-small" type="button" onClick={() => setCommand(example)}>
+              填入示例
+            </button>
+            <button className="button button-primary" type="submit" disabled={running || !command.trim()}>
+              {running ? "执行中……" : "运行"}
+            </button>
+          </div>
+        </form>
+
+        {error ? <Notice tone="error">{error}</Notice> : null}
+
+        {result ? (
+          <div className="terminal-result">
+            <div className="terminal-meta">
+              <Tag tone={result.timedOut ? "warn" : result.exitCode === 0 ? "ok" : "warn"}>
+                {result.timedOut
+                  ? "已超时"
+                  : result.exitCode === null
+                    ? "无退出码"
+                    : `退出码 ${result.exitCode}`}
+              </Tag>
+              <span className="small muted">{result.durationMs} ms</span>
+            </div>
+            <pre className="terminal-output">{stripAnsi(result.output) || "（无输出）"}</pre>
+          </div>
+        ) : (
+          <div className="terminal-placeholder">
+            <span className="prompt-glyph">›_</span>
+            <span>运行一条命令后，原始输出、退出码和耗时显示在这里。</span>
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* 能力中心                                                             */
+/* ------------------------------------------------------------------ */
+
+function CapabilitiesPage() {
+  const [items, setItems] = useState<Capability[]>([]);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    void invoke<Capability[]>("list_capabilities")
+      .then(setItems)
+      .catch((err) => setError(errorText(err)));
+  }, []);
+
+  return (
+    <div className="page-stack">
+      <section className="hero-card hero-card-small">
+        <div>
+          <span className="eyebrow">运行时事实</span>
+          <h2>能力中心</h2>
+          <p>这里只展示当前真正有后端入口的能力。未接通的能力不出现，也不写进承诺。</p>
+        </div>
+      </section>
+      {error ? <Notice tone="error">{error}</Notice> : null}
+      <div className="capability-grid">
+        {items.map((item) => (
+          <article className="capability-card" key={item.id}>
+            <div className="capability-head">
+              <div>
+                <span className="eyebrow">{item.kind} · {item.risk}</span>
+                <h3>{item.name}</h3>
+              </div>
+              <Tag tone={item.available ? "ok" : "warn"}>{item.available ? "已接通" : "不可用"}</Tag>
+            </div>
+            <p>{item.description}</p>
+            <div className="permission-list">
+              {item.permissions.map((permission) => (
+                <code key={permission}>{permission}</code>
+              ))}
+            </div>
+            <span className="small muted mono">{item.id}</span>
+          </article>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* 设置与状态                                                           */
+/* ------------------------------------------------------------------ */
+
+function SettingsPage({ overview, refreshOverview }: { overview: Overview | null; refreshOverview: () => Promise<void> }) {
+  return (
+    <div className="page-stack">
+      <section className="hero-card hero-card-small">
+        <div>
+          <span className="eyebrow">本地 · 开发版</span>
+          <h2>设置与状态</h2>
+          <p>当前是 v1.0 的前置底座阶段。数据库、任务和记忆都保存在本机。</p>
+        </div>
+        <button className="button" onClick={() => void refreshOverview()}>
+          重新读取
+        </button>
+      </section>
+
+      {overview ? (
+        <div className="stats-grid">
+          <div className="stat-card">
+            <span className="small muted">长期记忆</span>
+            <strong>{overview.memoryCount}</strong>
+          </div>
+          <div className="stat-card">
+            <span className="small muted">知识库文档</span>
+            <strong>{overview.documentCount}</strong>
+          </div>
+          <div className="stat-card">
+            <span className="small muted">任务</span>
+            <strong>{overview.taskCount}</strong>
+          </div>
+          <div className="stat-card">
+            <span className="small muted">版本</span>
+            <strong>{overview.version}</strong>
+          </div>
+        </div>
+      ) : null}
+
+      <section className="panel">
+        <div className="panel-header">
+          <div>
+            <h3>本地数据</h3>
+            <p className="muted">SQLite · WAL · 外键 · FTS5</p>
+          </div>
+        </div>
+        <dl className="kv">
+          <dt>数据库</dt>
+          <dd className="mono">{overview?.dbPath ?? "未连接"}</dd>
+          <dt>默认工作目录</dt>
+          <dd className="mono">{overview?.defaultCwd ?? "-"}</dd>
+          <dt>模型</dt>
+          <dd>尚未接入（BYOK · OpenAI 兼容接口 · 下一工作项）</dd>
+          <dt>向量检索</dt>
+          <dd>尚未接入（v1.0 主功能中）</dd>
+          <dt>MCP / Skill</dt>
+          <dd>v2.0 大版本内容，当前未开始</dd>
+        </dl>
+      </section>
+
+      <section className="panel">
+        <div className="panel-header">
+          <div>
+            <h3>v1.0 开发进度</h3>
+            <p className="muted">记忆与知识库 · 前置底座</p>
+          </div>
+        </div>
+        <ul className="check-list">
+          <li className="done">本地 SQLite 数据库与 schema</li>
+          <li className="done">长期记忆：新增 / 编辑 / 删除 / 搜索</li>
+          <li className="done">知识库：文本导入 / 切块 / 检索</li>
+          <li className="done">系统级 ConPTY 终端：PowerShell / PowerShell 7 / cmd</li>
+          <li className="done">能力注册表 v1（当前已接通能力清单）</li>
+          <li>向量检索（embedding）</li>
+          <li>模型对话 + Agent 工具循环</li>
+          <li>上下文预算 / compaction / 自动记忆提炼</li>
+        </ul>
+      </section>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* App shell                                                            */
+/* ------------------------------------------------------------------ */
+
+export default function App() {
+  const [page, setPage] = useState<Page>("chat");
+  const [overview, setOverview] = useState<Overview | null>(null);
+  const [bootError, setBootError] = useState<string | null>(null);
+
+  const refreshOverview = useCallback(async () => {
+    try {
+      const next = await invoke<Overview>("get_overview");
+      setOverview(next);
+      setBootError(null);
+    } catch (err) {
+      setBootError(errorText(err));
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshOverview();
+  }, [refreshOverview]);
+
+  const currentNav = useMemo(() => NAV.find((item) => item.id === page) ?? NAV[0], [page]);
+
+  return (
+    <div className="app-shell">
+      <aside className="sidebar">
+        <div className="brand">
+          <div className="brand-mark" aria-hidden="true">◈</div>
+          <div>
+            <strong>桌面 Agent</strong>
+            <span>平台</span>
+          </div>
+        </div>
+
+        <nav className="nav" aria-label="主导航">
+          {NAV.map((item) => (
+            <button
+              key={item.id}
+              className={`nav-item ${page === item.id ? "nav-item-active" : ""}`}
+              onClick={() => setPage(item.id)}
+              aria-current={page === item.id ? "page" : undefined}
+            >
+              <span className="nav-icon" aria-hidden="true">{item.icon}</span>
+              <span>{item.label}</span>
+              {item.id === "memory" && overview ? <span className="nav-count">{overview.memoryCount}</span> : null}
+              {item.id === "knowledge" && overview ? <span className="nav-count">{overview.documentCount}</span> : null}
+            </button>
+          ))}
+        </nav>
+
+        <div className="sidebar-foot">
+          <div className="side-status">
+            <span className="dot dot-on" />
+            <div>
+              <strong>本地运行</strong>
+              <span>v1.0 开发中</span>
+            </div>
+          </div>
+          <p>当前大版本：v1.0 记忆与知识库</p>
+        </div>
+      </aside>
+
+      <main className="main">
+        <header className="topbar">
+          <div>
+            <h1>{currentNav.title}</h1>
+            <p>{currentNav.subtitle}</p>
+          </div>
+          <div className="topbar-right">
+            <span className="pill">本地数据</span>
+            <span className="pill pill-accent">v1.0 开发中</span>
+          </div>
+        </header>
+
+        {bootError ? (
+          <div className="boot-error">
+            <Notice tone="error">无法连接 Tauri 后端：{bootError}。请在 `pnpm tauri dev` 中运行，而不是只开浏览器预览。</Notice>
+          </div>
+        ) : null}
+
+        <div className="page-content">
+          {page === "chat" ? <ChatPage onGo={setPage} refreshOverview={refreshOverview} /> : null}
+          {page === "memory" ? <MemoryPage refreshOverview={refreshOverview} /> : null}
+          {page === "knowledge" ? <KnowledgePage refreshOverview={refreshOverview} /> : null}
+          {page === "terminal" ? <TerminalPage defaultCwd={overview?.defaultCwd ?? ""} /> : null}
+          {page === "capabilities" ? <CapabilitiesPage /> : null}
+          {page === "settings" ? <SettingsPage overview={overview} refreshOverview={refreshOverview} /> : null}
+        </div>
+      </main>
+    </div>
+  );
+}

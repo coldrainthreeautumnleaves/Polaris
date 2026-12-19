@@ -1,0 +1,319 @@
+use portable_pty::{CommandBuilder, PtySize, native_pty_system};
+use serde::{Deserialize, Serialize};
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TerminalRequest {
+    pub command: String,
+    /// "powershell" (Windows PowerShell), "pwsh" (PowerShell 7) or "cmd".
+    pub shell: Option<String>,
+    pub cwd: Option<String>,
+    pub timeout_ms: Option<u64>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TerminalResult {
+    /// Combined PTY output. The PTY merges stdout and stderr into one stream.
+    pub output: String,
+    pub exit_code: Option<i32>,
+    pub timed_out: bool,
+    pub duration_ms: u64,
+}
+
+fn default_cwd() -> PathBuf {
+    std::env::var_os("USERPROFILE")
+        .map(PathBuf::from)
+        .or_else(|| std::env::current_dir().ok())
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
+fn find_on_path(executable: &str) -> Option<PathBuf> {
+    let path = std::env::var_os("PATH")?;
+    std::env::split_paths(&path)
+        .map(|dir| dir.join(executable))
+        .find(|candidate| candidate.is_file())
+}
+
+fn system_file(relative: &str) -> Option<PathBuf> {
+    let root = std::env::var_os("SystemRoot")?;
+    let candidate = Path::new(&root).join(relative);
+    candidate.is_file().then_some(candidate)
+}
+
+/// Resolve the executable for a shell id. pwsh is optional; if PowerShell 7
+/// is not installed, the UI disables that tab instead of pretending it works.
+pub fn resolve_shell_program(shell: &str) -> Option<PathBuf> {
+    match shell {
+        "powershell" => find_on_path("powershell.exe")
+            .or_else(|| system_file(r"System32\WindowsPowerShell\v1.0\powershell.exe")),
+        "pwsh" => find_on_path("pwsh.exe"),
+        "cmd" => find_on_path("cmd.exe").or_else(|| system_file(r"System32\cmd.exe")),
+        _ => None,
+    }
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShellInfo {
+    pub id: String,
+    pub label: String,
+    pub available: bool,
+}
+
+#[tauri::command]
+pub fn list_shells() -> Vec<ShellInfo> {
+    [
+        ("powershell", "Windows PowerShell"),
+        ("pwsh", "PowerShell 7"),
+        ("cmd", "cmd"),
+    ]
+    .into_iter()
+    .map(|(id, label)| ShellInfo {
+        id: id.into(),
+        label: label.into(),
+        available: resolve_shell_program(id).is_some(),
+    })
+    .collect()
+}
+
+#[cfg(windows)]
+fn kill_process_tree(pid: u32) {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let mut command = std::process::Command::new("taskkill");
+    command.args(["/PID", &pid.to_string(), "/T", "/F"]);
+    command.creation_flags(CREATE_NO_WINDOW);
+    let _ = command.output();
+}
+
+#[cfg(not(windows))]
+fn kill_process_tree(_pid: u32) {}
+
+/// Run one command through a real ConPTY pseudo terminal.
+///
+/// This is the system-level execution core: it does not use a browser shell,
+/// fake terminal or a shell-less API. PowerShell / cmd is a real child process
+/// attached to a Windows pseudo console.
+pub fn run_command_sync(request: TerminalRequest) -> Result<TerminalResult, String> {
+    let command = request.command.trim();
+    if command.is_empty() {
+        return Err("命令不能为空".into());
+    }
+
+    let shell = request
+        .shell
+        .unwrap_or_else(|| "powershell".into())
+        .to_lowercase();
+    if shell == "wsl" || shell == "bash" {
+        return Err("WSL 终端在 v1.x 小版本中加入，当前版本未启用".into());
+    }
+    if !matches!(shell.as_str(), "powershell" | "pwsh" | "cmd") {
+        return Err(format!("不支持的终端类型：{shell}"));
+    }
+    let program = resolve_shell_program(&shell)
+        .ok_or_else(|| format!("找不到终端程序：{shell}（当前系统未安装或不在 PATH）"))?;
+
+    let cwd = request
+        .cwd
+        .filter(|value| !value.trim().is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(default_cwd);
+    if !cwd.is_dir() {
+        return Err(format!("工作目录不存在：{}", cwd.display()));
+    }
+
+    let pty_system = native_pty_system();
+    let pair = pty_system
+        .openpty(PtySize {
+            rows: 40,
+            cols: 160,
+            pixel_width: 0,
+            pixel_height: 0,
+        })
+        .map_err(|e| format!("打开 ConPTY 失败：{e}"))?;
+
+    let mut builder = match shell.as_str() {
+        "cmd" => {
+            let mut b = CommandBuilder::new(&program);
+            b.args(["/D", "/S", "/C"]);
+            b.arg(command);
+            b
+        }
+        "pwsh" => {
+            let mut b = CommandBuilder::new(&program);
+            b.args(["-NoLogo", "-NoProfile", "-NonInteractive", "-Command"]);
+            b.arg(command);
+            b
+        }
+        _ => {
+            let mut b = CommandBuilder::new(&program);
+            b.args(["-NoLogo", "-NoProfile", "-NonInteractive", "-Command"]);
+            b.arg(command);
+            b
+        }
+    };
+    builder.cwd(&cwd);
+    builder.env("TERM", "xterm-256color");
+
+    let mut child = pair
+        .slave
+        .spawn_command(builder)
+        .map_err(|e| format!("启动终端进程失败：{e}"))?;
+    drop(pair.slave);
+
+    let mut killer = child.clone_killer();
+    let pid = child.process_id();
+    let mut reader = pair
+        .master
+        .try_clone_reader()
+        .map_err(|e| format!("连接终端输出失败：{e}"))?;
+    let writer = pair
+        .master
+        .take_writer()
+        .map_err(|e| format!("连接终端输入失败：{e}"))?;
+
+    let buffer = Arc::new(Mutex::new(Vec::<u8>::new()));
+    let reader_buffer = Arc::clone(&buffer);
+    let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
+    let reader_thread = std::thread::spawn(move || {
+        let mut writer = writer;
+        let mut chunk = [0u8; 4096];
+        let mut handled_cursor_queries = 0usize;
+        loop {
+            match reader.read(&mut chunk) {
+                Ok(0) => break,
+                Ok(n) => {
+                    let mut data = reader_buffer.lock().unwrap_or_else(|e| e.into_inner());
+                    data.extend_from_slice(&chunk[..n]);
+                    // PowerShell/PSReadLine asks the terminal for the cursor
+                    // position (CSI 6n). A real terminal answers it; without a
+                    // response the PowerShell startup can stall inside ConPTY.
+                    let query_count = data.windows(4).filter(|w| *w == b"\x1b[6n").count();
+                    if query_count > handled_cursor_queries {
+                        for _ in handled_cursor_queries..query_count {
+                            let _ = writer.write_all(b"\x1b[1;1R");
+                            let _ = writer.flush();
+                        }
+                        handled_cursor_queries = query_count;
+                    }
+                }
+                Err(_) => break,
+            }
+        }
+        let _ = done_tx.send(());
+    });
+
+    let started = Instant::now();
+    let timeout =
+        Duration::from_millis(request.timeout_ms.unwrap_or(120_000).clamp(1_000, 600_000));
+    let mut timed_out = false;
+    let exit_code;
+
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                exit_code = Some(status.exit_code() as i32);
+                break;
+            }
+            Ok(None) => {}
+            Err(e) => {
+                let _ = killer.kill();
+                return Err(format!("等待终端进程失败：{e}"));
+            }
+        }
+        if started.elapsed() >= timeout {
+            timed_out = true;
+            if let Some(pid) = pid {
+                kill_process_tree(pid);
+            }
+            let _ = killer.kill();
+            let _ = child.wait();
+            exit_code = None;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+
+    // Close our handles so the reader loop sees EOF. It normally ends as soon
+    // as the child/ConPTY exits; the timeout keeps the UI from hanging if a
+    // detached descendant still owns the pipe.
+    drop(pair.master);
+    let _ = done_rx.recv_timeout(Duration::from_millis(800));
+    drop(reader_thread);
+
+    let bytes = buffer.lock().map(|b| b.clone()).unwrap_or_default();
+    let output = String::from_utf8_lossy(&bytes).to_string();
+    Ok(TerminalResult {
+        output,
+        exit_code,
+        timed_out,
+        duration_ms: started.elapsed().as_millis() as u64,
+    })
+}
+
+#[tauri::command]
+pub fn run_terminal_command(request: TerminalRequest) -> Result<TerminalResult, String> {
+    run_command_sync(request)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn runs_powershell_through_conpty() {
+        let result = run_command_sync(TerminalRequest {
+            command: "Write-Output 'hello-from-pty'".into(),
+            shell: Some("powershell".into()),
+            cwd: None,
+            timeout_ms: Some(20_000),
+        })
+        .unwrap();
+        assert!(
+            !result.timed_out,
+            "timed out after {} ms; output: {:?}",
+            result.duration_ms, result.output
+        );
+        assert_eq!(result.exit_code, Some(0), "output: {:?}", result.output);
+        assert!(
+            result.output.contains("hello-from-pty"),
+            "output: {:?}",
+            result.output
+        );
+    }
+
+    #[test]
+    fn refuses_unknown_shell() {
+        let error = run_command_sync(TerminalRequest {
+            command: "echo hi".into(),
+            shell: Some("definitely-not-a-shell".into()),
+            cwd: None,
+            timeout_ms: Some(1_000),
+        })
+        .unwrap_err();
+        assert!(error.contains("不支持的终端类型"));
+    }
+
+    #[test]
+    fn runs_cmd_through_conpty() {
+        let result = run_command_sync(TerminalRequest {
+            command: "echo hello-from-cmd".into(),
+            shell: Some("cmd".into()),
+            cwd: None,
+            timeout_ms: Some(20_000),
+        })
+        .unwrap();
+        assert!(!result.timed_out, "output: {:?}", result.output);
+        assert_eq!(result.exit_code, Some(0), "output: {:?}", result.output);
+        assert!(
+            result.output.contains("hello-from-cmd"),
+            "output: {:?}",
+            result.output
+        );
+    }
+}
