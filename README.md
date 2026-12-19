@@ -183,7 +183,10 @@ pnpm tauri build --bundles nsis
 Produces `src-tauri/target/release/bundle/nsis/桌面 Agent 平台_0.1.0_x64-setup.exe`
 (Tauri's NSIS 3.13 toolset and `nsis_tauri_utils` 0.6.1 are downloaded on the
 first build). The current installer is unsigned; code signing and the
-auto-update source are not configured yet.
+auto-update source are not configured yet. Locally verified: silent install to
+a temporary folder, launching the installed app showed a window titled
+“桌面 Agent 平台” and closed gracefully, and the silent uninstaller removed the
+install directory.
 
 ## Develop
 
