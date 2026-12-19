@@ -12,13 +12,15 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tauri::Emitter;
 use uuid::Uuid;
 
 const HISTORY_SCAN_LIMIT: i64 = 200;
 const DEFAULT_CONTEXT_TOKEN_BUDGET: usize = 16_000;
 const MAX_TOOL_STEPS: i64 = 12;
+const DEFAULT_TIME_LIMIT_MS: u64 = 300_000;
+const DEFAULT_TOOL_REPEAT_LIMIT: u64 = 3;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -744,6 +746,70 @@ fn normalize_tool_calls(raw_calls: &[Value]) -> Vec<Value> {
         }));
     }
     out
+}
+
+fn tool_calls_signature(calls: &[Value]) -> String {
+    calls
+        .iter()
+        .map(|call| {
+            let name = call
+                .get("function")
+                .and_then(|value| value.get("name"))
+                .and_then(|value| value.as_str())
+                .unwrap_or_default();
+            let raw_arguments = call
+                .get("function")
+                .and_then(|value| value.get("arguments"))
+                .and_then(|value| value.as_str())
+                .unwrap_or("{}");
+            let arguments: Value = serde_json::from_str(raw_arguments)
+                .unwrap_or_else(|_| Value::String(raw_arguments.to_string()));
+            json!({"name": name, "arguments": arguments}).to_string()
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn has_repeated_tool_loop(
+    conn: &Connection,
+    task_id: &str,
+    current_calls: &[Value],
+    limit: usize,
+) -> Result<bool, String> {
+    if limit <= 1 {
+        return Ok(false);
+    }
+    let signature = tool_calls_signature(current_calls);
+    let mut stmt = conn
+        .prepare(
+            "SELECT tool_calls_json FROM agent_messages
+             WHERE task_id = ?1 AND role = 'assistant'
+             ORDER BY id DESC LIMIT ?2",
+        )
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map(params![task_id, (limit - 1) as i64], |row| {
+            row.get::<_, Option<String>>(0)
+        })
+        .map_err(|e| e.to_string())?;
+    let mut count = 1;
+    for raw in rows {
+        let raw = raw.map_err(|e| e.to_string())?;
+        let Some(raw) = raw else {
+            break;
+        };
+        let Ok(Value::Array(previous)) = serde_json::from_str::<Value>(&raw) else {
+            break;
+        };
+        if tool_calls_signature(&previous) != signature {
+            break;
+        }
+        count += 1;
+        if count >= limit {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 fn tool_capability(name: &str) -> Option<&'static str> {
@@ -1574,9 +1640,30 @@ async fn run_model_step(
     task_id: &str,
     cancel: &AtomicBool,
 ) -> Result<AgentStateView, String> {
+    let (time_limit_ms, repeat_limit) = {
+        let conn = lock_db(state)?;
+        let time_limit_ms =
+            crate::capabilities::capability_config(&conn, "model.chat", "timeLimitMs")
+                .and_then(|value| value.as_u64())
+                .unwrap_or(DEFAULT_TIME_LIMIT_MS)
+                .clamp(10_000, 3_600_000);
+        let repeat_limit =
+            crate::capabilities::capability_config(&conn, "model.chat", "toolRepeatLimit")
+                .and_then(|value| value.as_u64())
+                .unwrap_or(DEFAULT_TOOL_REPEAT_LIMIT)
+                .clamp(2, 8) as usize;
+        (time_limit_ms, repeat_limit)
+    };
+    let deadline = Instant::now() + Duration::from_millis(time_limit_ms);
     loop {
         if cancel.load(Ordering::Relaxed) {
             return Err("已取消".into());
+        }
+        if Instant::now() >= deadline {
+            return Err(format!(
+                "本次任务已超过时间预算（{} 秒），已停止。",
+                time_limit_ms / 1000
+            ));
         }
         let (config, key) = require_model_config(state)?;
         let context = {
@@ -1611,6 +1698,12 @@ async fn run_model_step(
             |kind, delta| emit_agent_stream(app, task_id, &stream_id, kind, delta),
         )
         .await?;
+        if Instant::now() >= deadline {
+            return Err(format!(
+                "本次任务已超过时间预算（{} 秒），已停止。",
+                time_limit_ms / 1000
+            ));
+        }
         let content = outcome.content;
         let reasoning_content = outcome.reasoning_content;
         let normalized = normalize_tool_calls(&outcome.tool_calls);
@@ -1649,6 +1742,20 @@ async fn run_model_step(
         }
 
         let calls_json = Value::Array(normalized.clone()).to_string();
+        if has_repeated_tool_loop(&conn, task_id, &normalized, repeat_limit)? {
+            let _ = crate::audit::append_audit(
+                &conn,
+                Some(task_id),
+                "system",
+                "agent.loop_stopped",
+                None,
+                Some("blocked"),
+                Some(&json!({"repeatLimit": repeat_limit})),
+            );
+            return Err(format!(
+                "检测到重复的工具调用（连续 {repeat_limit} 次），已停止本次任务。"
+            ));
+        }
         conn.execute(
             "INSERT INTO agent_messages(task_id, role, content, reasoning_content, tool_calls_json, model, created_at)
              VALUES (?1, 'assistant', ?2, ?3, ?4, ?5, ?6)",
@@ -2452,6 +2559,48 @@ mod tests {
         .unwrap();
         assert!(denied_read["error"].is_string());
         fs::remove_dir_all(&workspace).unwrap();
+    }
+
+    #[test]
+    fn repeated_tool_calls_are_detected() {
+        let conn = Connection::open_in_memory().unwrap();
+        init_schema(&conn).unwrap();
+        let task = crate::tasks::insert_task(
+            &conn,
+            crate::tasks::CreateTaskInput {
+                title: "loop".into(),
+                working_dir: None,
+            },
+        )
+        .unwrap();
+        let calls = json!([{
+            "id": "c1",
+            "type": "function",
+            "function": {"name": "search_memory", "arguments": "{\"query\":\"x\"}"}
+        }]);
+        for _ in 0..2 {
+            conn.execute(
+                "INSERT INTO agent_messages(task_id, role, content, tool_calls_json, created_at) VALUES (?1, 'assistant', '', ?2, 'now')",
+                params![task.id, calls.to_string()],
+            )
+            .unwrap();
+        }
+        let current = calls.as_array().unwrap();
+        assert!(has_repeated_tool_loop(&conn, &task.id, current, 3).unwrap());
+        conn.execute(
+            "INSERT INTO agent_messages(task_id, role, content, created_at) VALUES (?1, 'assistant', 'done', 'now')",
+            params![task.id],
+        )
+        .unwrap();
+        assert!(!has_repeated_tool_loop(&conn, &task.id, current, 3).unwrap());
+        let different = json!([{
+            "id": "c2",
+            "type": "function",
+            "function": {"name": "search_memory", "arguments": "{\"query\":\"y\"}"}
+        }]);
+        assert!(
+            !has_repeated_tool_loop(&conn, &task.id, different.as_array().unwrap(), 3).unwrap()
+        );
     }
 
     #[test]

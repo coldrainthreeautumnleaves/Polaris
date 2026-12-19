@@ -150,7 +150,12 @@ fn seeds() -> Vec<Seed> {
             risk: "L2",
             permissions: &["model.network", "model.chat"],
             input_schema: json!({"type": "object"}),
-            config: json!({"maxToolSteps": 12, "contextTokenBudget": 16000}),
+            config: json!({
+                "maxToolSteps": 12,
+                "contextTokenBudget": 16000,
+                "timeLimitMs": 300000,
+                "toolRepeatLimit": 3
+            }),
         },
     ]
 }

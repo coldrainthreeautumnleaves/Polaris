@@ -56,12 +56,15 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
   with cosine-ranked vector hits. Without embedding config, keyword search
   remains the fallback.
 - **BYOK model chat + agent tool loop**: a conversation calls
-  `/chat/completions`; the model can request `run_terminal`. **Every tool call
-  pauses for explicit user approval**; approving runs the command through the
-  same ConPTY terminal core, then the tool result is fed back to the model.
+  `/chat/completions`; the model can request terminal, memory, knowledge and
+  workspace file tools. Write/process tools pause for explicit user approval;
+  read-only tools run automatically inside the bounded loop. Approving a
+  terminal command runs it through the same ConPTY terminal core, then the tool
+  result is fed back to the model.
   Message/assistant tool-call/tool-result history is persisted in SQLite; recent
   long-term memories and knowledge hits are injected as clearly-labelled
-  reference data. A 12-step tool limit prevents runaway loops.
+  reference data. A 12-step tool limit, a 300-second per-run time budget and
+  repeated-identical-tool-call detection (3 by default) stop runaway loops.
 - **Streaming replies with visible thinking**: `/chat/completions` is called
   with `stream: true`; SSE `content` and `reasoning_content` deltas are emitted
   as Tauri `agent-stream` events and rendered live in the chat bubble. Finished
