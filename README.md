@@ -17,11 +17,12 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
   cancellation, process-tree cleanup. This is a real OS process, not a Web
   terminal simulator.
 - **Long-term memory** in local SQLite:
-  add / edit / delete / search; FTS5 index; LIKE fallback for Chinese substring
-  queries while the tokenizer benchmark is pending.
+  add / edit / delete / search; FTS5 `trigram` index for Chinese substring
+  queries; LIKE fallback for queries shorter than 3 characters. The tokenizer
+  benchmark and selection rationale are in `docs/fts-tokenizer-benchmark.md`.
 - **Knowledge base** in local SQLite:
-  paste text → chunk → FTS5 search → show source document; delete cascades to
-  chunks and index.
+  paste text → chunk → FTS5 `trigram` search → show source document; delete
+  cascades to chunks and index.
 - **Task checkpoints** (basic): tasks and state snapshots stored in SQLite.
 - **Capability center v1**: shows only capabilities with a working backend
   entry point.
