@@ -6,11 +6,13 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   BookOpen,
   BrainCircuit,
+  Check,
   Copy,
   Database,
   Download,
   HardDriveDownload,
   Minus,
+  Palette,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -27,7 +29,45 @@ import {
 import type { LucideIcon } from "lucide-react";
 import "./App.css";
 
-type SettingsTab = "provider" | "data" | "memory" | "knowledge" | "terminal" | "capabilities";
+type SettingsTab =
+  | "provider"
+  | "data"
+  | "memory"
+  | "knowledge"
+  | "terminal"
+  | "capabilities"
+  | "appearance";
+
+type ThemeId = "navy" | "mist" | "clay" | "ink" | "violet";
+
+type ThemePreset = {
+  id: ThemeId;
+  name: string;
+  description: string;
+  accent: string;
+  accentStrong: string;
+  accentSoft: string;
+};
+
+const THEME_PRESETS: ThemePreset[] = [
+  { id: "navy", name: "藏蓝", description: "深海军蓝，稳重克制", accent: "#1e3a8a", accentStrong: "#193174", accentSoft: "#dde1ed" },
+  { id: "mist", name: "雾蓝", description: "灰调钢蓝，清冷柔和", accent: "#3f6f92", accentStrong: "#355d7b", accentSoft: "#e2e9ef" },
+  { id: "clay", name: "陶土", description: "暖棕陶土，温润自然", accent: "#a95732", accentStrong: "#8e492a", accentSoft: "#f2e6e0" },
+  { id: "ink", name: "墨黑", description: "石墨黑白，极简克制", accent: "#2f2f35", accentStrong: "#27272d", accentSoft: "#e0e0e1" },
+  { id: "violet", name: "紫靛", description: "原来的紫靛配色", accent: "#4f46e5", accentStrong: "#423bc0", accentSoft: "#e5e3fb" },
+];
+
+const THEME_STORAGE_KEY = "desktop-agent-platform.theme";
+
+function loadStoredTheme(): ThemeId {
+  try {
+    const saved = window.localStorage.getItem(THEME_STORAGE_KEY);
+    if (THEME_PRESETS.some((preset) => preset.id === saved)) return saved as ThemeId;
+  } catch {
+    // Storage may be unavailable in browser preview; fall back to the default.
+  }
+  return "navy";
+}
 
 type SettingsTabInfo = {
   id: SettingsTab;
@@ -43,6 +83,7 @@ const SETTINGS_TABS: SettingsTabInfo[] = [
   { id: "knowledge", label: "知识库", icon: BookOpen, hint: "资料导入、切块、检索与引用" },
   { id: "terminal", label: "终端", icon: SquareTerminal, hint: "系统级 ConPTY 终端与命令执行" },
   { id: "capabilities", label: "能力", icon: Shapes, hint: "能力注册表、权限、参数与开关" },
+  { id: "appearance", label: "外观", icon: Palette, hint: "界面配色与主题预设" },
 ];
 
 type Overview = {
@@ -2281,6 +2322,79 @@ function DataSettingsPage({
   );
 }
 
+function AppearancePage({
+  theme,
+  onThemeChange,
+}: {
+  theme: ThemeId;
+  onThemeChange: (theme: ThemeId) => void;
+}) {
+  const current = THEME_PRESETS.find((preset) => preset.id === theme) ?? THEME_PRESETS[0];
+  return (
+    <div className="page-stack appearance-page">
+      <section className="panel">
+        <div className="panel-header">
+          <div>
+            <span className="eyebrow">APPEARANCE</span>
+            <h3>主题配色</h3>
+            <p className="muted">选择一套主色系，立即应用到整个工作台，并自动记住你的选择。</p>
+          </div>
+          <Tag tone="accent">当前：{current.name}</Tag>
+        </div>
+        <div className="theme-grid" aria-label="主题配色">
+          {THEME_PRESETS.map((preset) => {
+            const active = preset.id === theme;
+            return (
+              <button
+                key={preset.id}
+                type="button"
+                aria-pressed={active}
+                className={`theme-card ${active ? "theme-card-active" : ""}`}
+                onClick={() => onThemeChange(preset.id)}
+              >
+                <span
+                  className="theme-preview"
+                  aria-hidden="true"
+                  style={{ background: preset.accentSoft }}
+                >
+                  <span className="theme-preview-side" style={{ background: preset.accentStrong }} />
+                  <span className="theme-preview-main">
+                    <span className="theme-preview-bar" style={{ background: preset.accent }} />
+                    <span
+                      className="theme-preview-bar theme-preview-bar-short"
+                      style={{ background: preset.accent, opacity: 0.28 }}
+                    />
+                    <span className="theme-preview-chip" style={{ background: preset.accent }} />
+                  </span>
+                  {active ? (
+                    <span className="theme-preview-check" style={{ background: preset.accent }}>
+                      <Check size={12} strokeWidth={2.4} />
+                    </span>
+                  ) : null}
+                </span>
+                <span className="theme-card-copy">
+                  <strong>{preset.name}</strong>
+                  <small>{preset.description}</small>
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </section>
+      <section className="panel">
+        <div className="panel-header">
+          <div>
+            <h3>关于配色</h3>
+            <p className="muted">
+              只替换主色系、浅色底、边框与光晕；成功、警告、危险等状态颜色保持不变。选择会自动保存在本地。
+            </p>
+          </div>
+        </div>
+      </section>
+    </div>
+  );
+}
+
 /* ------------------------------------------------------------------ */
 /* App shell                                                            */
 /* ------------------------------------------------------------------ */
@@ -2290,12 +2404,16 @@ function SettingsHub({
   onTabChange,
   overview,
   refreshOverview,
+  theme,
+  onThemeChange,
   onClose,
 }: {
   tab: SettingsTab;
   onTabChange: (tab: SettingsTab) => void;
   overview: Overview | null;
   refreshOverview: () => Promise<void>;
+  theme: ThemeId;
+  onThemeChange: (theme: ThemeId) => void;
   onClose: () => void;
 }) {
   const current = SETTINGS_TABS.find((item) => item.id === tab) ?? SETTINGS_TABS[0];
@@ -2381,6 +2499,7 @@ function SettingsHub({
               {tab === "knowledge" ? <KnowledgePage refreshOverview={refreshOverview} /> : null}
               {tab === "terminal" ? <TerminalPage defaultCwd={overview?.defaultCwd ?? ""} /> : null}
               {tab === "capabilities" ? <CapabilitiesPage /> : null}
+              {tab === "appearance" ? <AppearancePage theme={theme} onThemeChange={onThemeChange} /> : null}
             </div>
           </section>
         </div>
@@ -2483,6 +2602,7 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("provider");
   const [settingsEpoch, setSettingsEpoch] = useState(0);
+  const [theme, setTheme] = useState<ThemeId>(loadStoredTheme);
   const [overview, setOverview] = useState<Overview | null>(null);
   const [bootError, setBootError] = useState<string | null>(null);
 
@@ -2500,6 +2620,14 @@ export default function App() {
     void refreshOverview();
   }, [refreshOverview]);
 
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(THEME_STORAGE_KEY, theme);
+    } catch {
+      // Browser preview may block storage; the in-memory theme still applies.
+    }
+  }, [theme]);
+
   const closeSettings = useCallback(() => {
     setSettingsOpen(false);
     setSettingsEpoch((value) => value + 1);
@@ -2511,7 +2639,7 @@ export default function App() {
   };
 
   return (
-    <div className="app-shell app-shell-chat-first">
+    <div className="app-shell app-shell-chat-first" data-theme={theme}>
       <WindowChrome />
       {bootError ? (
         <div className="boot-banner">
@@ -2535,6 +2663,8 @@ export default function App() {
           onTabChange={setSettingsTab}
           overview={overview}
           refreshOverview={refreshOverview}
+          theme={theme}
+          onThemeChange={setTheme}
           onClose={closeSettings}
         />
       ) : null}

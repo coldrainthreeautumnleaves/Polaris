@@ -101,8 +101,12 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
   header with service-provider connection chip, flat typography-first assistant
   replies, soft right-aligned user bubbles, a floating rounded composer, a
   calmer sidebar, card-style welcome suggestions, and a settings modal with
-  icon-only tab hints and flatter panels. The accent palette is deep teal
-  (`#0f766e` family) on a quiet neutral canvas.
+  icon-only tab hints and flatter panels.
+- **Appearance presets**: Settings → 外观 lets you switch accent palettes
+  (藏蓝 / 雾蓝 / 陶土 / 墨黑 / 紫靛) with instant preview. Every accent color
+  is tokenised (`--accent-25` … `--accent-950`) so switching changes buttons,
+  links, focus rings, tints, borders and glow colors together. The choice is
+  stored in `localStorage`; the default is 藏蓝 (deep navy).
 - **Frameless window chrome**: the Tauri window runs with
   `decorations: false`; the app draws its own slim title bar (drag region via
   `data-tauri-drag-region`) with self-drawn **minimize / maximize-restore /

@@ -250,8 +250,8 @@ async function open(mocks) {
   await page.locator(".sidebar-settings-button").click();
   await page.waitForTimeout(300);
   await page.screenshot({ path: path.join(outDir, "ui-02-settings-provider.png") });
-  for (const tab of ["data", "memory", "knowledge", "terminal", "capabilities"]) {
-    await page.locator(".settings-tab").filter({ hasText: { data: "数据与审计", memory: "记忆", knowledge: "知识库", terminal: "终端", capabilities: "能力" }[tab] }).click();
+  for (const tab of ["data", "memory", "knowledge", "terminal", "capabilities", "appearance"]) {
+    await page.locator(".settings-tab").filter({ hasText: { data: "数据与审计", memory: "记忆", knowledge: "知识库", terminal: "终端", capabilities: "能力", appearance: "外观" }[tab] }).click();
     await page.waitForTimeout(250);
     await page.screenshot({ path: path.join(outDir, `ui-03-settings-${tab}.png`) });
     console.log(`tab ${tab}:`, (await page.locator(".settings-content").innerText()).slice(0, 300));
@@ -479,6 +479,50 @@ async function open(mocks) {
     "errors:",
     errors,
   );
+  await browser.close();
+}
+
+// 8) Appearance presets change the accent and persist via localStorage.
+{
+  const { browser, page, errors } = await open(makeMocks());
+  await page.waitForTimeout(250);
+  const initialTheme = await page.locator(".app-shell").getAttribute("data-theme");
+  await page.locator(".sidebar-settings-button").click();
+  await page.locator(".settings-tab").filter({ hasText: "外观" }).click();
+  await page.waitForTimeout(200);
+  const cardCount = await page.locator(".theme-card").count();
+  await page.screenshot({ path: path.join(outDir, "ui-10-settings-appearance.png") });
+  await page.locator(".theme-card").filter({ hasText: "陶土" }).click();
+  await page.waitForTimeout(150);
+  const clayTheme = await page.locator(".app-shell").getAttribute("data-theme");
+  const clayAccent = await page
+    .locator(".app-shell")
+    .evaluate((element) => getComputedStyle(element).getPropertyValue("--accent").trim());
+  await page.screenshot({ path: path.join(outDir, "ui-11-appearance-clay.png") });
+  await page.locator(".theme-card").filter({ hasText: "墨黑" }).click();
+  await page.waitForTimeout(150);
+  const inkTheme = await page.locator(".app-shell").getAttribute("data-theme");
+  await page.locator(".settings-close-button").click();
+  await page.reload({ waitUntil: "networkidle" });
+  await page.waitForTimeout(250);
+  const persistedTheme = await page.locator(".app-shell").getAttribute("data-theme");
+  console.log(
+    "themes:",
+    "initial",
+    initialTheme,
+    "cards",
+    cardCount,
+    "clay",
+    clayTheme,
+    clayAccent,
+    "ink",
+    inkTheme,
+    "persisted",
+    persistedTheme,
+    "errors:",
+    errors,
+  );
+  await page.screenshot({ path: path.join(outDir, "ui-12-theme-persisted-ink.png") });
   await browser.close();
 }
 
