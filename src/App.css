@@ -2928,6 +2928,73 @@ button:disabled {
   line-height: 1.5;
 }
 
+/* ------------------------------------------------------------------ */
+/* Small-text legibility pass                                          */
+/* ------------------------------------------------------------------ */
+
+.eyebrow {
+  font-size: 12px !important;
+  font-weight: 600 !important;
+  letter-spacing: 0.04em !important;
+}
+
+.window-chrome-title,
+.chat-connection-chip,
+.chat-welcome p.chat-welcome-note,
+.session-brand small,
+.session-copy small,
+.theme-card-copy small,
+.api-config-desc,
+.settings-modal .settings-nav-note {
+  font-size: 11.5px;
+}
+
+.session-list-head,
+.settings-modal .settings-tab-copy strong {
+  font-size: 12px;
+}
+
+.session-list-head span:last-child {
+  font-size: 11px;
+}
+
+.session-empty,
+.chat-pending-note,
+.tool-call-note,
+.bubble-tool-hint,
+.references-panel,
+.reference-item p,
+.field > span,
+.api-form-fields .field > span {
+  font-size: 12px;
+}
+
+.settings-modal .settings-content-head p {
+  font-size: 12.5px;
+}
+
+.tag {
+  font-size: 11.5px;
+}
+
+.tool-result,
+.tool-result pre,
+.approval-detail,
+.approval-detail pre,
+.permission-list code,
+.audit-detail,
+.hit-source {
+  font-size: 12px;
+}
+
+.reasoning-block {
+  font-size: 12.5px;
+}
+
+.reasoning-block summary {
+  font-size: 12px;
+}
+
 .settings-modal .settings-nav-note {
   margin: auto 4px 0;
   padding-top: 14px;
