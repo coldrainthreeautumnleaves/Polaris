@@ -6,6 +6,7 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
 
 > Plan: [桌面Agent平台-计划书](../桌面Agent平台-计划书/README.md) (local)
 > · Current version plan: [04-版本开发路线](../桌面Agent平台-计划书/04-版本开发路线.md)
+> · [v1.0 验收核对](./docs/v1.0-acceptance.md)
 > · Status: **v1.0 in progress — not released**
 
 ## Current slice (what actually works)
@@ -189,7 +190,8 @@ first build). The current installer is unsigned; code signing and the
 auto-update source are not configured yet. Locally verified: silent install to
 a temporary folder, launching the installed app showed a window titled
 “桌面 Agent 平台” and closed gracefully, and the silent uninstaller removed the
-install directory.
+installed application files (a leftover temporary uninstaller copy was cleaned
+up manually).
 
 ## Develop
 
