@@ -162,6 +162,7 @@ async function open(mocks) {
       }
     };
     let cancelFlag = false;
+    let pauseFlag = false;
     window.__TAURI_INTERNALS__ = {
       metadata: { currentWindow: { label: "main" } },
       transformCallback: (callback) => {
@@ -199,18 +200,26 @@ async function open(mocks) {
             knowledgeReferences: [],
           });
           cancelFlag = false;
+          pauseFlag = false;
+          const waitWhilePaused = async () => {
+            while (pauseFlag) {
+              if (cancelFlag) return false;
+              await new Promise((resolve) => setTimeout(resolve, 20));
+            }
+            return !cancelFlag;
+          };
           emitTauri("agent-stream", { taskId, streamId, kind: "start", delta: "" });
           await new Promise((resolve) => setTimeout(resolve, 120));
-          if (cancelFlag) return cancelledView();
+          if (!(await waitWhilePaused())) return cancelledView();
           emitTauri("agent-stream", { taskId, streamId, kind: "reasoning_delta", delta: reasoning });
           await new Promise((resolve) => setTimeout(resolve, 120));
-          if (cancelFlag) return cancelledView();
+          if (!(await waitWhilePaused())) return cancelledView();
           emitTauri("agent-stream", { taskId, streamId, kind: "content_delta", delta: "这是流式输出的正文，" });
           await new Promise((resolve) => setTimeout(resolve, 500));
-          if (cancelFlag) return cancelledView();
+          if (!(await waitWhilePaused())) return cancelledView();
           emitTauri("agent-stream", { taskId, streamId, kind: "content_delta", delta: "正在逐字显示。" });
           await new Promise((resolve) => setTimeout(resolve, 250));
-          if (cancelFlag) return cancelledView();
+          if (!(await waitWhilePaused())) return cancelledView();
           return {
             taskId,
             status: "completed",
@@ -225,6 +234,10 @@ async function open(mocks) {
         }
         if (cmd === "agent_cancel") {
           cancelFlag = true;
+          return true;
+        }
+        if (cmd === "agent_pause") {
+          pauseFlag = Boolean(args.paused);
           return true;
         }
         if (cmd === "agent_retry") {
@@ -654,6 +667,46 @@ async function open(mocks) {
     "errors:",
     errors,
   );
+  await browser.close();
+}
+
+// 11) Pause freezes the live stream and continue lets it finish.
+{
+  const { browser, page, errors } = await open(makeMocks());
+  await page.waitForTimeout(250);
+  await page.locator(".composer textarea").fill("测试暂停继续");
+  await page.locator(".composer button[type=submit]").click();
+  await page.waitForTimeout(140);
+  await page.locator(".composer-pause").click();
+  await page.waitForTimeout(200);
+  const pausedLabel = (await page.locator(".chat-title .eyebrow").innerText()).trim();
+  const pausedButton = (await page.locator(".composer-pause").innerText()).trim();
+  const beforeText = await page.locator(".live-bubble").innerText();
+  await page.waitForTimeout(450);
+  const duringText = await page.locator(".live-bubble").innerText();
+  await page.locator(".composer-pause").click();
+  await page.waitForTimeout(100);
+  const resumedLabel = (await page.locator(".composer-pause").innerText()).trim();
+  await page.waitForTimeout(1400);
+  const finalRows = await page.locator(".bubble-row").count();
+  const finalLabel = (await page.locator(".chat-title .eyebrow").innerText()).trim();
+  console.log(
+    "pause-resume: paused",
+    pausedLabel,
+    "button",
+    pausedButton,
+    "frozen",
+    beforeText === duringText,
+    "resumedButton",
+    resumedLabel,
+    "final",
+    finalLabel,
+    "rows",
+    finalRows,
+    "errors:",
+    errors,
+  );
+  await page.screenshot({ path: path.join(outDir, "ui-15-chat-paused-resumed.png") });
   await browser.close();
 }
 

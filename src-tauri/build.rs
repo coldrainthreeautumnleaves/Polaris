@@ -3,6 +3,7 @@ const APP_COMMANDS: &[&str] = &[
     "agent_send",
     "agent_decide_tool",
     "agent_cancel",
+    "agent_pause",
     "agent_retry",
     "agent_get_state",
     "list_capabilities",

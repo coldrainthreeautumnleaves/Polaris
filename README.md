@@ -89,14 +89,17 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
   button label as “发送” (disabled spinner while the reply streams). In the
   composer, tap Enter to send and hold Enter (500 ms) to insert a newline;
   Shift/Alt+Enter also insert a newline.
-- **Cancel & retry**: while a model stream is active the composer shows
-  “停止”; `agent_cancel` sets a per-task cancellation flag checked on every
-  streamed chunk, the partial response is discarded, the task is marked
-  `cancelled`, and the browser shows “已取消”. A “重试” button then calls
+- **Pause, cancel & retry**: while a model stream is active the composer shows
+  “暂停 / 继续” and “停止”; `agent_pause` toggles a per-task pause flag and the
+  stream waits before reading the next chunk (“已暂停” in the header) until
+  resumed. `agent_cancel` sets a per-task cancellation flag checked on every
+  streamed chunk (and while paused), the partial response is discarded, the task
+  is marked `cancelled`, and the browser shows “已取消”. A “重试” button then calls
   `agent_retry`, which removes messages after the last user message and reruns
-  that turn. Cancellation and retry requests are audited. A terminal command
-  already running is still governed by its timeout; stopping it mid-process is
-  not yet supported.
+  that turn. Pause, resume, cancellation and retry requests are audited. The
+  run time budget keeps counting while paused. A terminal command already
+  running is still governed by its timeout; stopping it mid-process is not yet
+  supported.
 - **Memory & knowledge tools for the agent**: `remember_memory` writes a
   long-term memory only after explicit user approval (web UI shows the content,
   kind and scope); `remember_knowledge` writes a knowledge-base document

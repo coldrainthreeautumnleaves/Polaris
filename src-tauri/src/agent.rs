@@ -1693,6 +1693,7 @@ async fn call_chat_completion_stream<F>(
     messages: &[Value],
     tools: &Value,
     cancel: &AtomicBool,
+    paused: &AtomicBool,
     mut on_delta: F,
 ) -> Result<StreamOutcome, String>
 where
@@ -1701,6 +1702,7 @@ where
     if cancel.load(Ordering::Relaxed) {
         return Err("已取消".into());
     }
+    wait_while_paused(cancel, paused).await?;
     let url = format!("{}/chat/completions", config.base_url.trim_end_matches('/'));
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(300))
@@ -1748,6 +1750,7 @@ where
     let mut raw_body: Vec<u8> = Vec::new();
     let mut done = false;
     while !done {
+        wait_while_paused(cancel, paused).await?;
         let chunk = response
             .chunk()
             .await
@@ -1866,6 +1869,34 @@ fn finish_cancel(state: &tauri::State<'_, AppState>, task_id: &str, flag: &Arc<A
     }
 }
 
+async fn wait_while_paused(cancel: &AtomicBool, paused: &AtomicBool) -> Result<(), String> {
+    while paused.load(Ordering::Relaxed) {
+        if cancel.load(Ordering::Relaxed) {
+            return Err("已取消".into());
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    Ok(())
+}
+
+fn begin_pause(state: &tauri::State<'_, AppState>, task_id: &str) -> Arc<AtomicBool> {
+    let flag = Arc::new(AtomicBool::new(false));
+    if let Ok(mut map) = state.pauses.lock() {
+        map.insert(task_id.to_string(), flag.clone());
+    }
+    flag
+}
+
+fn finish_pause(state: &tauri::State<'_, AppState>, task_id: &str, flag: &Arc<AtomicBool>) {
+    if let Ok(mut map) = state.pauses.lock()
+        && map
+            .get(task_id)
+            .is_some_and(|current| Arc::ptr_eq(current, flag))
+    {
+        map.remove(task_id);
+    }
+}
+
 fn mark_task_cancelled(
     state: &tauri::State<'_, AppState>,
     task_id: &str,
@@ -1895,7 +1926,9 @@ async fn run_agent_task(
     task_id: &str,
 ) -> Result<AgentStateView, String> {
     let cancel = begin_cancel(state, task_id);
-    let result = run_model_step(state, app, task_id, &cancel).await;
+    let paused = begin_pause(state, task_id);
+    let result = run_model_step(state, app, task_id, &cancel, &paused).await;
+    finish_pause(state, task_id, &paused);
     finish_cancel(state, task_id, &cancel);
     if cancel.load(Ordering::SeqCst) && result.is_err() {
         return mark_task_cancelled(state, task_id);
@@ -1928,6 +1961,7 @@ async fn run_model_step(
     app: &tauri::AppHandle,
     task_id: &str,
     cancel: &AtomicBool,
+    paused: &AtomicBool,
 ) -> Result<AgentStateView, String> {
     let (time_limit_ms, repeat_limit) = {
         let conn = lock_db(state)?;
@@ -2008,6 +2042,7 @@ async fn run_model_step(
             &context.messages,
             &tools_payload,
             cancel,
+            paused,
             |kind, delta| emit_agent_stream(app, task_id, &stream_id, kind, delta),
         )
         .await
@@ -2031,6 +2066,7 @@ async fn run_model_step(
                     &context.messages,
                     &json!([]),
                     cancel,
+                    paused,
                     |kind, delta| emit_agent_stream(app, task_id, &retry_stream_id, kind, delta),
                 )
                 .await?
@@ -2490,6 +2526,40 @@ pub fn agent_cancel(state: tauri::State<'_, AppState>, task_id: String) -> Resul
 }
 
 #[tauri::command]
+pub fn agent_pause(
+    state: tauri::State<'_, AppState>,
+    task_id: String,
+    paused: bool,
+) -> Result<bool, String> {
+    let flag = state
+        .pauses
+        .lock()
+        .map_err(|_| "暂停状态已损坏".to_string())?
+        .get(&task_id)
+        .cloned();
+    let Some(flag) = flag else {
+        return Ok(false);
+    };
+    flag.store(paused, Ordering::SeqCst);
+    if let Ok(conn) = state.db.lock() {
+        let _ = crate::audit::append_audit(
+            &conn,
+            Some(&task_id),
+            "user",
+            if paused {
+                "agent.pause"
+            } else {
+                "agent.resume"
+            },
+            None,
+            Some("requested"),
+            None,
+        );
+    }
+    Ok(true)
+}
+
+#[tauri::command]
 pub async fn agent_retry(
     state: tauri::State<'_, AppState>,
     app: tauri::AppHandle,
@@ -2655,6 +2725,7 @@ mod tests {
             .unwrap();
         let mut deltas: Vec<(String, String)> = Vec::new();
         let cancel = AtomicBool::new(false);
+        let paused = AtomicBool::new(false);
         let outcome = runtime
             .block_on(call_chat_completion_stream(
                 &config,
@@ -2662,6 +2733,7 @@ mod tests {
                 &[json!({"role": "user", "content": "hi"})],
                 &tools_json(),
                 &cancel,
+                &paused,
                 |kind, delta| deltas.push((kind.to_string(), delta.to_string())),
             ))
             .unwrap();
@@ -3076,6 +3148,7 @@ mod tests {
             .build()
             .unwrap();
         let cancel = AtomicBool::new(false);
+        let paused = AtomicBool::new(false);
         let error = runtime
             .block_on(call_chat_completion_stream(
                 &config,
@@ -3083,6 +3156,7 @@ mod tests {
                 &[json!({"role": "user", "content": "hi"})],
                 &tools_json(),
                 &cancel,
+                &paused,
                 |_, _| {},
             ))
             .unwrap_err();
@@ -3204,6 +3278,36 @@ mod tests {
     }
 
     #[test]
+    fn paused_stream_waits_until_resumed_or_cancelled() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let cancel = AtomicBool::new(false);
+        let paused = Arc::new(AtomicBool::new(true));
+        let release = paused.clone();
+        let started = Instant::now();
+        let releaser = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(80));
+            release.store(false, Ordering::SeqCst);
+        });
+        runtime
+            .block_on(wait_while_paused(&cancel, &paused))
+            .unwrap();
+        releaser.join().unwrap();
+        assert!(started.elapsed() >= Duration::from_millis(40));
+
+        let cancel = AtomicBool::new(true);
+        let paused = AtomicBool::new(true);
+        assert_eq!(
+            runtime
+                .block_on(wait_while_paused(&cancel, &paused))
+                .unwrap_err(),
+            "已取消"
+        );
+    }
+
+    #[test]
     fn cancelled_stream_returns_immediately() {
         let config = ModelConfig {
             base_url: "http://127.0.0.1:1/v1".into(),
@@ -3211,6 +3315,7 @@ mod tests {
             ..Default::default()
         };
         let cancel = AtomicBool::new(true);
+        let paused = AtomicBool::new(false);
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -3221,6 +3326,7 @@ mod tests {
             &[],
             &json!([]),
             &cancel,
+            &paused,
             |_, _| {},
         ));
         assert_eq!(outcome.unwrap_err(), "已取消");

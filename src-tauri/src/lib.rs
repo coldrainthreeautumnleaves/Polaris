@@ -23,6 +23,7 @@ pub struct AppState {
     pub db: Mutex<Connection>,
     pub db_path: PathBuf,
     pub cancellations: Mutex<HashMap<String, Arc<AtomicBool>>>,
+    pub pauses: Mutex<HashMap<String, Arc<AtomicBool>>>,
 }
 
 #[derive(Debug, Serialize)]
@@ -71,6 +72,7 @@ pub fn run() {
                 db: Mutex::new(conn),
                 db_path,
                 cancellations: Mutex::new(HashMap::new()),
+                pauses: Mutex::new(HashMap::new()),
             });
             Ok(())
         })
@@ -79,6 +81,7 @@ pub fn run() {
             agent::agent_send,
             agent::agent_decide_tool,
             agent::agent_cancel,
+            agent::agent_pause,
             agent::agent_retry,
             agent::agent_get_state,
             capabilities::list_capabilities,

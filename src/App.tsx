@@ -13,6 +13,8 @@ import {
   HardDriveDownload,
   Minus,
   Palette,
+  Pause,
+  Play,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -334,6 +336,8 @@ function ChatPage({
   const [sending, setSending] = useState(false);
   const [deciding, setDeciding] = useState<string | null>(null);
   const [cancelling, setCancelling] = useState(false);
+  const [paused, setPaused] = useState(false);
+  const [pausing, setPausing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loadingHistory, setLoadingHistory] = useState(true);
   const [modelReady, setModelReady] = useState<boolean | null>(null);
@@ -350,6 +354,10 @@ function ChatPage({
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
   const enterHoldTimerRef = useRef<number | null>(null);
   const enterHeldRef = useRef(false);
+
+  useEffect(() => {
+    if (live === null) setPaused(false);
+  }, [live]);
 
   useEffect(() => {
     let alive = true;
@@ -562,6 +570,21 @@ function ChatPage({
     }
   };
 
+  const togglePause = async () => {
+    const taskId = live?.taskId;
+    if (!taskId || pausing || cancelling) return;
+    const next = !paused;
+    setPausing(true);
+    try {
+      const changed = await invoke<boolean>("agent_pause", { taskId, paused: next });
+      if (changed) setPaused(next);
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setPausing(false);
+    }
+  };
+
   const retryRun = async () => {
     if (!view?.taskId || sending || deciding) return;
     setSending(true);
@@ -704,8 +727,14 @@ function ChatPage({
       <section className="chat-main">
         <header className="chat-header">
           <div className="chat-title">
-            <span className={`eyebrow ${view?.status === "awaiting_approval" ? "eyebrow-warn" : ""}`}>
-              {view?.status === "awaiting_approval" ? "等待你的批准" : view?.status === "cancelled" ? "已取消" : "对话"}
+            <span className={`eyebrow ${paused || view?.status === "awaiting_approval" ? "eyebrow-warn" : ""}`}>
+              {paused
+                ? "已暂停"
+                : view?.status === "awaiting_approval"
+                  ? "等待你的批准"
+                  : view?.status === "cancelled"
+                    ? "已取消"
+                    : "对话"}
             </span>
             <h1>{activeTask ? activeTask.title : "新对话"}</h1>
           </div>
@@ -1010,6 +1039,17 @@ function ChatPage({
             <div className="composer-row">
               <span className="small muted">回车发送 · 长按回车换行 · 本机执行须你批准</span>
               <div className="composer-actions">
+                {live !== null ? (
+                  <button
+                    className="button button-small composer-pause"
+                    type="button"
+                    disabled={pausing || cancelling || !activeRunTaskId}
+                    onClick={() => void togglePause()}
+                  >
+                    {paused ? <Play size={13} /> : <Pause size={13} />}
+                    {pausing ? "请稍候……" : paused ? "继续" : "暂停"}
+                  </button>
+                ) : null}
                 {live !== null ? (
                   <button
                     className="button button-small composer-stop"

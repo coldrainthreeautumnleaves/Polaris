@@ -16,6 +16,7 @@
     "allow-agent-send",
     "allow-agent-decide-tool",
     "allow-agent-cancel",
+    "allow-agent-pause",
     "allow-agent-retry",
     "allow-agent-get-state",
     "allow-list-capabilities",

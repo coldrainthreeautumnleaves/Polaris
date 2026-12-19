@@ -29,6 +29,7 @@ portable-pty = "0.9.0"
 rusqlite = { version = "0.44.0", features = ["bundled", "backup"] }
 keyring = { version = "4.2.0", features = ["v1"] }
 reqwest = { version = "0.13.5", default-features = false, features = ["json", "rustls"] }
+tokio = { version = "1.54.2", features = ["time"] }
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
