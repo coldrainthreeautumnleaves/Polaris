@@ -5,7 +5,8 @@ use serde::{Deserialize, Serialize};
 
 const MODEL_CONFIG_KEY: &str = "model_config";
 const KEYRING_SERVICE: &str = "com.desktopagent.platform";
-const KEYRING_USER: &str = "model-api-key";
+const CHAT_KEY_USER: &str = "model-api-key";
+const EMBEDDING_KEY_USER: &str = "model-embedding-api-key";
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
@@ -13,15 +14,19 @@ pub struct ModelConfig {
     pub base_url: String,
     pub chat_model: String,
     pub embedding_model: String,
+    #[serde(default)]
+    pub embedding_base_url: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelConfigView {
     pub base_url: String,
+    pub embedding_base_url: String,
     pub chat_model: String,
     pub embedding_model: String,
     pub has_api_key: bool,
+    pub has_embedding_api_key: bool,
     pub keyring_available: bool,
 }
 
@@ -29,17 +34,29 @@ pub struct ModelConfigView {
 #[serde(rename_all = "camelCase")]
 pub struct ModelConfigInput {
     pub base_url: String,
+    pub embedding_base_url: String,
     pub chat_model: String,
     pub embedding_model: String,
     pub api_key: Option<String>,
+    pub embedding_api_key: Option<String>,
 }
 
-fn keyring_entry() -> Result<Entry, String> {
-    Entry::new(KEYRING_SERVICE, KEYRING_USER).map_err(|e| format!("Windows 凭据管理器不可用：{e}"))
+fn keyring_entry_for(username: &str) -> Result<Entry, String> {
+    Entry::new(KEYRING_SERVICE, username).map_err(|e| format!("Windows 凭据管理器不可用：{e}"))
 }
 
 pub fn get_api_key() -> Option<String> {
-    let entry = keyring_entry().ok()?;
+    let entry = keyring_entry_for(CHAT_KEY_USER).ok()?;
+    if let Ok(value) = entry.get_password()
+        && !value.trim().is_empty()
+    {
+        return Some(value);
+    }
+    None
+}
+
+pub fn get_embedding_api_key() -> Option<String> {
+    let entry = keyring_entry_for(EMBEDDING_KEY_USER).ok()?;
     if let Ok(value) = entry.get_password()
         && !value.trim().is_empty()
     {
@@ -49,10 +66,17 @@ pub fn get_api_key() -> Option<String> {
 }
 
 fn set_api_key(value: &str) -> Result<(), String> {
-    let entry = keyring_entry()?;
+    let entry = keyring_entry_for(CHAT_KEY_USER)?;
     entry
         .set_password(value)
         .map_err(|e| format!("保存 API Key 失败：{e}"))
+}
+
+fn set_embedding_api_key(value: &str) -> Result<(), String> {
+    let entry = keyring_entry_for(EMBEDDING_KEY_USER)?;
+    entry
+        .set_password(value)
+        .map_err(|e| format!("保存向量接口 API Key 失败：{e}"))
 }
 
 pub fn get_config_row(conn: &Connection) -> Result<ModelConfig, String> {
@@ -84,11 +108,13 @@ pub fn save_config_row(conn: &Connection, config: &ModelConfig) -> Result<(), St
 fn view(conn: &Connection) -> Result<ModelConfigView, String> {
     let config = get_config_row(conn)?;
     Ok(ModelConfigView {
+        embedding_base_url: config.embedding_base_url.clone(),
         base_url: config.base_url,
         chat_model: config.chat_model,
         embedding_model: config.embedding_model,
         has_api_key: get_api_key().is_some(),
-        keyring_available: keyring_entry().is_ok(),
+        has_embedding_api_key: get_embedding_api_key().is_some(),
+        keyring_available: keyring_entry_for(CHAT_KEY_USER).is_ok(),
     })
 }
 
@@ -113,18 +139,35 @@ pub fn save_model_config(
     input: ModelConfigInput,
 ) -> Result<ModelConfigView, String> {
     let base_url = input.base_url.trim().trim_end_matches('/').to_string();
-    if !(base_url.starts_with("http://") || base_url.starts_with("https://")) {
-        return Err("Base URL 必须以 http:// 或 https:// 开头".into());
+    let embedding_base_url = input
+        .embedding_base_url
+        .trim()
+        .trim_end_matches('/')
+        .to_string();
+    for (label, value) in [
+        ("对话接口 Base URL", &base_url),
+        ("向量接口 Base URL", &embedding_base_url),
+    ] {
+        if !value.is_empty() && !(value.starts_with("http://") || value.starts_with("https://")) {
+            return Err(format!("{label} 必须以 http:// 或 https:// 开头"));
+        }
     }
     let chat_model = input.chat_model.trim().to_string();
     let embedding_model = input.embedding_model.trim().to_string();
     if chat_model.is_empty() && embedding_model.is_empty() {
         return Err("对话服务标识和向量检索服务标识至少填一个".into());
     }
+    if !chat_model.is_empty() && base_url.is_empty() {
+        return Err("填写对话服务标识时，也要填写对话接口 Base URL".into());
+    }
+    if !embedding_model.is_empty() && embedding_base_url.is_empty() {
+        return Err("填写向量检索服务标识时，也要填写向量接口 Base URL".into());
+    }
     let config = ModelConfig {
         base_url,
         chat_model,
         embedding_model,
+        embedding_base_url,
     };
     let conn = lock_db(&state)?;
     save_config_row(&conn, &config)?;
@@ -134,16 +177,24 @@ pub fn save_model_config(
             set_api_key(key)?;
         }
     }
+    if let Some(key) = input.embedding_api_key {
+        let key = key.trim();
+        if !key.is_empty() {
+            set_embedding_api_key(key)?;
+        }
+    }
     view(&conn)
 }
 
 #[tauri::command]
 pub fn clear_model_api_key() -> Result<bool, String> {
-    let entry = keyring_entry()?;
-    match entry.delete_credential() {
-        Ok(()) => Ok(true),
-        Err(_) => Ok(false),
-    }
+    let chat = keyring_entry_for(CHAT_KEY_USER)?
+        .delete_credential()
+        .is_ok();
+    let embedding = keyring_entry_for(EMBEDDING_KEY_USER)?
+        .delete_credential()
+        .is_ok();
+    Ok(chat || embedding)
 }
 
 #[cfg(test)]
@@ -158,6 +209,7 @@ mod tests {
         assert_eq!(get_config_row(&conn).unwrap().base_url, "");
         let cfg = ModelConfig {
             base_url: "https://api.example.com/v1".into(),
+            embedding_base_url: "https://vector.example.com/v1".into(),
             chat_model: "chat-model".into(),
             embedding_model: "embed-model".into(),
         };
@@ -165,6 +217,17 @@ mod tests {
         let loaded = get_config_row(&conn).unwrap();
         assert_eq!(loaded.base_url, cfg.base_url);
         assert_eq!(loaded.embedding_model, "embed-model");
+        assert_eq!(loaded.embedding_base_url, cfg.embedding_base_url);
+    }
+
+    #[test]
+    fn legacy_config_without_embedding_base_url_still_loads() {
+        let old: ModelConfig = serde_json::from_str(
+            r#"{"baseUrl":"https://chat.example.com/v1","chatModel":"chat","embeddingModel":"embed"}"#,
+        )
+        .unwrap();
+        assert_eq!(old.base_url, "https://chat.example.com/v1");
+        assert_eq!(old.embedding_base_url, "");
     }
 
     #[test]

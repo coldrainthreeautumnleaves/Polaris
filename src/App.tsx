@@ -124,9 +124,11 @@ type ShellInfo = {
 
 type ModelConfigView = {
   baseUrl: string;
+  embeddingBaseUrl: string;
   chatModel: string;
   embeddingModel: string;
   hasApiKey: boolean;
+  hasEmbeddingApiKey: boolean;
   keyringAvailable: boolean;
 };
 
@@ -1578,9 +1580,11 @@ function ProviderSettingsPage() {
   const [model, setModel] = useState<ModelConfigView | null>(null);
   const [embedding, setEmbedding] = useState<EmbeddingStatus | null>(null);
   const [baseUrl, setBaseUrl] = useState("");
+  const [embeddingBaseUrl, setEmbeddingBaseUrl] = useState("");
   const [chatModel, setChatModel] = useState("");
   const [embeddingModel, setEmbeddingModel] = useState("");
   const [apiKey, setApiKey] = useState("");
+  const [embeddingApiKey, setEmbeddingApiKey] = useState("");
   const [saving, setSaving] = useState(false);
   const [building, setBuilding] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -1595,6 +1599,7 @@ function ProviderSettingsPage() {
       setModel(config);
       setEmbedding(status);
       setBaseUrl(config.baseUrl);
+      setEmbeddingBaseUrl(config.embeddingBaseUrl);
       setChatModel(config.chatModel);
       setEmbeddingModel(config.embeddingModel);
       setError(null);
@@ -1617,13 +1622,16 @@ function ProviderSettingsPage() {
       const next = await invoke<ModelConfigView>("save_model_config", {
         input: {
           baseUrl,
+          embeddingBaseUrl,
           chatModel,
           embeddingModel,
           apiKey: apiKey.trim() ? apiKey.trim() : null,
+          embeddingApiKey: embeddingApiKey.trim() ? embeddingApiKey.trim() : null,
         },
       });
       setModel(next);
       setApiKey("");
+      setEmbeddingApiKey("");
       setEmbedding(await invoke<EmbeddingStatus>("embedding_status"));
     } catch (err) {
       setError(errorText(err));
@@ -1650,6 +1658,13 @@ function ProviderSettingsPage() {
     }
   };
 
+  const chatReady = Boolean(
+    model && model.hasApiKey && model.baseUrl.trim() && model.chatModel.trim(),
+  );
+  const embeddingReady = Boolean(
+    model && model.hasEmbeddingApiKey && model.embeddingBaseUrl.trim() && model.embeddingModel.trim(),
+  );
+
   return (
     <div className="page-stack provider-settings">
       <section className="provider-overview">
@@ -1657,16 +1672,16 @@ function ProviderSettingsPage() {
           <span className="eyebrow">BYOK · OpenAI 兼容接口</span>
           <h2>统一连接设置</h2>
           <p>
-            连接一个 OpenAI 兼容服务商；对话与向量检索共用同一套 Base URL 与 API Key。密钥只存在 Windows
+            对话接口与向量接口各自使用独立的 Base URL、服务标识和 API Key。密钥只存在 Windows
             凭据管理器，不写入 SQLite，也不会回传给前端。
           </p>
         </div>
         <div className="provider-overview-badges">
-          <Tag tone={model?.hasApiKey ? "ok" : "warn"}>
-            {model?.hasApiKey ? "API Key 已保存" : "API Key 未设置"}
+          <Tag tone={chatReady ? "ok" : "warn"}>
+            {chatReady ? "对话接口已就绪" : "对话接口未就绪"}
           </Tag>
-          <Tag tone={model?.baseUrl ? "accent" : "neutral"}>
-            {model?.baseUrl ? "地址已设置" : "地址未设置"}
+          <Tag tone={embeddingReady ? "ok" : "warn"}>
+            {embeddingReady ? "向量接口已就绪" : "向量接口未就绪"}
           </Tag>
         </div>
       </section>
@@ -1676,61 +1691,107 @@ function ProviderSettingsPage() {
       <form className="panel provider-form" onSubmit={saveModel}>
         <div className="panel-header">
           <div>
-            <h3>连接信息</h3>
-            <p className="muted">填写服务商地址、接口中的服务标识和 API Key。</p>
+            <h3>接口配置</h3>
+            <p className="muted">对话接口和向量接口分别独立配置，不共用地址与密钥。</p>
           </div>
         </div>
-        <div className="form-grid">
-          <label className="field span-2">
-            <span>Base URL</span>
-            <input
-              value={baseUrl}
-              onChange={(event) => setBaseUrl(event.target.value)}
-              placeholder="https://api.example.com/v1"
-              spellCheck={false}
-              autoCapitalize="off"
-            />
-          </label>
-          <label className="field">
-            <span>对话服务标识（服务商接口的 model）</span>
-            <input
-              value={chatModel}
-              onChange={(event) => setChatModel(event.target.value)}
-              placeholder="例如：deepseek-chat"
-              spellCheck={false}
-            />
-          </label>
-          <label className="field">
-            <span>向量检索服务标识（服务商接口的 model）</span>
-            <input
-              value={embeddingModel}
-              onChange={(event) => setEmbeddingModel(event.target.value)}
-              placeholder="例如：text-embedding-3-small"
-              spellCheck={false}
-            />
-          </label>
-          <label className="field span-2">
-            <span>API Key</span>
-            <input
-              type="password"
-              value={apiKey}
-              onChange={(event) => setApiKey(event.target.value)}
-              placeholder={model?.hasApiKey ? "已保存；留空表示不修改" : "输入 API Key（存 Windows 凭据管理器）"}
-              autoComplete="off"
-              spellCheck={false}
-            />
-          </label>
-          <div className="form-actions span-2">
-            <span className="small muted">
-              {model && !model.keyringAvailable
-                ? "Windows 凭据管理器当前不可用"
-                : "保存后由 Rust 侧读取密钥；不会出现在日志与导出包里"}
-            </span>
-            <button className="button button-primary" type="submit" disabled={saving}>
-              <Save size={15} />
-              {saving ? "保存中……" : "保存服务商配置"}
-            </button>
-          </div>
+        <div className="api-config-grid">
+          <section className="api-config-block">
+            <div className="api-config-head">
+              <div>
+                <span className="eyebrow">CHAT</span>
+                <h4>对话接口</h4>
+                <p className="api-config-desc">OpenAI 兼容 /chat/completions</p>
+              </div>
+              <Tag tone={chatReady ? "ok" : "warn"}>{chatReady ? "已就绪" : "未就绪"}</Tag>
+            </div>
+            <div className="form-grid api-form-fields">
+              <label className="field span-2">
+                <span>对话接口 Base URL</span>
+                <input
+                  value={baseUrl}
+                  onChange={(event) => setBaseUrl(event.target.value)}
+                  placeholder="https://api.example.com/v1"
+                  spellCheck={false}
+                  autoCapitalize="off"
+                />
+              </label>
+              <label className="field span-2">
+                <span>对话服务标识（接口的 model）</span>
+                <input
+                  value={chatModel}
+                  onChange={(event) => setChatModel(event.target.value)}
+                  placeholder="例如：deepseek-chat"
+                  spellCheck={false}
+                />
+              </label>
+              <label className="field span-2">
+                <span>对话接口 API Key</span>
+                <input
+                  type="password"
+                  value={apiKey}
+                  onChange={(event) => setApiKey(event.target.value)}
+                  placeholder={model?.hasApiKey ? "已保存；留空表示不修改" : "输入 API Key（存 Windows 凭据管理器）"}
+                  autoComplete="off"
+                  spellCheck={false}
+                />
+              </label>
+            </div>
+          </section>
+
+          <section className="api-config-block">
+            <div className="api-config-head">
+              <div>
+                <span className="eyebrow">EMBEDDING</span>
+                <h4>向量接口</h4>
+                <p className="api-config-desc">OpenAI 兼容 /embeddings</p>
+              </div>
+              <Tag tone={embeddingReady ? "ok" : "warn"}>{embeddingReady ? "已就绪" : "未就绪"}</Tag>
+            </div>
+            <div className="form-grid api-form-fields">
+              <label className="field span-2">
+                <span>向量接口 Base URL</span>
+                <input
+                  value={embeddingBaseUrl}
+                  onChange={(event) => setEmbeddingBaseUrl(event.target.value)}
+                  placeholder="https://embedding.example.com/v1"
+                  spellCheck={false}
+                  autoCapitalize="off"
+                />
+              </label>
+              <label className="field span-2">
+                <span>向量检索服务标识（接口的 model）</span>
+                <input
+                  value={embeddingModel}
+                  onChange={(event) => setEmbeddingModel(event.target.value)}
+                  placeholder="例如：text-embedding-3-small"
+                  spellCheck={false}
+                />
+              </label>
+              <label className="field span-2">
+                <span>向量接口 API Key</span>
+                <input
+                  type="password"
+                  value={embeddingApiKey}
+                  onChange={(event) => setEmbeddingApiKey(event.target.value)}
+                  placeholder={model?.hasEmbeddingApiKey ? "已保存；留空表示不修改" : "输入向量接口 API Key（单独保存）"}
+                  autoComplete="off"
+                  spellCheck={false}
+                />
+              </label>
+            </div>
+          </section>
+        </div>
+        <div className="form-actions provider-form-actions">
+          <span className="small muted">
+            {model && !model.keyringAvailable
+              ? "Windows 凭据管理器当前不可用"
+              : "两份密钥分开存放在 Windows 凭据管理器；不会出现在日志与导出包里"}
+          </span>
+          <button className="button button-primary" type="submit" disabled={saving}>
+            <Save size={15} />
+            {saving ? "保存中……" : "保存服务商配置"}
+          </button>
         </div>
       </form>
 
@@ -1738,7 +1799,7 @@ function ProviderSettingsPage() {
         <div className="panel-header">
           <div>
             <h3>向量索引</h3>
-            <p className="muted">记忆和知识块向量化后参与混合检索；模型或维度变化后在这里重建。</p>
+            <p className="muted">记忆和知识块向量化后参与混合检索；向量接口或维度变化后在这里重建。</p>
           </div>
           <Tag tone={embedding?.configured ? "ok" : "warn"}>
             {embedding?.configured ? "已就绪" : "未就绪"}
@@ -1768,7 +1829,7 @@ function ProviderSettingsPage() {
             type="button"
             disabled={building || !embedding?.configured}
             onClick={() => void rebuildEmbeddings()}
-            title={embedding?.configured ? undefined : "先配置 Base URL、向量检索服务标识和 API Key"}
+            title={embedding?.configured ? undefined : "先在向量接口中填写 Base URL、向量检索服务标识和 API Key"}
           >
             <RefreshCw size={14} className={building ? "spin" : ""} />
             {building ? "正在重建向量索引……" : "重建向量索引"}

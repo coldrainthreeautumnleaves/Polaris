@@ -2743,6 +2743,70 @@ button:disabled {
   gap: 14px;
 }
 
+.api-config-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.api-config-block {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  background: linear-gradient(180deg, #fcfcff, #f8f9ff);
+  border: 1px solid #e1e6f3;
+  border-radius: 14px;
+}
+
+.api-config-block:nth-child(2) {
+  background: linear-gradient(180deg, #fdfcff, #f7f5ff);
+  border-color: #dfdefa;
+}
+
+.api-config-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.api-config-head .eyebrow {
+  margin: 0 0 2px;
+  color: #7c84a6;
+  font-size: 9px;
+  letter-spacing: 0.14em;
+}
+
+.api-config-head h4 {
+  margin: 0;
+  color: #1c2441;
+  font-size: 15px;
+  letter-spacing: -0.01em;
+}
+
+.api-config-desc {
+  margin: 4px 0 0;
+  color: #9199b3;
+  font-size: 10.5px;
+}
+
+.api-form-fields {
+  gap: 10px;
+}
+
+.api-form-fields .field > span {
+  font-size: 10.5px;
+}
+
+.api-form-fields input {
+  min-height: 36px;
+}
+
+.provider-form-actions {
+  margin-top: 16px;
+}
+
 .embedding-box {
   background: linear-gradient(135deg, #f8f9ff, #f3f5ff);
   border-color: #dfe4f6;
@@ -2962,5 +3026,9 @@ body {
     flex-direction: row;
     align-items: center;
     flex-wrap: wrap;
+  }
+
+  .api-config-grid {
+    grid-template-columns: minmax(0, 1fr);
   }
 }

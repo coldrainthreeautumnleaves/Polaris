@@ -1318,6 +1318,7 @@ mod tests {
             base_url: format!("http://127.0.0.1:{port}/v1"),
             chat_model: "test-chat".into(),
             embedding_model: String::new(),
+            embedding_base_url: String::new(),
         };
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()

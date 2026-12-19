@@ -1,7 +1,7 @@
 use crate::AppState;
 use crate::knowledge::{KnowledgeHit, search_knowledge_rows};
 use crate::memory::{Memory, get_memory_row, search_memory_rows};
-use crate::settings::{get_api_key, get_config_row};
+use crate::settings::{get_config_row, get_embedding_api_key};
 use chrono::Utc;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
@@ -78,9 +78,10 @@ fn embedding_credentials(
         let conn = lock_db(state)?;
         get_config_row(&conn)?
     };
-    let key = get_api_key().ok_or_else(|| "尚未配置 API Key（Windows 凭据管理器）".to_string())?;
-    if config.base_url.trim().is_empty() {
-        return Err("尚未配置服务商 Base URL".into());
+    let key = get_embedding_api_key()
+        .ok_or_else(|| "尚未配置向量接口 API Key（Windows 凭据管理器）".to_string())?;
+    if config.embedding_base_url.trim().is_empty() {
+        return Err("尚未配置向量接口 Base URL".into());
     }
     if config.embedding_model.trim().is_empty() {
         return Err("尚未配置向量检索服务标识".into());
@@ -158,12 +159,12 @@ async fn query_embedding(state: &tauri::State<'_, AppState>, query: &str) -> Opt
         let conn = lock_db(state).ok()?;
         get_config_row(&conn).ok()?
     };
-    if config.base_url.trim().is_empty() || config.embedding_model.trim().is_empty() {
+    if config.embedding_base_url.trim().is_empty() || config.embedding_model.trim().is_empty() {
         return None;
     }
-    let key = get_api_key()?;
+    let key = get_embedding_api_key()?;
     call_embeddings(
-        &config.base_url,
+        &config.embedding_base_url,
         &key,
         &config.embedding_model,
         &[query.to_string()],
@@ -294,13 +295,13 @@ fn merge_knowledge(
 pub fn embedding_status(state: tauri::State<'_, AppState>) -> Result<EmbeddingStatus, String> {
     let conn = lock_db(&state)?;
     let config = get_config_row(&conn)?;
-    let key = get_api_key();
+    let key = get_embedding_api_key();
     let count = |sql: &str| -> Result<i64, String> {
         conn.query_row(sql, [], |row| row.get(0))
             .map_err(|e| e.to_string())
     };
     Ok(EmbeddingStatus {
-        configured: !config.base_url.trim().is_empty()
+        configured: !config.embedding_base_url.trim().is_empty()
             && !config.embedding_model.trim().is_empty()
             && key.is_some(),
         embedding_model: config.embedding_model,
@@ -382,14 +383,14 @@ pub async fn rebuild_embeddings(
     }
 
     let memory_vectors = embed_items(
-        &config.base_url,
+        &config.embedding_base_url,
         &key,
         &config.embedding_model,
         &memory_items,
     )
     .await?;
     let chunk_vectors = embed_items(
-        &config.base_url,
+        &config.embedding_base_url,
         &key,
         &config.embedding_model,
         &chunk_items,

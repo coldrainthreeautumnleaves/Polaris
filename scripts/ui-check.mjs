@@ -106,9 +106,11 @@ function makeMocks(overrides = {}) {
     },
     get_model_config: {
       baseUrl: "https://api.example.com/v1",
+      embeddingBaseUrl: "https://embedding.example.com/v1",
       chatModel: "deepseek-chat",
       embeddingModel: "text-embedding-3-small",
       hasApiKey: true,
+      hasEmbeddingApiKey: true,
       keyringAvailable: true,
     },
     embedding_status: {

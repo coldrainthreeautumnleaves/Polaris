@@ -42,17 +42,18 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
 - **Tauri command allowlist**: `build.rs` declares `AppManifest::commands` for
   every application command, and the main-window capability lists only the
   generated `allow-*` permissions it needs (verified in sync with the handler).
-- **Backup & restore**: Settings → 模型与数据 → 备份与恢复. “立即备份” uses
+- **Backup & restore**: Settings → 数据与审计 → 备份与恢复. “立即备份” uses
   SQLite's online backup API to write an independent `agent-*.db` under the app
   data `backups/` folder; “恢复此备份” validates integrity and core tables,
   rejects path traversal, takes a `agent-before-restore-*.db` safety backup
   first, restores in place, then re-applies the schema and built-in capability
   registry. Both operations append audit records.
-- **Vector retrieval (v1.0 main feature)**: save an OpenAI-compatible Base URL,
-  chat model, embedding model, and API key in Settings; the key is stored in
-  Windows Credential Manager (never returned to the frontend). “重建向量索引”
-  embeds memories and knowledge chunks; memory/knowledge search merges keyword
-  hits with cosine-ranked vector hits. Without embedding config, keyword search
+- **Vector retrieval (v1.0 main feature)**: the embedding API is configured
+  separately from the chat API: its own Base URL, embedding service identifier
+  (`model`) and API key. Both API keys are stored separately in Windows
+  Credential Manager (never returned to the frontend). “重建向量索引” embeds
+  memories and knowledge chunks; memory/knowledge search merges keyword hits
+  with cosine-ranked vector hits. Without embedding config, keyword search
   remains the fallback.
 - **BYOK model chat + agent tool loop**: a conversation calls
   `/chat/completions`; the model can request `run_terminal`. **Every tool call
@@ -80,8 +81,8 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
 - **Mainstream chat layout**: left sidebar lists chat sessions and keeps the
   Settings button at the bottom-left; the right side is the conversation
   workspace (messages, approval cards, references, composer). Clicking Settings
-  opens a modal dialog with a dedicated **服务商** tab (Base URL, chat/embedding
-  service identifiers, API key, vector index) plus tabs for 数据与审计, 记忆,
+  opens a modal dialog with a dedicated **服务商** tab (independent chat and
+  embedding endpoints, service identifiers, API keys, vector index) plus tabs for 数据与审计, 记忆,
   知识库, 终端 and 能力. Closing supports the close button, backdrop click, and
   Escape.
 
