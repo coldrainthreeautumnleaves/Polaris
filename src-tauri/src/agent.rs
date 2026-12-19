@@ -901,7 +901,15 @@ fn relative_workspace_path(workspace: &Path, path: &Path) -> String {
     }
 }
 
-const SKIPPED_DIRS: &[&str] = &["node_modules", ".git", "target", "dist", "build", ".next"];
+const SKIPPED_DIRS: &[&str] = &[
+    "node_modules",
+    ".git",
+    ".desktop-agent",
+    "target",
+    "dist",
+    "build",
+    ".next",
+];
 
 fn collect_file_entries(
     workspace: &Path,
@@ -1176,6 +1184,42 @@ fn execute_local_tool_in_workspace(
         Some(result) => result,
         None => execute_local_tool(conn, name, arguments),
     }
+}
+
+fn spill_tool_output(workspace: &Path, content: &str) -> Result<String, String> {
+    let directory = workspace.join(".desktop-agent").join("tool-outputs");
+    fs::create_dir_all(&directory).map_err(|error| format!("创建工具输出目录失败：{error}"))?;
+    let file_name = format!(
+        "terminal-{}-{}.txt",
+        Utc::now().format("%Y%m%d-%H%M%S"),
+        Uuid::new_v4().simple()
+    );
+    fs::write(directory.join(&file_name), content)
+        .map_err(|error| format!("保存完整工具输出失败：{error}"))?;
+    Ok(format!(".desktop-agent/tool-outputs/{file_name}"))
+}
+
+fn terminal_tool_result(
+    result: &crate::terminal::TerminalResult,
+    max_output_chars: usize,
+    workspace: Option<&Path>,
+) -> String {
+    let total_chars = result.output.chars().count();
+    let truncated = total_chars > max_output_chars;
+    let output_file = if truncated {
+        workspace.and_then(|workspace| spill_tool_output(workspace, &result.output).ok())
+    } else {
+        None
+    };
+    json!({
+        "exitCode": result.exit_code,
+        "timedOut": result.timed_out,
+        "durationMs": result.duration_ms,
+        "output": truncate_chars(&result.output, max_output_chars),
+        "outputTruncated": truncated,
+        "outputFile": output_file
+    })
+    .to_string()
 }
 
 fn execute_local_tool(conn: &Connection, name: &str, arguments: &Value) -> String {
@@ -2031,14 +2075,14 @@ pub async fn agent_decide_tool(
                             .map(|value| value.to_string()),
                         timeout_ms: Some(timeout_ms),
                     };
+                    let workspace = {
+                        let conn = lock_db(&state)?;
+                        task_workspace_dir(&conn, &task_id).ok()
+                    };
                     match run_command_sync(request) {
-                        Ok(result) => json!({
-                            "exitCode": result.exit_code,
-                            "timedOut": result.timed_out,
-                            "durationMs": result.duration_ms,
-                            "output": truncate_chars(&result.output, max_output_chars)
-                        })
-                        .to_string(),
+                        Ok(result) => {
+                            terminal_tool_result(&result, max_output_chars, workspace.as_deref())
+                        }
                         Err(error) => json!({"error": error}).to_string(),
                     }
                 }
@@ -2559,6 +2603,35 @@ mod tests {
         .unwrap();
         assert!(denied_read["error"].is_string());
         fs::remove_dir_all(&workspace).unwrap();
+    }
+
+    #[test]
+    fn long_terminal_output_is_spilled_to_workspace() {
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = fs::canonicalize(dir.path()).unwrap();
+        let output = "alpha\n".repeat(20);
+        let result = crate::terminal::TerminalResult {
+            output: output.clone(),
+            exit_code: Some(0),
+            timed_out: false,
+            duration_ms: 3,
+        };
+        let payload: Value =
+            serde_json::from_str(&terminal_tool_result(&result, 20, Some(&workspace))).unwrap();
+        assert_eq!(payload["outputTruncated"], true);
+        assert_eq!(payload["exitCode"], 0);
+        assert!(payload["output"].as_str().unwrap().chars().count() <= 21);
+        let relative = payload["outputFile"].as_str().unwrap();
+        assert!(relative.starts_with(".desktop-agent/tool-outputs/terminal-"));
+        assert_eq!(
+            fs::read_to_string(workspace.join(relative)).unwrap(),
+            output
+        );
+
+        let without_workspace: Value =
+            serde_json::from_str(&terminal_tool_result(&result, 20, None)).unwrap();
+        assert!(without_workspace["outputFile"].is_null());
+        assert_eq!(without_workspace["outputTruncated"], true);
     }
 
     #[test]

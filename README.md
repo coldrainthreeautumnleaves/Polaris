@@ -114,7 +114,10 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
   oversized tool outputs for the prompt, and replace dropped history with a
   deterministic compaction summary (earlier user requests + last assistant
   excerpt). A `context_compaction` task checkpoint is written when compaction
-  happens.
+  happens. Terminal output over `model.chat.maxOutputChars` is truncated in the
+  tool result sent to the model; the complete output is kept at
+  `<workspace>/.desktop-agent/tool-outputs/terminal-*.txt` and returned in the
+  `outputFile` field so it remains available through the workspace file tools.
 - **Mainstream chat layout**: left sidebar lists chat sessions and keeps the
   Settings button at the bottom-left; the right side is the conversation
   workspace (messages, approval cards, references, composer). Clicking Settings
