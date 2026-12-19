@@ -70,7 +70,9 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
   The 服务商 tab exposes `reasoning_effort` (low / high / max, or off); the
   compatible fallback accepts a non-streaming JSON completion as well. Sending
   inserts the user bubble immediately, auto-scrolls the stream, and keeps the
-  button label as “发送” (disabled spinner while the reply streams).
+  button label as “发送” (disabled spinner while the reply streams). In the
+  composer, tap Enter to send and hold Enter (500 ms) to insert a newline;
+  Shift/Alt+Enter also insert a newline.
 - **Memory & knowledge tools for the agent**: `remember_memory` writes a
   long-term memory only after explicit user approval (web UI shows the content,
   kind and scope); read-only `search_memory` and `search_knowledge` run

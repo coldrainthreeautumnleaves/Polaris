@@ -447,4 +447,39 @@ async function open(mocks) {
   await browser.close();
 }
 
+// 7) Enter sends; holding Enter inserts a newline instead of sending.
+{
+  const { browser, page, errors } = await open(makeMocks());
+  await page.waitForTimeout(250);
+  const textarea = page.locator(".composer textarea");
+  await textarea.fill("第一行");
+  await page.keyboard.down("Enter");
+  await page.waitForTimeout(600);
+  await page.keyboard.up("Enter");
+  const longPressValue = await textarea.inputValue();
+  const longPressSent = await page.locator(".pending-user-bubble").count();
+  await page.keyboard.type("第二行");
+  await page.keyboard.press("Enter");
+  await page.waitForTimeout(40);
+  const enterSent = await page.locator(".pending-user-bubble").count();
+  const sentText = enterSent ? await page.locator(".pending-user-bubble").innerText() : "";
+  await page.waitForTimeout(1200);
+  const finalRows = await page.locator(".bubble-row").count();
+  console.log(
+    "enter-key: longPressValue",
+    JSON.stringify(longPressValue),
+    "longPressSent",
+    longPressSent,
+    "enterSent",
+    enterSent,
+    "sentText",
+    JSON.stringify(sentText.replace(/\s+/g, " ").trim()),
+    "finalRows",
+    finalRows,
+    "errors:",
+    errors,
+  );
+  await browser.close();
+}
+
 console.log("done");

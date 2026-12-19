@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { FormEvent, ReactNode } from "react";
+import type { FormEvent, KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -301,6 +301,9 @@ function ChatPage({
   const [pendingUserText, setPendingUserText] = useState<string | null>(null);
   const chatStreamRef = useRef<HTMLDivElement | null>(null);
   const stickToBottomRef = useRef(true);
+  const composerRef = useRef<HTMLTextAreaElement | null>(null);
+  const enterHoldTimerRef = useRef<number | null>(null);
+  const enterHeldRef = useRef(false);
 
   useEffect(() => {
     let alive = true;
@@ -350,6 +353,15 @@ function ChatPage({
     pendingUserText,
     loadingHistory,
   ]);
+
+  useEffect(
+    () => () => {
+      if (enterHoldTimerRef.current !== null) {
+        window.clearTimeout(enterHoldTimerRef.current);
+      }
+    },
+    [],
+  );
 
   const refreshTasks = useCallback(async () => {
     try {
@@ -489,6 +501,55 @@ function ChatPage({
       setDeciding(null);
       setLive(null);
     }
+  };
+
+  const handleComposerKeyDown = (event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.key !== "Enter") return;
+    if (event.nativeEvent.isComposing) return;
+    if (event.ctrlKey || event.metaKey) {
+      event.preventDefault();
+      if (!event.repeat) void submit();
+      return;
+    }
+    if (event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    if (event.repeat || enterHoldTimerRef.current !== null) return;
+    enterHeldRef.current = false;
+    enterHoldTimerRef.current = window.setTimeout(() => {
+      enterHoldTimerRef.current = null;
+      enterHeldRef.current = true;
+      const textarea = composerRef.current;
+      const value = textarea?.value ?? draft;
+      const start = textarea?.selectionStart ?? value.length;
+      const end = textarea?.selectionEnd ?? value.length;
+      setDraft(value.slice(0, start) + "\n" + value.slice(end));
+      window.requestAnimationFrame(() => {
+        const next = composerRef.current;
+        if (next) {
+          next.selectionStart = start + 1;
+          next.selectionEnd = start + 1;
+        }
+      });
+    }, 500);
+  };
+
+  const handleComposerKeyUp = (event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
+    if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    if (enterHoldTimerRef.current !== null) {
+      window.clearTimeout(enterHoldTimerRef.current);
+      enterHoldTimerRef.current = null;
+      if (!enterHeldRef.current) void submit();
+    }
+    enterHeldRef.current = false;
+  };
+
+  const handleComposerBlur = () => {
+    if (enterHoldTimerRef.current !== null) {
+      window.clearTimeout(enterHoldTimerRef.current);
+      enterHoldTimerRef.current = null;
+    }
+    enterHeldRef.current = false;
   };
 
   const activeTask = view ? tasks.find((task) => task.id === view.taskId) : undefined;
@@ -806,12 +867,11 @@ function ChatPage({
             <textarea
               value={draft}
               disabled={pendingCount > 0}
+              ref={composerRef}
               onChange={(event) => setDraft(event.target.value)}
-              onKeyDown={(event) => {
-                if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
-                  void submit(event);
-                }
-              }}
+              onKeyDown={handleComposerKeyDown}
+              onKeyUp={handleComposerKeyUp}
+              onBlur={handleComposerBlur}
               placeholder={
                 modelReady === false
                   ? "请先在设置中配置服务商（Base URL、对话服务、API Key）"
@@ -822,7 +882,7 @@ function ChatPage({
               rows={3}
             />
             <div className="composer-row">
-              <span className="small muted">Ctrl / ⌘ + Enter 发送 · 本机执行须你批准</span>
+              <span className="small muted">回车发送 · 长按回车换行 · 本机执行须你批准</span>
               <button
                 className="button button-primary"
                 type="submit"
