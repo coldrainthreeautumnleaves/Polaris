@@ -83,6 +83,13 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
   settings page; automatic memory extraction is still a v1.x item.
   `run_terminal` still pauses for approval. Unknown/disabled capabilities
   return an error tool result instead of executing.
+- **Workspace file tools (v1.0 baseline)**: read-only `list_files`, `read_file`
+  and `search_files` run automatically; `write_file` requires explicit approval.
+  Paths are canonicalized and must stay inside the task working directory
+  (new tasks default to the user profile directory); `..`/symlink escapes are
+  rejected. Reads are capped at 512 KB with 20k-char result truncation and
+  writes at 500k chars. New capabilities are seeded as `filesystem.read` (L0)
+  and `filesystem.write` (L1) and can be disabled in the capability center.
 - **Context citations + compaction baseline**:
   injected memory references carry `id / kind / scope / source / updated_at /
   importance / confidence`; the chat shows “本轮参考资料” with the memory ids

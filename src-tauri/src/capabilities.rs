@@ -117,6 +117,24 @@ fn seeds() -> Vec<Seed> {
             config: json!({"defaultLimit": 10}),
         },
         Seed {
+            id: "filesystem.read",
+            name: "文件读取",
+            description: "列出、读取和搜索任务工作区内的文本文件",
+            risk: "L0",
+            permissions: &["filesystem.read"],
+            input_schema: json!({"type": "object"}),
+            config: json!({"maxReadBytes": 524288, "searchLimit": 20}),
+        },
+        Seed {
+            id: "filesystem.write",
+            name: "工作区文件写入",
+            description: "在任务工作区内新建或覆盖文本文件（每次需用户批准）",
+            risk: "L1",
+            permissions: &["filesystem.write"],
+            input_schema: json!({"type": "object"}),
+            config: json!({"maxWriteChars": 500000}),
+        },
+        Seed {
             id: "task.checkpoint",
             name: "任务检查点",
             description: "保存与列出当前任务的状态快照，用于恢复",
@@ -269,7 +287,8 @@ fn runtime_health(conn: &Connection, record: &CapabilityRecord) -> (bool, String
             }
             Err(_) => (false, "error".into()),
         },
-        "memory.manage" | "knowledge.search" | "task.checkpoint" => (true, "ok".into()),
+        "memory.manage" | "knowledge.search" | "filesystem.read" | "filesystem.write"
+        | "task.checkpoint" => (true, "ok".into()),
         _ => (false, "not_wired".into()),
     }
 }

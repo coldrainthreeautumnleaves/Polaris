@@ -808,6 +808,7 @@ function ChatPage({
               const isTerminal = call.name === "run_terminal";
               const isMemory = call.name === "remember_memory";
               const isKnowledge = call.name === "remember_knowledge";
+              const isFileWrite = call.name === "write_file";
               const command = typeof args.command === "string" ? args.command : "";
               const shell = typeof args.shell === "string" ? args.shell : "powershell";
               const cwd = typeof args.cwd === "string" ? args.cwd : "";
@@ -815,13 +816,17 @@ function ChatPage({
               const memoryKind = typeof args.kind === "string" ? args.kind : "fact";
               const memoryScope = typeof args.scope === "string" ? args.scope : "global";
               const knowledgeTitle = typeof args.title === "string" ? args.title : "";
+              const filePath = typeof args.path === "string" ? args.path : "";
+              const fileContent = memoryContent;
               const approvalSummary = isTerminal
                 ? "Agent 请求通过系统级终端执行以下命令。它不会自动运行，需要你确认。"
                 : isMemory
                   ? "Agent 请求把下面这条内容写入长期记忆。请确认内容准确，且不含密码、密钥等敏感信息。"
                   : isKnowledge
                     ? "Agent 请求把下面这段资料存入本地知识库（自动切块，之后可被检索和引用）。请确认内容准确，且不含密码、密钥等敏感信息。"
-                  : `Agent 请求调用工具 ${call.name}。请确认参数后决定是否允许。`;
+                  : isFileWrite
+                    ? "Agent 请求在任务工作区内新建或覆盖文件。请确认路径和内容；同名文件会被覆盖。"
+                    : `Agent 请求调用工具 ${call.name}。请确认参数后决定是否允许。`;
               return (
                 <article className="approval-card" key={call.callId}>
                   <div className="approval-head">
@@ -838,6 +843,13 @@ function ChatPage({
                       <pre className="approval-command">
                         {knowledgeTitle ? `${knowledgeTitle}\n\n` : ""}
                         {memoryContent}
+                      </pre>
+                    ) : null
+                  ) : isFileWrite ? (
+                    filePath || fileContent ? (
+                      <pre className="approval-command">
+                        {filePath ? `${filePath}\n\n` : ""}
+                        {fileContent}
                       </pre>
                     ) : null
                   ) : (
@@ -858,6 +870,11 @@ function ChatPage({
                       <>
                         <Tag tone="accent">知识库</Tag>
                         <span className="small muted">保存后自动切块，可被检索与引用</span>
+                      </>
+                    ) : isFileWrite ? (
+                      <>
+                        <Tag tone="accent">工作区文件</Tag>
+                        <span className="small muted">仅限任务工作区内，同名文件会被覆盖</span>
                       </>
                     ) : (
                       <Tag>{call.name}</Tag>
