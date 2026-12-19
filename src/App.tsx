@@ -618,11 +618,17 @@ function ChatPage({
       <section className="chat-main">
         <header className="chat-header">
           <div className="chat-title">
-            <span className="eyebrow">
+            <span className={`eyebrow ${view?.status === "awaiting_approval" ? "eyebrow-warn" : ""}`}>
               {view?.status === "awaiting_approval" ? "等待你的批准" : "对话"}
             </span>
             <h1>{activeTask ? activeTask.title : "新对话"}</h1>
           </div>
+          {modelReady === true ? (
+            <span className="chat-connection-chip">
+              <span className="chat-connection-dot" aria-hidden="true" />
+              服务商已连接
+            </span>
+          ) : null}
         </header>
 
         {modelReady === false ? (

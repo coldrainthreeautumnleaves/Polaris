@@ -96,6 +96,12 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
   embedding endpoints, service identifiers, API keys, vector index) plus tabs for 数据与审计, 记忆,
   知识库, 终端 and 能力. Closing supports the close button, backdrop click, and
   Escape.
+- **Redesigned visual system**: a quiet neutral canvas instead of a nested
+  card-on-card layout; a centered ~860 px conversation column, slim title
+  header with service-provider connection chip, flat typography-first assistant
+  replies, soft right-aligned user bubbles, a floating rounded composer, a
+  calmer sidebar, card-style welcome suggestions, and a settings modal with
+  icon-only tab hints and flatter panels.
 - **Frameless window chrome**: the Tauri window runs with
   `decorations: false`; the app draws its own slim title bar (drag region via
   `data-tauri-drag-region`) with self-drawn **minimize / maximize-restore /
