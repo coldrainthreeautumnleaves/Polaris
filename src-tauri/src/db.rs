@@ -83,6 +83,7 @@ pub fn init_schema(conn: &Connection) -> rusqlite::Result<()> {
             task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
             role TEXT NOT NULL,
             content TEXT NOT NULL,
+            reasoning_content TEXT NOT NULL DEFAULT '',
             tool_calls_json TEXT,
             tool_call_id TEXT,
             name TEXT,
@@ -195,6 +196,32 @@ pub fn init_schema(conn: &Connection) -> rusqlite::Result<()> {
         );
         "#,
     )?;
+    ensure_column(
+        conn,
+        "agent_messages",
+        "reasoning_content",
+        "reasoning_content TEXT NOT NULL DEFAULT ''",
+    )?;
+    Ok(())
+}
+
+fn ensure_column(
+    conn: &Connection,
+    table: &str,
+    column: &str,
+    definition: &str,
+) -> rusqlite::Result<()> {
+    let mut stmt = conn.prepare(&format!("PRAGMA table_info({table})"))?;
+    let rows = stmt.query_map([], |row| row.get::<_, String>(1))?;
+    let mut found = false;
+    for name in rows {
+        if name? == column {
+            found = true;
+        }
+    }
+    if !found {
+        conn.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {definition}"))?;
+    }
     Ok(())
 }
 
@@ -215,5 +242,33 @@ mod tests {
             )
             .unwrap();
         assert_eq!(count, 3);
+    }
+
+    #[test]
+    fn migration_adds_reasoning_content_to_existing_agent_messages() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE agent_messages (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                task_id TEXT NOT NULL,
+                role TEXT NOT NULL,
+                content TEXT NOT NULL,
+                tool_calls_json TEXT,
+                tool_call_id TEXT,
+                name TEXT,
+                model TEXT,
+                created_at TEXT NOT NULL
+            );",
+        )
+        .unwrap();
+        init_schema(&conn).unwrap();
+        let has_column: i64 = conn
+            .query_row(
+                "SELECT count(*) FROM pragma_table_info('agent_messages') WHERE name = 'reasoning_content'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(has_column, 1);
     }
 }

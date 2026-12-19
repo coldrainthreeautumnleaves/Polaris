@@ -62,6 +62,13 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
   Message/assistant tool-call/tool-result history is persisted in SQLite; recent
   long-term memories and knowledge hits are injected as clearly-labelled
   reference data. A 12-step tool limit prevents runaway loops.
+- **Streaming replies with visible thinking**: `/chat/completions` is called
+  with `stream: true`; SSE `content` and `reasoning_content` deltas are emitted
+  as Tauri `agent-stream` events and rendered live in the chat bubble. Finished
+  reasoning is stored per assistant message (`agent_messages.reasoning_content`,
+  migrated for existing databases) and shown in a collapsible “思考过程” block.
+  The 服务商 tab exposes `reasoning_effort` (low / high / max, or off); the
+  compatible fallback accepts a non-streaming JSON completion as well.
 - **Memory & knowledge tools for the agent**: `remember_memory` writes a
   long-term memory only after explicit user approval (web UI shows the content,
   kind and scope); read-only `search_memory` and `search_knowledge` run

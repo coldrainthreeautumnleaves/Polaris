@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   BookOpen,
@@ -134,6 +135,7 @@ type ModelConfigView = {
   hasApiKey: boolean;
   hasEmbeddingApiKey: boolean;
   keyringAvailable: boolean;
+  reasoningEffort: string;
 };
 
 type EmbeddingStatus = {
@@ -174,10 +176,18 @@ type AgentMessage = {
   id: number;
   role: "user" | "assistant" | "tool";
   content: string;
+  reasoningContent: string;
   toolCalls: AgentToolCall[];
   toolCallId: string | null;
   name: string | null;
   createdAt: string;
+};
+
+type AgentStreamEvent = {
+  taskId: string;
+  streamId: string;
+  kind: "start" | "reasoning_delta" | "content_delta";
+  delta: string;
 };
 
 type PendingCall = {
@@ -282,6 +292,47 @@ function ChatPage({
   const [loadingHistory, setLoadingHistory] = useState(true);
   const [modelReady, setModelReady] = useState<boolean | null>(null);
   const [tasks, setTasks] = useState<TaskSummary[]>([]);
+  const [live, setLive] = useState<{
+    taskId: string;
+    streamId: string;
+    reasoning: string;
+    content: string;
+  } | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    let unlisten: (() => void) | undefined;
+    void listen<AgentStreamEvent>("agent-stream", (event) => {
+      const payload = event.payload;
+      if (!alive) return;
+      if (payload.kind === "start") {
+        setLive({
+          taskId: payload.taskId,
+          streamId: payload.streamId,
+          reasoning: "",
+          content: "",
+        });
+        return;
+      }
+      if (payload.kind !== "reasoning_delta" && payload.kind !== "content_delta") return;
+      setLive((current) => {
+        if (!current || current.streamId !== payload.streamId) return current;
+        if (payload.kind === "reasoning_delta") {
+          return { ...current, reasoning: current.reasoning + payload.delta };
+        }
+        return { ...current, content: current.content + payload.delta };
+      });
+    })
+      .then((dispose) => {
+        if (alive) unlisten = dispose;
+        else dispose();
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+      unlisten?.();
+    };
+  }, []);
 
   const refreshTasks = useCallback(async () => {
     try {
@@ -344,6 +395,7 @@ function ChatPage({
       return;
     }
     setLoadingHistory(true);
+    setLive(null);
     setError(null);
     try {
       setView(await invoke<AgentView>("agent_get_state", { taskId }));
@@ -363,6 +415,7 @@ function ChatPage({
       return;
     }
     setView(null);
+    setLive(null);
     setDraft("");
     setError(null);
   };
@@ -372,6 +425,7 @@ function ChatPage({
     const text = draft.trim();
     if (!text || sending || pendingCount > 0) return;
     setSending(true);
+    setLive(null);
     setError(null);
     try {
       const next = await invoke<AgentView>("agent_send", {
@@ -385,12 +439,14 @@ function ChatPage({
       setError(errorText(err));
     } finally {
       setSending(false);
+      setLive(null);
     }
   };
 
   const decide = async (callId: string, approve: boolean) => {
     if (!view || deciding) return;
     setDeciding(callId);
+    setLive(null);
     setError(null);
     try {
       const next = await invoke<AgentView>("agent_decide_tool", {
@@ -404,12 +460,13 @@ function ChatPage({
       setError(errorText(err));
     } finally {
       setDeciding(null);
+      setLive(null);
     }
   };
 
   const activeTask = view ? tasks.find((task) => task.id === view.taskId) : undefined;
   const messages = view?.messages ?? [];
-  const hasConversation = messages.length > 0 || pendingCount > 0;
+  const hasConversation = messages.length > 0 || pendingCount > 0 || live !== null;
   const suggestions = [
     "帮我记住：周报每周五下午提交。",
     "帮我看看当前目录里有什么。",
@@ -496,7 +553,7 @@ function ChatPage({
           >
             {loadingHistory ? (
               <div className="loading-line">正在读取上次对话……</div>
-            ) : messages.length === 0 ? (
+            ) : messages.length === 0 && !live ? (
               <div className="chat-welcome">
                 <div className="chat-welcome-mark" aria-hidden="true">
                   <Sparkles size={25} strokeWidth={1.9} />
@@ -535,7 +592,12 @@ function ChatPage({
                     </details>
                   );
                 }
-                if (message.role === "assistant" && message.content.length === 0 && message.toolCalls.length > 0) {
+                if (
+                  message.role === "assistant" &&
+                  message.content.length === 0 &&
+                  message.toolCalls.length > 0 &&
+                  !message.reasoningContent
+                ) {
                   return (
                     <div className="tool-call-note" key={message.id}>
                        Agent 请求调用工具：{message.toolCalls.map((call) => call.name).join("、")}
@@ -548,6 +610,12 @@ function ChatPage({
                     {message.role === "user" ? "你" : <Sparkles size={14} strokeWidth={1.9} />}
                   </div>
                     <div className={`bubble ${message.role === "assistant" && message.toolCalls.length > 0 ? "bubble-with-tool" : ""}`}>
+                      {message.role === "assistant" && message.reasoningContent ? (
+                        <details className="reasoning-block" open>
+                          <summary>思考过程</summary>
+                          <div className="reasoning-text">{message.reasoningContent}</div>
+                        </details>
+                      ) : null}
                       {message.content}
                       {message.role === "assistant" && message.toolCalls.length > 0 ? (
                         <div className="bubble-tool-hint">
@@ -559,6 +627,32 @@ function ChatPage({
                 );
               })
             )}
+
+            {live ? (
+              <div className="bubble-row bubble-assistant live-bubble">
+                <div className="bubble-avatar">
+                  <Sparkles size={14} strokeWidth={1.9} />
+                </div>
+                <div className="bubble bubble-streaming">
+                  {live.reasoning ? (
+                    <details className="reasoning-block" open>
+                      <summary>思考过程</summary>
+                      <div className="reasoning-text">{live.reasoning}</div>
+                    </details>
+                  ) : null}
+                  {live.content ? (
+                    <div className="stream-content">
+                      {live.content}
+                      <span className="stream-caret" aria-hidden="true" />
+                    </div>
+                  ) : live.reasoning ? (
+                    <div className="stream-thinking-label">正在思考…</div>
+                  ) : (
+                    <div className="stream-thinking-label">正在连接服务商…</div>
+                  )}
+                </div>
+              </div>
+            ) : null}
 
             {view?.pending.map((call) => {
               const args = (call.arguments ?? {}) as Record<string, unknown>;
@@ -1602,6 +1696,7 @@ function ProviderSettingsPage() {
   const [embeddingModel, setEmbeddingModel] = useState("");
   const [apiKey, setApiKey] = useState("");
   const [embeddingApiKey, setEmbeddingApiKey] = useState("");
+  const [reasoningEffort, setReasoningEffort] = useState("high");
   const [saving, setSaving] = useState(false);
   const [building, setBuilding] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -1619,6 +1714,7 @@ function ProviderSettingsPage() {
       setEmbeddingBaseUrl(config.embeddingBaseUrl);
       setChatModel(config.chatModel);
       setEmbeddingModel(config.embeddingModel);
+      setReasoningEffort(config.reasoningEffort ?? "high");
       setError(null);
     } catch (err) {
       setError(errorText(err));
@@ -1644,6 +1740,7 @@ function ProviderSettingsPage() {
           embeddingModel,
           apiKey: apiKey.trim() ? apiKey.trim() : null,
           embeddingApiKey: embeddingApiKey.trim() ? embeddingApiKey.trim() : null,
+          reasoningEffort,
         },
       });
       setModel(next);
@@ -1752,6 +1849,15 @@ function ProviderSettingsPage() {
                   autoComplete="off"
                   spellCheck={false}
                 />
+              </label>
+              <label className="field span-2">
+                <span>思考强度（reasoning_effort）</span>
+                <select value={reasoningEffort} onChange={(event) => setReasoningEffort(event.target.value)}>
+                  <option value="">不传（关闭思考过程）</option>
+                  <option value="low">low</option>
+                  <option value="high">high</option>
+                  <option value="max">max</option>
+                </select>
               </label>
             </div>
           </section>

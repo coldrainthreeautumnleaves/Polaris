@@ -112,6 +112,7 @@ function makeMocks(overrides = {}) {
       hasApiKey: true,
       hasEmbeddingApiKey: true,
       keyringAvailable: true,
+      reasoningEffort: "high",
     },
     embedding_status: {
       configured: true,
@@ -148,9 +149,30 @@ async function open(mocks) {
     if (message.type() === "error") errors.push(`console: ${message.text()}`);
   });
   await page.addInitScript((mockData) => {
+    const callbacks = new Map();
+    const eventListeners = new Map();
+    let nextCallback = 1;
+    let nextEvent = 1;
     window.__TAURI_INTERNALS__ = {
       metadata: { currentWindow: { label: "main" } },
+      transformCallback: (callback) => {
+        const id = nextCallback++;
+        callbacks.set(id, callback);
+        return id;
+      },
+      unregisterCallback: (id) => {
+        callbacks.delete(id);
+      },
       invoke: async (cmd, args = {}) => {
+        if (cmd === "plugin:event|listen") {
+          const id = nextEvent++;
+          eventListeners.set(id, { event: args.event, handlerId: args.handler });
+          return id;
+        }
+        if (cmd === "plugin:event|unlisten") {
+          eventListeners.delete(args.eventId);
+          return null;
+        }
         if (cmd === "save_model_config") {
           const input = args.input ?? {};
           const current = mockData.get_model_config ?? {};
@@ -162,6 +184,7 @@ async function open(mocks) {
             embeddingModel: input.embeddingModel,
             hasApiKey: Boolean(current.hasApiKey || input.apiKey),
             hasEmbeddingApiKey: Boolean(current.hasEmbeddingApiKey || input.embeddingApiKey),
+            reasoningEffort: input.reasoningEffort ?? current.reasoningEffort ?? "high",
           };
           return mockData.get_model_config;
         }
@@ -170,8 +193,19 @@ async function open(mocks) {
         }
         return Object.prototype.hasOwnProperty.call(mockData, cmd) ? mockData[cmd] : null;
       },
-      transformCallback: () => 0,
-      unregisterCallback: () => {},
+    };
+    window.__TAURI_EVENT_PLUGIN_INTERNALS__ = {
+      unregisterListener: (_event, eventId) => {
+        eventListeners.delete(eventId);
+      },
+    };
+    window.__tauriMockEmit = (event, payload) => {
+      for (const [id, listener] of eventListeners) {
+        if (listener.event === event) {
+          const callback = callbacks.get(listener.handlerId);
+          if (callback) callback({ event, id, payload });
+        }
+      }
     };
   }, mocks);
   await page.goto("http://localhost:1420/", { waitUntil: "networkidle" });
@@ -312,6 +346,40 @@ async function open(mocks) {
     errors,
   );
   await page.screenshot({ path: path.join(outDir, "ui-06-chat-provider-saved.png") });
+  await browser.close();
+}
+
+// 5) Live streaming reasoning + content in the chat stream.
+{
+  const { browser, page, errors } = await open(makeMocks());
+  await page.waitForTimeout(250);
+  await page.evaluate(() => {
+    const emit = window.__tauriMockEmit;
+    emit("agent-stream", { taskId: "stream-task", streamId: "stream-1", kind: "start", delta: "" });
+    emit("agent-stream", {
+      taskId: "stream-task",
+      streamId: "stream-1",
+      kind: "reasoning_delta",
+      delta: "先确认用户想要流式输出，再把思考过程单独显示在回复上方。\n",
+    });
+    emit("agent-stream", {
+      taskId: "stream-task",
+      streamId: "stream-1",
+      kind: "reasoning_delta",
+      delta: "接着检查文字是否实时追加到聊天气泡里。",
+    });
+    emit("agent-stream", {
+      taskId: "stream-task",
+      streamId: "stream-1",
+      kind: "content_delta",
+      delta: "这是流式输出的正文，正在逐字显示。",
+    });
+  });
+  await page.waitForTimeout(200);
+  const liveText = (await page.locator(".live-bubble").innerText()).replace(/\s+/g, " ");
+  const caretCount = await page.locator(".stream-caret").count();
+  console.log("streaming visible:", liveText.slice(0, 260), "caret:", caretCount, "errors:", errors);
+  await page.screenshot({ path: path.join(outDir, "ui-07-chat-streaming.png") });
   await browser.close();
 }
 

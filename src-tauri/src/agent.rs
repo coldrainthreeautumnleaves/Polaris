@@ -7,7 +7,9 @@ use chrono::Utc;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 use std::time::Duration;
+use tauri::Emitter;
 use uuid::Uuid;
 
 const HISTORY_SCAN_LIMIT: i64 = 200;
@@ -28,6 +30,7 @@ pub struct AgentMessageView {
     pub id: i64,
     pub role: String,
     pub content: String,
+    pub reasoning_content: String,
     pub tool_calls: Vec<ToolCallView>,
     pub tool_call_id: Option<String>,
     pub name: Option<String>,
@@ -52,6 +55,29 @@ pub struct AgentStateView {
     pub pending: Vec<PendingCallView>,
     pub memory_references: Vec<Memory>,
     pub knowledge_references: Vec<KnowledgeHit>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AgentStreamEvent {
+    task_id: String,
+    stream_id: String,
+    kind: String,
+    delta: String,
+}
+
+#[derive(Debug, Default)]
+struct StreamOutcome {
+    content: String,
+    reasoning_content: String,
+    tool_calls: Vec<Value>,
+}
+
+#[derive(Debug, Default)]
+struct StreamToolCall {
+    id: String,
+    name: String,
+    arguments: String,
 }
 
 fn lock_db<'a>(
@@ -146,7 +172,7 @@ fn load_agent_view(conn: &Connection, task_id: &str) -> Result<AgentStateView, S
 
     let mut stmt = conn
         .prepare(
-            "SELECT id, role, content, tool_calls_json, tool_call_id, name, created_at
+            "SELECT id, role, content, tool_calls_json, tool_call_id, name, created_at, reasoning_content
              FROM agent_messages WHERE task_id = ?1 ORDER BY id ASC",
         )
         .map_err(|e| e.to_string())?;
@@ -157,6 +183,7 @@ fn load_agent_view(conn: &Connection, task_id: &str) -> Result<AgentStateView, S
                 id: row.get(0)?,
                 role: row.get(1)?,
                 content: row.get(2)?,
+                reasoning_content: row.get(7)?,
                 tool_calls: parse_tool_calls(raw_calls.as_deref()),
                 tool_call_id: row.get(4)?,
                 name: row.get(5)?,
@@ -756,25 +783,116 @@ fn message_text(message: &Value) -> String {
     }
 }
 
-async fn call_chat_completion(
+fn emit_agent_stream(
+    app: &tauri::AppHandle,
+    task_id: &str,
+    stream_id: &str,
+    kind: &str,
+    delta: &str,
+) {
+    let _ = app.emit(
+        "agent-stream",
+        AgentStreamEvent {
+            task_id: task_id.to_string(),
+            stream_id: stream_id.to_string(),
+            kind: kind.to_string(),
+            delta: delta.to_string(),
+        },
+    );
+}
+
+fn process_sse_data<F: FnMut(&str, &str)>(
+    data: &str,
+    outcome: &mut StreamOutcome,
+    calls: &mut BTreeMap<usize, StreamToolCall>,
+    on_delta: &mut F,
+) -> Result<bool, String> {
+    if data == "[DONE]" {
+        return Ok(true);
+    }
+    let value: Value = serde_json::from_str(data).map_err(|e| format!("流式响应不是 JSON：{e}"))?;
+    if let Some(error) = value.get("error") {
+        return Err(format!("服务商流式错误：{error}"));
+    }
+    let Some(choice) = value.get("choices").and_then(|choices| choices.get(0)) else {
+        return Ok(false);
+    };
+    let Some(delta) = choice.get("delta") else {
+        return Ok(false);
+    };
+
+    if let Some(reasoning) = delta
+        .get("reasoning_content")
+        .or_else(|| delta.get("reasoning"))
+        .and_then(|value| value.as_str())
+        && !reasoning.is_empty()
+    {
+        outcome.reasoning_content.push_str(reasoning);
+        on_delta("reasoning_delta", reasoning);
+    }
+    if let Some(content) = delta.get("content").and_then(|value| value.as_str())
+        && !content.is_empty()
+    {
+        outcome.content.push_str(content);
+        on_delta("content_delta", content);
+    }
+    if let Some(tool_calls) = delta.get("tool_calls").and_then(|value| value.as_array()) {
+        for (position, call) in tool_calls.iter().enumerate() {
+            let index = call
+                .get("index")
+                .and_then(|value| value.as_u64())
+                .unwrap_or(position as u64) as usize;
+            let state = calls.entry(index).or_default();
+            if let Some(id) = call.get("id").and_then(|value| value.as_str())
+                && state.id.is_empty()
+                && !id.is_empty()
+            {
+                state.id = id.to_string();
+            }
+            if let Some(function) = call.get("function") {
+                if let Some(name) = function.get("name").and_then(|value| value.as_str())
+                    && state.name.is_empty()
+                    && !name.is_empty()
+                {
+                    state.name = name.to_string();
+                }
+                if let Some(arguments) = function.get("arguments").and_then(|value| value.as_str())
+                {
+                    state.arguments.push_str(arguments);
+                }
+            }
+        }
+    }
+    Ok(false)
+}
+
+async fn call_chat_completion_stream<F>(
     config: &ModelConfig,
     api_key: &str,
     messages: &[Value],
     tools: &Value,
-) -> Result<Value, String> {
+    mut on_delta: F,
+) -> Result<StreamOutcome, String>
+where
+    F: FnMut(&str, &str),
+{
     let url = format!("{}/chat/completions", config.base_url.trim_end_matches('/'));
     let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(120))
+        .timeout(Duration::from_secs(300))
         .build()
         .map_err(|e| format!("创建 HTTP 客户端失败：{e}"))?;
-    let body = json!({
+    let mut body = json!({
         "model": config.chat_model,
         "messages": messages,
         "tools": tools,
         "tool_choice": "auto",
-        "stream": false
+        "stream": true
     });
-    let response = client
+    let effort = config.reasoning_effort.trim();
+    if !effort.is_empty() {
+        body["reasoning_effort"] = json!(effort);
+    }
+    let mut response = client
         .post(&url)
         .bearer_auth(api_key)
         .json(&body)
@@ -782,24 +900,115 @@ async fn call_chat_completion(
         .await
         .map_err(|e| format!("请求聊天接口失败：{e}"))?;
     let status = response.status();
-    let text = response
-        .text()
-        .await
-        .map_err(|e| format!("读取聊天响应失败：{e}"))?;
     if !status.is_success() {
+        let text = response.text().await.unwrap_or_default();
         return Err(format!(
             "服务商接口返回 {status}：{}",
             text.chars().take(600).collect::<String>()
         ));
     }
-    let parsed: Value =
-        serde_json::from_str(&text).map_err(|e| format!("服务商响应不是 JSON：{e}"))?;
-    parsed
-        .get("choices")
-        .and_then(|value| value.get(0))
-        .and_then(|value| value.get("message"))
-        .cloned()
-        .ok_or_else(|| "服务商响应缺少 choices[0].message".to_string())
+
+    let mut outcome = StreamOutcome::default();
+    let mut calls: BTreeMap<usize, StreamToolCall> = BTreeMap::new();
+    let mut buffer: Vec<u8> = Vec::new();
+    let mut raw_body: Vec<u8> = Vec::new();
+    let mut done = false;
+    while !done {
+        let chunk = response
+            .chunk()
+            .await
+            .map_err(|e| format!("读取流式响应失败：{e}"))?;
+        let Some(chunk) = chunk else {
+            break;
+        };
+        raw_body.extend_from_slice(&chunk);
+        buffer.extend_from_slice(&chunk);
+        while let Some(newline) = buffer.iter().position(|byte| *byte == b'\n') {
+            let line_bytes: Vec<u8> = buffer.drain(..=newline).collect();
+            let line = String::from_utf8_lossy(&line_bytes);
+            let line = line.trim();
+            if line.is_empty() || line.starts_with(':') {
+                continue;
+            }
+            let Some(data) = line.strip_prefix("data:") else {
+                continue;
+            };
+            if process_sse_data(data.trim(), &mut outcome, &mut calls, &mut on_delta)? {
+                done = true;
+                break;
+            }
+        }
+    }
+    if !done && !buffer.is_empty() {
+        let line = String::from_utf8_lossy(&buffer);
+        if let Some(data) = line.trim().strip_prefix("data:") {
+            let _ = process_sse_data(data.trim(), &mut outcome, &mut calls, &mut on_delta)?;
+        }
+    }
+
+    // Some OpenAI-compatible providers ignore stream=true and return a normal
+    // JSON completion. Accept that shape instead of silently showing nothing.
+    if outcome.content.is_empty()
+        && outcome.reasoning_content.is_empty()
+        && calls.is_empty()
+        && let Ok(parsed) = serde_json::from_slice::<Value>(&raw_body)
+    {
+        if let Some(error) = parsed.get("error") {
+            return Err(format!("服务商返回错误：{error}"));
+        }
+        if let Some(message) = parsed
+            .get("choices")
+            .and_then(|choices| choices.get(0))
+            .and_then(|choice| choice.get("message"))
+        {
+            outcome.content = message_text(message);
+            outcome.reasoning_content = message
+                .get("reasoning_content")
+                .or_else(|| message.get("reasoning"))
+                .and_then(|value| value.as_str())
+                .unwrap_or_default()
+                .to_string();
+            let raw_calls = message
+                .get("tool_calls")
+                .and_then(|value| value.as_array())
+                .cloned()
+                .unwrap_or_default();
+            outcome.tool_calls = normalize_tool_calls(&raw_calls);
+            if !outcome.reasoning_content.is_empty() {
+                on_delta("reasoning_delta", &outcome.reasoning_content);
+            }
+            if !outcome.content.is_empty() {
+                on_delta("content_delta", &outcome.content);
+            }
+            return Ok(outcome);
+        }
+    }
+
+    for call in calls.into_values() {
+        if call.name.is_empty() {
+            continue;
+        }
+        let id = if call.id.is_empty() {
+            format!("call_{}", Uuid::new_v4().simple())
+        } else {
+            call.id
+        };
+        outcome.tool_calls.push(json!({
+            "id": id,
+            "type": "function",
+            "function": {
+                "name": call.name,
+                "arguments": if call.arguments.is_empty() { "{}".to_string() } else { call.arguments }
+            }
+        }));
+    }
+    if outcome.content.is_empty()
+        && outcome.reasoning_content.is_empty()
+        && outcome.tool_calls.is_empty()
+    {
+        return Err("服务商未返回有效内容".into());
+    }
+    Ok(outcome)
 }
 
 fn require_model_config(
@@ -824,6 +1033,7 @@ fn require_model_config(
 
 async fn run_model_step(
     state: &tauri::State<'_, AppState>,
+    app: &tauri::AppHandle,
     task_id: &str,
 ) -> Result<AgentStateView, String> {
     loop {
@@ -849,22 +1059,26 @@ async fn run_model_step(
             }
             context
         };
-        let response =
-            call_chat_completion(&config, &key, &context.messages, &tools_json()).await?;
-        let content = message_text(&response);
-        let raw_calls = response
-            .get("tool_calls")
-            .and_then(|value| value.as_array())
-            .cloned()
-            .unwrap_or_default();
-        let normalized = normalize_tool_calls(&raw_calls);
+        let stream_id = Uuid::new_v4().to_string();
+        emit_agent_stream(app, task_id, &stream_id, "start", "");
+        let outcome = call_chat_completion_stream(
+            &config,
+            &key,
+            &context.messages,
+            &tools_json(),
+            |kind, delta| emit_agent_stream(app, task_id, &stream_id, kind, delta),
+        )
+        .await?;
+        let content = outcome.content;
+        let reasoning_content = outcome.reasoning_content;
+        let normalized = normalize_tool_calls(&outcome.tool_calls);
 
         let conn = lock_db(state)?;
         let ts = now();
         if normalized.is_empty() {
             conn.execute(
-                "INSERT INTO agent_messages(task_id, role, content, model, created_at) VALUES (?1, 'assistant', ?2, ?3, ?4)",
-                params![task_id, content, config.chat_model, ts],
+                "INSERT INTO agent_messages(task_id, role, content, reasoning_content, model, created_at) VALUES (?1, 'assistant', ?2, ?3, ?4, ?5)",
+                params![task_id, content, reasoning_content, config.chat_model, ts],
             )
             .map_err(|e| e.to_string())?;
             conn.execute(
@@ -894,9 +1108,9 @@ async fn run_model_step(
 
         let calls_json = Value::Array(normalized.clone()).to_string();
         conn.execute(
-            "INSERT INTO agent_messages(task_id, role, content, tool_calls_json, model, created_at)
-             VALUES (?1, 'assistant', ?2, ?3, ?4, ?5)",
-            params![task_id, content, calls_json, config.chat_model, ts],
+            "INSERT INTO agent_messages(task_id, role, content, reasoning_content, tool_calls_json, model, created_at)
+             VALUES (?1, 'assistant', ?2, ?3, ?4, ?5, ?6)",
+            params![task_id, content, reasoning_content, calls_json, config.chat_model, ts],
         )
         .map_err(|e| e.to_string())?;
 
@@ -1012,6 +1226,7 @@ async fn run_model_step(
 #[tauri::command]
 pub async fn agent_send(
     state: tauri::State<'_, AppState>,
+    app: tauri::AppHandle,
     task_id: Option<String>,
     content: String,
 ) -> Result<AgentStateView, String> {
@@ -1061,12 +1276,13 @@ pub async fn agent_send(
         .map_err(|e| e.to_string())?;
         id
     };
-    run_model_step(&state, &task_id).await
+    run_model_step(&state, &app, &task_id).await
 }
 
 #[tauri::command]
 pub async fn agent_decide_tool(
     state: tauri::State<'_, AppState>,
+    app: tauri::AppHandle,
     task_id: String,
     call_id: String,
     approve: bool,
@@ -1216,7 +1432,7 @@ pub async fn agent_decide_tool(
         let conn = lock_db(&state)?;
         return load_agent_view(&conn, &task_id);
     }
-    run_model_step(&state, &task_id).await
+    run_model_step(&state, &app, &task_id).await
 }
 
 #[tauri::command]
@@ -1305,9 +1521,18 @@ mod tests {
             let body = String::from_utf8_lossy(&buf[body_start..]);
             assert!(body.contains("\"model\":\"test-chat\""));
             assert!(body.contains("\"tools\""));
-            let response_body = r#"{"choices":[{"message":{"role":"assistant","content":null,"tool_calls":[{"id":"call_1","type":"function","function":{"name":"run_terminal","arguments":"{\"command\":\"echo hi\"}"}}]}}]}"#;
+            assert!(body.contains("\"stream\":true"));
+            assert!(body.contains("\"reasoning_effort\":\"high\""));
+            let chunk1 = json!({"choices":[{"delta":{"role":"assistant","reasoning_content":"先想一下。"}}]});
+            let chunk2 = json!({"choices":[{"delta":{"content":"好的"}}]});
+            let chunk3 = json!({"choices":[{"delta":{"content":"。"}}]});
+            let chunk4 = json!({"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"run_terminal","arguments":"{\"command\":"}}]}}]});
+            let chunk5 = json!({"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\"echo hi\"}"}}]}}]});
+            let response_body = format!(
+                "data: {chunk1}\n\ndata: {chunk2}\n\ndata: {chunk3}\n\ndata: {chunk4}\n\ndata: {chunk5}\n\ndata: [DONE]\n\n"
+            );
             let response = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
                 response_body.len(),
                 response_body
             );
@@ -1319,22 +1544,28 @@ mod tests {
             chat_model: "test-chat".into(),
             embedding_model: String::new(),
             embedding_base_url: String::new(),
+            reasoning_effort: "high".into(),
         };
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
             .unwrap();
-        let result = runtime
-            .block_on(call_chat_completion(
+        let mut deltas: Vec<(String, String)> = Vec::new();
+        let outcome = runtime
+            .block_on(call_chat_completion_stream(
                 &config,
                 "test-key",
                 &[json!({"role": "user", "content": "hi"})],
                 &tools_json(),
+                |kind, delta| deltas.push((kind.to_string(), delta.to_string())),
             ))
             .unwrap();
         server.join().unwrap();
-        assert_eq!(message_text(&result), "");
-        let calls = normalize_tool_calls(result["tool_calls"].as_array().unwrap());
+        assert_eq!(outcome.content, "好的。");
+        assert_eq!(outcome.reasoning_content, "先想一下。");
+        assert!(deltas.contains(&("reasoning_delta".to_string(), "先想一下。".to_string())));
+        assert!(deltas.contains(&("content_delta".to_string(), "好的".to_string())));
+        let calls = outcome.tool_calls;
         assert_eq!(calls.len(), 1);
         assert_eq!(calls[0]["function"]["name"], "run_terminal");
         assert_eq!(

@@ -3111,3 +3111,103 @@ body {
   outline: 2px solid #4f46e5;
   outline-offset: -2px;
 }
+
+/* ------------------------------------------------------------------ */
+/* Streaming reply + reasoning                                         */
+/* ------------------------------------------------------------------ */
+
+.reasoning-block {
+  margin: 0 0 10px;
+  padding: 0 0 10px 12px;
+  border-left: 2px solid #d9d7fb;
+  color: #7a83a2;
+  font-size: 11.5px;
+  line-height: 1.75;
+}
+
+.reasoning-block summary {
+  display: inline-flex;
+  align-items: center;
+  cursor: pointer;
+  color: #6e6ad9;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  list-style: none;
+  user-select: none;
+}
+
+.reasoning-block summary::-webkit-details-marker {
+  display: none;
+}
+
+.reasoning-block summary::after {
+  content: "▾";
+  margin-left: 6px;
+  font-size: 10px;
+  color: #9b9be8;
+  transition: transform 120ms ease;
+}
+
+.reasoning-block:not([open]) summary::after {
+  transform: rotate(-90deg);
+}
+
+.reasoning-text {
+  margin-top: 5px;
+  max-height: 260px;
+  overflow: auto;
+  padding-right: 4px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.stream-content {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.stream-caret {
+  display: inline-block;
+  width: 7px;
+  height: 1.1em;
+  margin-left: 3px;
+  vertical-align: -0.16em;
+  border-radius: 2px;
+  background: #6c67df;
+  animation: stream-blink 1s steps(2, start) infinite;
+}
+
+.stream-thinking-label {
+  color: #8b93ae;
+  font-size: 12px;
+  animation: thinking-pulse 1.5s ease-in-out infinite;
+}
+
+.bubble-streaming {
+  border-color: #dddff8;
+  background: #fbfbff;
+}
+
+@keyframes stream-blink {
+  50% {
+    opacity: 0;
+  }
+}
+
+@keyframes thinking-pulse {
+  0%,
+  100% {
+    opacity: 0.55;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .stream-caret,
+  .stream-thinking-label {
+    animation: none;
+  }
+}

@@ -8,7 +8,7 @@ const KEYRING_SERVICE: &str = "com.desktopagent.platform";
 const CHAT_KEY_USER: &str = "model-api-key";
 const EMBEDDING_KEY_USER: &str = "model-embedding-api-key";
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelConfig {
     pub base_url: String,
@@ -16,6 +16,24 @@ pub struct ModelConfig {
     pub embedding_model: String,
     #[serde(default)]
     pub embedding_base_url: String,
+    #[serde(default = "default_reasoning_effort")]
+    pub reasoning_effort: String,
+}
+
+fn default_reasoning_effort() -> String {
+    "high".into()
+}
+
+impl Default for ModelConfig {
+    fn default() -> Self {
+        Self {
+            base_url: String::new(),
+            chat_model: String::new(),
+            embedding_model: String::new(),
+            embedding_base_url: String::new(),
+            reasoning_effort: default_reasoning_effort(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -28,6 +46,7 @@ pub struct ModelConfigView {
     pub has_api_key: bool,
     pub has_embedding_api_key: bool,
     pub keyring_available: bool,
+    pub reasoning_effort: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -39,6 +58,7 @@ pub struct ModelConfigInput {
     pub embedding_model: String,
     pub api_key: Option<String>,
     pub embedding_api_key: Option<String>,
+    pub reasoning_effort: Option<String>,
 }
 
 fn keyring_entry_for(username: &str) -> Result<Entry, String> {
@@ -115,6 +135,7 @@ fn view(conn: &Connection) -> Result<ModelConfigView, String> {
         has_api_key: get_api_key().is_some(),
         has_embedding_api_key: get_embedding_api_key().is_some(),
         keyring_available: keyring_entry_for(CHAT_KEY_USER).is_ok(),
+        reasoning_effort: config.reasoning_effort,
     })
 }
 
@@ -154,6 +175,17 @@ pub fn save_model_config(
     }
     let chat_model = input.chat_model.trim().to_string();
     let embedding_model = input.embedding_model.trim().to_string();
+    let reasoning_effort = input
+        .reasoning_effort
+        .unwrap_or_else(default_reasoning_effort)
+        .trim()
+        .to_lowercase();
+    if !matches!(
+        reasoning_effort.as_str(),
+        "" | "minimal" | "low" | "medium" | "high" | "max"
+    ) {
+        return Err("思考强度必须是 minimal / low / medium / high / max，或留空关闭".into());
+    }
     if chat_model.is_empty() && embedding_model.is_empty() {
         return Err("对话服务标识和向量检索服务标识至少填一个".into());
     }
@@ -168,6 +200,7 @@ pub fn save_model_config(
         chat_model,
         embedding_model,
         embedding_base_url,
+        reasoning_effort,
     };
     let conn = lock_db(&state)?;
     save_config_row(&conn, &config)?;
@@ -212,12 +245,14 @@ mod tests {
             embedding_base_url: "https://vector.example.com/v1".into(),
             chat_model: "chat-model".into(),
             embedding_model: "embed-model".into(),
+            reasoning_effort: "high".into(),
         };
         save_config_row(&conn, &cfg).unwrap();
         let loaded = get_config_row(&conn).unwrap();
         assert_eq!(loaded.base_url, cfg.base_url);
         assert_eq!(loaded.embedding_model, "embed-model");
         assert_eq!(loaded.embedding_base_url, cfg.embedding_base_url);
+        assert_eq!(loaded.reasoning_effort, "high");
     }
 
     #[test]
@@ -228,6 +263,7 @@ mod tests {
         .unwrap();
         assert_eq!(old.base_url, "https://chat.example.com/v1");
         assert_eq!(old.embedding_base_url, "");
+        assert_eq!(old.reasoning_effort, "high");
     }
 
     #[test]
