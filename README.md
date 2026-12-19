@@ -113,7 +113,10 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
   `search_memory` and `search_knowledge` run automatically inside the bounded
   tool loop and feed results back to the model. Explicit suggestions must be
   said in chat (“记住…” / “把这段记到知识库…”), or added from the respective
-  settings page; automatic memory extraction is still a v1.x item.
+  settings page; automatic memory extraction is still a v1.x item. Before
+  saving, the tool layer rejects obvious secret patterns (private-key blocks,
+  token prefixes such as `sk-` / `ghp_` / `xoxb-`, and `password:` / `api_key=`
+  style assignments) so model-driven writes do not persist credentials.
   `run_terminal` still pauses for approval. Unknown/disabled capabilities
   return an error tool result instead of executing.
 - **Workspace file tools (v1.0 baseline)**: read-only `list_files`, `read_file`

@@ -1480,6 +1480,54 @@ fn terminal_tool_result(
     .to_string()
 }
 
+fn contains_sensitive_secret(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    if lower.contains("-----begin") && lower.contains("private key-----") {
+        return true;
+    }
+    for prefix in ["sk-", "ghp_", "github_pat_", "xoxb-", "xoxp-"] {
+        let mut rest = lower.as_str();
+        while let Some(index) = rest.find(prefix) {
+            let token: String = rest[index..]
+                .chars()
+                .take_while(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_'))
+                .collect();
+            if token.len() >= 20 {
+                return true;
+            }
+            rest = &rest[index + prefix.len()..];
+        }
+    }
+    for marker in [
+        "password=",
+        "password:",
+        "password：",
+        "passwd=",
+        "pwd=",
+        "api_key=",
+        "api_key:",
+        "api_key：",
+        "apikey=",
+        "apikey:",
+        "access_token=",
+        "access_token:",
+        "secret_key=",
+        "secret_key:",
+        "密码=",
+        "密码:",
+        "密码：",
+        "密码是",
+    ] {
+        if let Some(index) = lower.find(marker) {
+            let value = lower[index + marker.len()..].trim_start();
+            if value.chars().count() >= 4 && !value.starts_with("***") {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 fn execute_local_tool(conn: &Connection, name: &str, arguments: &Value) -> String {
     match name {
         "remember_memory" => {
@@ -1490,6 +1538,9 @@ fn execute_local_tool(conn: &Connection, name: &str, arguments: &Value) -> Strin
                 .trim();
             if content.is_empty() {
                 return json!({"error": "缺少 content 参数"}).to_string();
+            }
+            if contains_sensitive_secret(content) {
+                return json!({"error": "内容疑似包含密码、密钥或令牌等敏感信息，已拒绝写入长期记忆。"}).to_string();
             }
             let kind = arguments
                 .get("kind")
@@ -1541,6 +1592,9 @@ fn execute_local_tool(conn: &Connection, name: &str, arguments: &Value) -> Strin
             }
             if content.chars().count() > 500_000 {
                 return json!({"error": "资料内容过长（最多 500000 字）"}).to_string();
+            }
+            if contains_sensitive_secret(&format!("{title}\n{content}")) {
+                return json!({"error": "内容疑似包含密码、密钥或令牌等敏感信息，已拒绝写入知识库。"}).to_string();
             }
             let input = crate::knowledge::DocumentInput {
                 title: title.to_string(),
@@ -2977,6 +3031,55 @@ mod tests {
         assert_eq!(knowledge["count"], 1);
         assert_eq!(knowledge["hits"][0]["documentId"], doc_id);
         assert_eq!(knowledge["hits"][0]["title"], "Rust 笔记");
+    }
+
+    #[test]
+    fn memory_and_knowledge_tools_refuse_suspected_secrets() {
+        assert!(contains_sensitive_secret("sk-1234567890abcdefghijkl"));
+        assert!(contains_sensitive_secret("password: hunter2"));
+        assert!(contains_sensitive_secret(
+            "-----BEGIN PRIVATE KEY-----\nabc"
+        ));
+        assert!(contains_sensitive_secret("api_key=abcdef123456"));
+        assert!(!contains_sensitive_secret("周报每周五下午提交"));
+        assert!(!contains_sensitive_secret("password: ***"));
+
+        let conn = Connection::open_in_memory().unwrap();
+        init_schema(&conn).unwrap();
+        let denied: Value = serde_json::from_str(&execute_local_tool(
+            &conn,
+            "remember_memory",
+            &json!({"content": "我的 api_key=sk-1234567890abcdefghijkl"}),
+        ))
+        .unwrap();
+        assert!(denied["error"].is_string());
+        let memory_count: i64 = conn
+            .query_row("SELECT count(*) FROM memories", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(memory_count, 0);
+
+        let denied_doc: Value = serde_json::from_str(&execute_local_tool(
+            &conn,
+            "remember_knowledge",
+            &json!({
+                "title": "私钥资料",
+                "content": "-----BEGIN PRIVATE KEY-----\nsecret"
+            }),
+        ))
+        .unwrap();
+        assert!(denied_doc["error"].is_string());
+        let doc_count: i64 = conn
+            .query_row("SELECT count(*) FROM documents", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(doc_count, 0);
+
+        let normal: Value = serde_json::from_str(&execute_local_tool(
+            &conn,
+            "remember_memory",
+            &json!({"content": "周报每周五下午提交"}),
+        ))
+        .unwrap();
+        assert_eq!(normal["saved"], true);
     }
 
     #[test]
