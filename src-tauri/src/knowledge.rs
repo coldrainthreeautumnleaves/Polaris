@@ -243,16 +243,6 @@ pub fn delete_document(state: tauri::State<'_, AppState>, id: String) -> Result<
     delete_document_row(&conn, &id)
 }
 
-#[tauri::command]
-pub fn search_knowledge(
-    state: tauri::State<'_, AppState>,
-    query: String,
-    limit: Option<i64>,
-) -> Result<Vec<KnowledgeHit>, String> {
-    let conn = lock_db(&state)?;
-    search_knowledge_rows(&conn, &query, limit.unwrap_or(10))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

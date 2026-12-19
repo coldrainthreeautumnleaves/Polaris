@@ -68,6 +68,31 @@ type ShellInfo = {
   available: boolean;
 };
 
+type ModelConfigView = {
+  baseUrl: string;
+  chatModel: string;
+  embeddingModel: string;
+  hasApiKey: boolean;
+  keyringAvailable: boolean;
+};
+
+type EmbeddingStatus = {
+  configured: boolean;
+  embeddingModel: string;
+  hasApiKey: boolean;
+  memoryTotal: number;
+  memoryEmbedded: number;
+  chunkTotal: number;
+  chunkEmbedded: number;
+};
+
+type EmbeddingBuildReport = {
+  memoryEmbedded: number;
+  chunksEmbedded: number;
+  model: string;
+  dim: number;
+};
+
 type ChatMessage = {
   id: string;
   role: "user" | "assistant";
@@ -881,6 +906,81 @@ function CapabilitiesPage() {
 /* ------------------------------------------------------------------ */
 
 function SettingsPage({ overview, refreshOverview }: { overview: Overview | null; refreshOverview: () => Promise<void> }) {
+  const [model, setModel] = useState<ModelConfigView | null>(null);
+  const [embedding, setEmbedding] = useState<EmbeddingStatus | null>(null);
+  const [baseUrl, setBaseUrl] = useState("");
+  const [chatModel, setChatModel] = useState("");
+  const [embeddingModel, setEmbeddingModel] = useState("");
+  const [apiKey, setApiKey] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [building, setBuilding] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [report, setReport] = useState<string | null>(null);
+
+  const loadSettings = useCallback(async () => {
+    try {
+      const [config, status] = await Promise.all([
+        invoke<ModelConfigView>("get_model_config"),
+        invoke<EmbeddingStatus>("embedding_status"),
+      ]);
+      setModel(config);
+      setEmbedding(status);
+      setBaseUrl(config.baseUrl);
+      setChatModel(config.chatModel);
+      setEmbeddingModel(config.embeddingModel);
+      setError(null);
+    } catch (err) {
+      setError(errorText(err));
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadSettings();
+  }, [loadSettings]);
+
+  const saveModel = async (event: FormEvent) => {
+    event.preventDefault();
+    if (saving) return;
+    setSaving(true);
+    setError(null);
+    setReport(null);
+    try {
+      const next = await invoke<ModelConfigView>("save_model_config", {
+        input: {
+          baseUrl,
+          chatModel,
+          embeddingModel,
+          apiKey: apiKey.trim() ? apiKey.trim() : null,
+        },
+      });
+      setModel(next);
+      setApiKey("");
+      setEmbedding(await invoke<EmbeddingStatus>("embedding_status"));
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const rebuildEmbeddings = async () => {
+    if (building) return;
+    setBuilding(true);
+    setError(null);
+    setReport(null);
+    try {
+      const result = await invoke<EmbeddingBuildReport>("rebuild_embeddings");
+      setReport(
+        `向量索引已重建：${result.memoryEmbedded} 条记忆 + ${result.chunksEmbedded} 个知识块 · ${result.model} · ${result.dim} 维`,
+      );
+      setEmbedding(await invoke<EmbeddingStatus>("embedding_status"));
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBuilding(false);
+    }
+  };
+
   return (
     <div className="page-stack">
       <section className="hero-card hero-card-small">
@@ -928,12 +1028,108 @@ function SettingsPage({ overview, refreshOverview }: { overview: Overview | null
           <dt>默认工作目录</dt>
           <dd className="mono">{overview?.defaultCwd ?? "-"}</dd>
           <dt>模型</dt>
-          <dd>尚未接入（BYOK · OpenAI 兼容接口 · 下一工作项）</dd>
+          <dd>见下方「模型与向量检索」配置（BYOK · OpenAI 兼容）</dd>
           <dt>向量检索</dt>
-          <dd>尚未接入（v1.0 主功能中）</dd>
+          <dd>见下方「模型与向量检索」；配置后自动参与记忆 / 知识库检索</dd>
           <dt>MCP / Skill</dt>
           <dd>v2.0 大版本内容，当前未开始</dd>
         </dl>
+      </section>
+
+      <section className="panel">
+        <div className="panel-header">
+          <div>
+            <span className="eyebrow">BYOK · OpenAI 兼容接口</span>
+            <h3>模型与向量检索</h3>
+            <p className="muted">
+              Base URL 指向 OpenAI 兼容服务；API Key 只存 Windows 凭据管理器，不写入 SQLite，也不会被前端读回。
+            </p>
+          </div>
+          <Tag tone={model?.hasApiKey ? "ok" : "warn"}>{model?.hasApiKey ? "Key 已保存" : "Key 未设置"}</Tag>
+        </div>
+        {error ? <Notice tone="error">{error}</Notice> : null}
+        <form className="form-grid" onSubmit={saveModel}>
+          <label className="field span-2">
+            <span>Base URL</span>
+            <input
+              value={baseUrl}
+              onChange={(event) => setBaseUrl(event.target.value)}
+              placeholder="https://api.example.com/v1"
+              spellCheck={false}
+              autoCapitalize="off"
+            />
+          </label>
+          <label className="field">
+            <span>聊天模型（后续对话循环使用）</span>
+            <input
+              value={chatModel}
+              onChange={(event) => setChatModel(event.target.value)}
+              placeholder="例如：deepseek-chat"
+              spellCheck={false}
+            />
+          </label>
+          <label className="field">
+            <span>Embedding 模型（向量检索）</span>
+            <input
+              value={embeddingModel}
+              onChange={(event) => setEmbeddingModel(event.target.value)}
+              placeholder="例如：text-embedding-3-small"
+              spellCheck={false}
+            />
+          </label>
+          <label className="field span-2">
+            <span>API Key</span>
+            <input
+              type="password"
+              value={apiKey}
+              onChange={(event) => setApiKey(event.target.value)}
+              placeholder={model?.hasApiKey ? "已保存；留空表示不修改" : "输入 API Key（存 Windows 凭据管理器）"}
+              autoComplete="off"
+              spellCheck={false}
+            />
+          </label>
+          <div className="form-actions span-2">
+            <span className="small muted">
+              {model && !model.keyringAvailable
+                ? "Windows 凭据管理器当前不可用"
+                : "保存后由 Rust 侧读取密钥；不会出现在日志与导出包里"}
+            </span>
+            <button className="button button-primary" type="submit" disabled={saving}>
+              {saving ? "保存中……" : "保存模型配置"}
+            </button>
+          </div>
+        </form>
+
+        <div className="embedding-box">
+          <div className="embedding-counts">
+            <div>
+              <span className="small muted">向量索引</span>
+              <strong>{embedding?.configured ? "已配置" : "未配置"}</strong>
+            </div>
+            <div>
+              <span className="small muted">记忆</span>
+              <strong>
+                {embedding?.memoryEmbedded ?? 0}/{embedding?.memoryTotal ?? 0}
+              </strong>
+            </div>
+            <div>
+              <span className="small muted">知识块</span>
+              <strong>
+                {embedding?.chunkEmbedded ?? 0}/{embedding?.chunkTotal ?? 0}
+              </strong>
+            </div>
+          </div>
+          <button
+            className="button"
+            type="button"
+            disabled={building || !embedding?.configured}
+            onClick={() => void rebuildEmbeddings()}
+            title={embedding?.configured ? undefined : "先配置 Base URL、Embedding 模型和 API Key"}
+          >
+            {building ? "正在请求 embedding……" : "重建向量索引"}
+          </button>
+        </div>
+        {report ? <Notice tone="ok">{report}</Notice> : null}
       </section>
 
       <section className="panel">
@@ -949,7 +1145,7 @@ function SettingsPage({ overview, refreshOverview }: { overview: Overview | null
           <li className="done">知识库：文本导入 / 切块 / 检索</li>
           <li className="done">系统级 ConPTY 终端：PowerShell / PowerShell 7 / cmd</li>
           <li className="done">能力注册表 v1（当前已接通能力清单）</li>
-          <li>向量检索（embedding）</li>
+          <li className="done">向量检索：embedding 索引 + 混合检索（配置后启用）</li>
           <li>模型对话 + Agent 工具循环</li>
           <li>上下文预算 / compaction / 自动记忆提炼</li>
         </ul>

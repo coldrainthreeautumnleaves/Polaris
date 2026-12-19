@@ -1,7 +1,9 @@
 mod capabilities;
 mod db;
+mod embeddings;
 mod knowledge;
 mod memory;
+mod settings;
 mod tasks;
 mod terminal;
 
@@ -68,11 +70,16 @@ pub fn run() {
             memory::create_memory,
             memory::update_memory,
             memory::delete_memory,
-            memory::search_memories,
+            embeddings::search_memories,
             knowledge::list_documents,
             knowledge::add_document,
             knowledge::delete_document,
-            knowledge::search_knowledge,
+            embeddings::search_knowledge,
+            embeddings::embedding_status,
+            embeddings::rebuild_embeddings,
+            settings::get_model_config,
+            settings::save_model_config,
+            settings::clear_model_api_key,
             tasks::list_tasks,
             tasks::create_task,
             tasks::update_task_status,

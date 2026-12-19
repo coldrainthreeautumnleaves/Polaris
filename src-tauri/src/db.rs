@@ -30,6 +30,11 @@ pub fn init_schema(conn: &Connection) -> rusqlite::Result<()> {
         );
         INSERT OR IGNORE INTO schema_meta(key, value) VALUES ('schema_version', '1');
 
+        CREATE TABLE IF NOT EXISTS settings (
+            key TEXT PRIMARY KEY,
+            value TEXT NOT NULL
+        );
+
         CREATE TABLE IF NOT EXISTS tasks (
             id TEXT PRIMARY KEY,
             title TEXT NOT NULL,
@@ -133,6 +138,22 @@ pub fn init_schema(conn: &Connection) -> rusqlite::Result<()> {
             risk TEXT,
             decision TEXT,
             detail TEXT
+        );
+
+        CREATE TABLE IF NOT EXISTS memory_embeddings (
+            memory_id TEXT PRIMARY KEY REFERENCES memories(id) ON DELETE CASCADE,
+            model TEXT NOT NULL,
+            dim INTEGER NOT NULL,
+            vector BLOB NOT NULL,
+            created_at TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS doc_chunk_embeddings (
+            chunk_id TEXT PRIMARY KEY REFERENCES doc_chunks(id) ON DELETE CASCADE,
+            model TEXT NOT NULL,
+            dim INTEGER NOT NULL,
+            vector BLOB NOT NULL,
+            created_at TEXT NOT NULL
         );
         "#,
     )?;

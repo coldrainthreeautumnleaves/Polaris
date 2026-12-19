@@ -258,16 +258,6 @@ pub fn delete_memory(state: tauri::State<'_, AppState>, id: String) -> Result<bo
     delete_memory_row(&conn, &id)
 }
 
-#[tauri::command]
-pub fn search_memories(
-    state: tauri::State<'_, AppState>,
-    query: String,
-    limit: Option<i64>,
-) -> Result<Vec<Memory>, String> {
-    let conn = lock_db(&state)?;
-    search_memory_rows(&conn, &query, limit.unwrap_or(10))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

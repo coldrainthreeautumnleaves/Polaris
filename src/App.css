@@ -1133,6 +1133,36 @@ button:disabled {
   word-break: break-all;
 }
 
+.embedding-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 14px;
+  margin-top: 18px;
+  padding: 14px 16px;
+  background: #f8f9fe;
+  border: 1px solid #e1e6f4;
+  border-radius: 12px;
+}
+
+.embedding-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 22px;
+}
+
+.embedding-counts > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.embedding-counts strong {
+  font-size: 14px;
+  color: #303955;
+}
+
 .check-list {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

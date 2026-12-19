@@ -25,12 +25,17 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
 - **Task checkpoints** (basic): tasks and state snapshots stored in SQLite.
 - **Capability center v1**: shows only capabilities with a working backend
   entry point.
+- **Vector retrieval (v1.0 main feature)**: save an OpenAI-compatible Base URL,
+  chat model, embedding model, and API key in Settings; the key is stored in
+  Windows Credential Manager (never returned to the frontend). “重建向量索引”
+  embeds memories and knowledge chunks; memory/knowledge search merges keyword
+  hits with cosine-ranked vector hits. Without embedding config, keyword search
+  remains the fallback.
 - **Visual shell**: dialog + execution process layout, memory manager,
   knowledge base, terminal, capabilities, settings/status.
 
 ## Not connected yet
 
-- Embedding / vector retrieval (part of the v1.0 main feature)
 - Model chat loop (BYOK, OpenAI-compatible) and agent tool loop
 - Context budget / compaction UI / automatic memory extraction
 - Auto-update, v1.0 installers / signing
