@@ -1,5 +1,6 @@
 mod agent;
 mod audit;
+mod backup;
 mod capabilities;
 mod db;
 mod embeddings;
@@ -78,6 +79,9 @@ pub fn run() {
             capabilities::create_capability,
             capabilities::delete_capability,
             audit::list_audit_log,
+            backup::create_backup,
+            backup::list_backups,
+            backup::restore_backup,
             memory::list_memories,
             memory::create_memory,
             memory::update_memory,

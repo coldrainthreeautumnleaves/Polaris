@@ -128,6 +128,17 @@ type EmbeddingBuildReport = {
   dim: number;
 };
 
+type BackupInfo = {
+  fileName: string;
+  createdAt: string;
+  sizeBytes: number;
+};
+
+type RestoreReport = {
+  restoredFrom: string;
+  safetyBackup: string;
+};
+
 type AgentToolCall = {
   id: string;
   name: string;
@@ -1483,7 +1494,7 @@ function CapabilitiesPage() {
 /* 设置与状态                                                           */
 /* ------------------------------------------------------------------ */
 
-function SettingsPage({ overview }: { overview: Overview | null }) {
+function SettingsPage({ overview, refreshOverview }: { overview: Overview | null; refreshOverview: () => Promise<void> }) {
   const [model, setModel] = useState<ModelConfigView | null>(null);
   const [embedding, setEmbedding] = useState<EmbeddingStatus | null>(null);
   const [baseUrl, setBaseUrl] = useState("");
@@ -1495,17 +1506,23 @@ function SettingsPage({ overview }: { overview: Overview | null }) {
   const [error, setError] = useState<string | null>(null);
   const [report, setReport] = useState<string | null>(null);
   const [audit, setAudit] = useState<AuditEntry[]>([]);
+  const [backups, setBackups] = useState<BackupInfo[]>([]);
+  const [backupBusy, setBackupBusy] = useState(false);
+  const [restoreBusy, setRestoreBusy] = useState<string | null>(null);
+  const [backupNotice, setBackupNotice] = useState<string | null>(null);
 
   const loadSettings = useCallback(async () => {
     try {
-      const [config, status, auditEntries] = await Promise.all([
+      const [config, status, auditEntries, backupEntries] = await Promise.all([
         invoke<ModelConfigView>("get_model_config"),
         invoke<EmbeddingStatus>("embedding_status"),
         invoke<AuditEntry[]>("list_audit_log", { limit: 30 }),
+        invoke<BackupInfo[]>("list_backups"),
       ]);
       setModel(config);
       setEmbedding(status);
       setAudit(auditEntries);
+      setBackups(backupEntries);
       setBaseUrl(config.baseUrl);
       setChatModel(config.chatModel);
       setEmbeddingModel(config.embeddingModel);
@@ -1562,6 +1579,41 @@ function SettingsPage({ overview }: { overview: Overview | null }) {
     }
   };
 
+  const createBackup = async () => {
+    if (backupBusy) return;
+    setBackupBusy(true);
+    setError(null);
+    setBackupNotice(null);
+    try {
+      const info = await invoke<BackupInfo>("create_backup");
+      setBackupNotice(`已创建备份：${info.fileName}（${Math.max(1, Math.round(info.sizeBytes / 1024))} KB）`);
+      setBackups(await invoke<BackupInfo[]>("list_backups"));
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBackupBusy(false);
+    }
+  };
+
+  const restoreBackup = async (backup: BackupInfo) => {
+    if (restoreBusy) return;
+    if (!window.confirm(`用备份「${backup.fileName}」覆盖当前数据库？\n恢复前会自动备份当前数据库。`)) {
+      return;
+    }
+    setRestoreBusy(backup.fileName);
+    setError(null);
+    setBackupNotice(null);
+    try {
+      const result = await invoke<RestoreReport>("restore_backup", { fileName: backup.fileName });
+      setBackupNotice(`已从 ${result.restoredFrom} 恢复；恢复前的数据库已备份为 ${result.safetyBackup}`);
+      await Promise.all([loadSettings(), refreshOverview()]);
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setRestoreBusy(null);
+    }
+  };
+
   return (
     <div className="page-stack">
       {overview ? (
@@ -1604,6 +1656,43 @@ function SettingsPage({ overview }: { overview: Overview | null }) {
           <dt>MCP / Skill</dt>
           <dd>v2.0 大版本内容，当前未开始</dd>
         </dl>
+      </section>
+
+      <section className="panel">
+        <div className="panel-header">
+          <div>
+            <h3>备份与恢复</h3>
+            <p className="muted">SQLite 在线备份 · 恢复前自动再备份当前数据库 · 恢复后重新加载设置</p>
+          </div>
+          <button className="button button-small" type="button" disabled={backupBusy} onClick={() => void createBackup()}>
+            {backupBusy ? "备份中……" : "立即备份"}
+          </button>
+        </div>
+        {backupNotice ? <div className="export-notice"><Notice tone="ok">{backupNotice}</Notice></div> : null}
+        {backups.length === 0 ? (
+          <Empty title="还没有备份">点击“立即备份”会在应用数据目录的 backups/ 下生成一个独立的 SQLite 备份文件。</Empty>
+        ) : (
+          <div className="backup-list">
+            {backups.map((backup) => (
+              <div className="backup-row" key={backup.fileName}>
+                <div className="backup-copy">
+                  <strong className="mono">{backup.fileName}</strong>
+                  <span className="small muted">
+                    {formatDate(backup.createdAt)} · {Math.max(1, Math.round(backup.sizeBytes / 1024))} KB
+                  </span>
+                </div>
+                <button
+                  className="button button-small"
+                  type="button"
+                  disabled={restoreBusy !== null}
+                  onClick={() => void restoreBackup(backup)}
+                >
+                  {restoreBusy === backup.fileName ? "恢复中……" : "恢复此备份"}
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
       </section>
 
       <section className="panel">
@@ -1809,7 +1898,7 @@ function SettingsHub({
           <p>{current.hint}</p>
         </header>
         <div className="settings-body">
-          {tab === "models" ? <SettingsPage overview={overview} /> : null}
+          {tab === "models" ? <SettingsPage overview={overview} refreshOverview={refreshOverview} /> : null}
           {tab === "memory" ? <MemoryPage refreshOverview={refreshOverview} /> : null}
           {tab === "knowledge" ? <KnowledgePage refreshOverview={refreshOverview} /> : null}
           {tab === "terminal" ? <TerminalPage defaultCwd={overview?.defaultCwd ?? ""} /> : null}

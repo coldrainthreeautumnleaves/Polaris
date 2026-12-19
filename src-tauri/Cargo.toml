@@ -26,7 +26,7 @@ chrono = { version = "0.4.46", features = ["serde"] }
 uuid = { version = "1.29.3", features = ["v4"] }
 thiserror = "2.0.21"
 portable-pty = "0.9.0"
-rusqlite = { version = "0.44.0", features = ["bundled"] }
+rusqlite = { version = "0.44.0", features = ["bundled", "backup"] }
 keyring = { version = "4.2.0", features = ["v1"] }
 reqwest = { version = "0.13.5", default-features = false, features = ["json", "rustls"] }
 

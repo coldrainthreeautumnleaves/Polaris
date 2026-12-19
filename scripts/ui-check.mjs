@@ -121,6 +121,9 @@ function makeMocks(overrides = {}) {
       chunkEmbedded: 1,
     },
     list_audit_log: [],
+    list_backups: [
+      { fileName: "agent-20261219-163000-123.db", createdAt: now, sizeBytes: 122880 },
+    ],
     list_tasks: [],
     list_memories: memories,
     list_documents: [],

@@ -1463,6 +1463,36 @@ button:disabled {
   color: #303955;
 }
 
+.backup-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.backup-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 10px 12px;
+  background: #fbfcff;
+  border: 1px solid #e3e7f3;
+  border-radius: 10px;
+}
+
+.backup-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.backup-copy strong {
+  color: #3d4663;
+  font-weight: 500;
+  word-break: break-all;
+}
+
 .check-list {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

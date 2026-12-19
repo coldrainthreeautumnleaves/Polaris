@@ -42,6 +42,12 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
 - **Tauri command allowlist**: `build.rs` declares `AppManifest::commands` for
   every application command, and the main-window capability lists only the
   generated `allow-*` permissions it needs (verified in sync with the handler).
+- **Backup & restore**: Settings → 模型与数据 → 备份与恢复. “立即备份” uses
+  SQLite's online backup API to write an independent `agent-*.db` under the app
+  data `backups/` folder; “恢复此备份” validates integrity and core tables,
+  rejects path traversal, takes a `agent-before-restore-*.db` safety backup
+  first, restores in place, then re-applies the schema and built-in capability
+  registry. Both operations append audit records.
 - **Vector retrieval (v1.0 main feature)**: save an OpenAI-compatible Base URL,
   chat model, embedding model, and API key in Settings; the key is stored in
   Windows Credential Manager (never returned to the frontend). “重建向量索引”
