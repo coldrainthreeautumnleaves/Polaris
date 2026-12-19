@@ -1,6 +1,4 @@
-# Desktop Agent Platform
-
-**Working repository name only — the product has no name yet.**
+# 桌面 Agent 平台
 
 Early development of **v1.0 (记忆与知识库)**: a native Windows desktop agent
 with a visual interface, a real system-level terminal, local memory/knowledge
@@ -163,7 +161,8 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
 ## Not connected yet
 
 - Automatic memory extraction (later v1.x small version)
-- Auto-update, v1.0 installers / signing
+- Auto-update and code signing (the NSIS installer can already be built; see
+  “Build installer” below)
 - MCP, Skill packs, image/video generation, small games (v2.0 / v3.0)
 - WSL terminal (later v1.x small version)
 - USB / wireless (later)
@@ -174,6 +173,17 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
 - Rust stable MSVC toolchain (`rustup default stable-x86_64-pc-windows-msvc`)
 - Microsoft C++ Build Tools (Desktop development with C++)
 - WebView2 Runtime (normally already present on Windows 11)
+
+## Build installer (Windows x64)
+
+```powershell
+pnpm tauri build --bundles nsis
+```
+
+Produces `src-tauri/target/release/bundle/nsis/桌面 Agent 平台_0.1.0_x64-setup.exe`
+(Tauri's NSIS 3.13 toolset and `nsis_tauri_utils` 0.6.1 are downloaded on the
+first build). The current installer is unsigned; code signing and the
+auto-update source are not configured yet.
 
 ## Develop
 

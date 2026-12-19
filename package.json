@@ -1,6 +1,6 @@
 {
   "name": "desktop-agent-platform",
-  "description": "Desktop Agent Platform (early v1.0 development)",
+  "description": "桌面 Agent 平台（v1.0 开发中）",
   "private": true,
   "version": "0.1.0",
   "type": "module",

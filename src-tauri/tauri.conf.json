@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Desktop Agent Platform",
+  "productName": "桌面 Agent 平台",
   "version": "0.1.0",
   "identifier": "com.desktopagent.platform",
   "build": {
