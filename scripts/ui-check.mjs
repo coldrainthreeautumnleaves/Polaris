@@ -149,6 +149,7 @@ async function open(mocks) {
   });
   await page.addInitScript((mockData) => {
     window.__TAURI_INTERNALS__ = {
+      metadata: { currentWindow: { label: "main" } },
       invoke: async (cmd, args = {}) => {
         if (cmd === "list_tasks" && Array.isArray(mockData.list_tasks) && mockData.list_tasks.length === 0 && mockData.agent_get_state) {
           return [];
@@ -160,6 +161,7 @@ async function open(mocks) {
     };
   }, mocks);
   await page.goto("http://localhost:1420/", { waitUntil: "networkidle" });
+  console.log("window controls:", await page.locator(".window-control").count());
   return { browser, page, errors };
 }
 

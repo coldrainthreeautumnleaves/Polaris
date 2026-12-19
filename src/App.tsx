@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   BookOpen,
   BrainCircuit,
+  Copy,
   Database,
   Download,
   HardDriveDownload,
+  Minus,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -16,6 +19,7 @@ import {
   Settings,
   Shapes,
   Sparkles,
+  Square,
   SquareTerminal,
   X,
 } from "lucide-react";
@@ -2158,6 +2162,96 @@ function SettingsHub({
   );
 }
 
+function WindowChrome() {
+  const [maximized, setMaximized] = useState(false);
+
+  useEffect(() => {
+    let alive = true;
+    let appWindow;
+    try {
+      appWindow = getCurrentWindow();
+    } catch {
+      return;
+    }
+    const sync = () => {
+      void appWindow
+        .isMaximized()
+        .then((value) => {
+          if (alive) setMaximized(Boolean(value));
+        })
+        .catch(() => {});
+    };
+    sync();
+    window.addEventListener("resize", sync);
+    return () => {
+      alive = false;
+      window.removeEventListener("resize", sync);
+    };
+  }, []);
+
+  const minimize = () => {
+    try {
+      void getCurrentWindow().minimize().catch(() => {});
+    } catch {
+      // Browser preview without Tauri runtime.
+    }
+  };
+
+  const toggleMaximize = () => {
+    try {
+      void getCurrentWindow().toggleMaximize().catch(() => {});
+    } catch {
+      // Browser preview without Tauri runtime.
+    }
+  };
+
+  const close = () => {
+    try {
+      void getCurrentWindow().close().catch(() => {});
+    } catch {
+      // Browser preview without Tauri runtime.
+    }
+  };
+
+  return (
+    <header className="window-chrome" data-tauri-drag-region>
+      <div className="window-chrome-title" data-tauri-drag-region>
+        <span className="window-chrome-dot" aria-hidden="true" />
+        桌面 Agent 平台
+      </div>
+      <div className="window-controls">
+        <button
+          type="button"
+          className="window-control"
+          aria-label="最小化"
+          title="最小化"
+          onClick={minimize}
+        >
+          <Minus size={15} strokeWidth={1.8} />
+        </button>
+        <button
+          type="button"
+          className="window-control"
+          aria-label={maximized ? "还原" : "最大化"}
+          title={maximized ? "还原" : "最大化"}
+          onClick={toggleMaximize}
+        >
+          {maximized ? <Copy size={12} strokeWidth={1.7} /> : <Square size={12} strokeWidth={1.8} />}
+        </button>
+        <button
+          type="button"
+          className="window-control window-control-close"
+          aria-label="关闭"
+          title="关闭"
+          onClick={close}
+        >
+          <X size={16} strokeWidth={1.8} />
+        </button>
+      </div>
+    </header>
+  );
+}
+
 export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("provider");
@@ -2187,6 +2281,7 @@ export default function App() {
 
   return (
     <div className="app-shell app-shell-chat-first">
+      <WindowChrome />
       {bootError ? (
         <div className="boot-banner">
           <Notice tone="error">

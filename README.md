@@ -85,6 +85,11 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
   embedding endpoints, service identifiers, API keys, vector index) plus tabs for 数据与审计, 记忆,
   知识库, 终端 and 能力. Closing supports the close button, backdrop click, and
   Escape.
+- **Frameless window chrome**: the Tauri window runs with
+  `decorations: false`; the app draws its own slim title bar (drag region via
+  `data-tauri-drag-region`) with self-drawn **minimize / maximize-restore /
+  close** buttons. It requests only the matching `core:window:*` permissions
+  (`minimize`, `toggle-maximize`, `close`, `is-maximized`, `start-dragging`).
 
 ## Not connected yet
 

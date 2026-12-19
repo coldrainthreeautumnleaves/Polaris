@@ -3032,3 +3032,82 @@ body {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* ------------------------------------------------------------------ */
+/* Frameless window chrome                                            */
+/* ------------------------------------------------------------------ */
+
+.window-chrome {
+  flex: 0 0 auto;
+  height: 36px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  position: relative;
+  z-index: 300;
+  user-select: none;
+  background: #f6f8fd;
+  border-bottom: 1px solid #e1e5f1;
+}
+
+.window-chrome-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-left: 16px;
+  color: #6c7695;
+  font-size: 11.5px;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+.window-chrome-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: linear-gradient(145deg, #7773ff, #4640c9);
+  box-shadow: 0 0 0 3px rgba(79, 70, 229, 0.1);
+  pointer-events: none;
+}
+
+.window-controls {
+  display: flex;
+  align-self: stretch;
+  height: 100%;
+}
+
+.window-control {
+  width: 46px;
+  height: 100%;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  color: #586282;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.window-control:hover {
+  color: #1e2744;
+  background: #e8ecf7;
+}
+
+.window-control:active {
+  background: #dde3f2;
+}
+
+.window-control-close:hover {
+  color: #ffffff;
+  background: #e5484d;
+}
+
+.window-control-close:active {
+  background: #c93f44;
+}
+
+.window-control:focus-visible {
+  outline: 2px solid #4f46e5;
+  outline-offset: -2px;
+}
