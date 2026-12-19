@@ -127,8 +127,8 @@ fn seeds() -> Vec<Seed> {
         },
         Seed {
             id: "model.chat",
-            name: "模型对话与工具调用",
-            description: "OpenAI 兼容 BYOK 对话；模型可请求终端工具，每次执行必须经用户批准",
+            name: "服务商对话与工具调用",
+            description: "OpenAI 兼容 BYOK 对话；Agent 可请求终端工具，每次执行必须经用户批准",
             risk: "L2",
             permissions: &["model.network", "model.chat"],
             input_schema: json!({"type": "object"}),
@@ -167,6 +167,18 @@ pub fn ensure_registry(conn: &Connection) -> Result<(), String> {
         )
         .map_err(|e| e.to_string())?;
     }
+    // One-time terminology update for existing databases whose built-in entry
+    // still has the previous default label (user-customized labels are kept).
+    conn.execute(
+        "UPDATE capabilities SET name = ?1, description = ?2, updated_at = ?3
+         WHERE id = 'model.chat' AND builtin = 1 AND name = '模型对话与工具调用'",
+        params![
+            "服务商对话与工具调用",
+            "OpenAI 兼容 BYOK 对话；Agent 可请求终端工具，每次执行必须经用户批准",
+            ts
+        ],
+    )
+    .map_err(|e| e.to_string())?;
     Ok(())
 }
 

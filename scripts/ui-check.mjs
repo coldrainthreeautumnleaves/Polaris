@@ -168,7 +168,7 @@ async function open(mocks) {
   console.log("chat-empty:", (await page.locator("body").innerText()).slice(0, 500));
   console.log("errors:", errors);
 
-  await page.locator(".settings-button").click();
+  await page.locator(".chat-header-actions .button").filter({ hasText: "设置" }).click();
   await page.waitForTimeout(300);
   await page.screenshot({ path: path.join(outDir, "ui-02-settings-models.png") });
   for (const tab of ["memory", "knowledge", "terminal", "capabilities"]) {

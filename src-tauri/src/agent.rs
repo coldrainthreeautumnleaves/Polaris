@@ -788,18 +788,18 @@ async fn call_chat_completion(
         .map_err(|e| format!("读取聊天响应失败：{e}"))?;
     if !status.is_success() {
         return Err(format!(
-            "模型接口返回 {status}：{}",
+            "服务商接口返回 {status}：{}",
             text.chars().take(600).collect::<String>()
         ));
     }
     let parsed: Value =
-        serde_json::from_str(&text).map_err(|e| format!("模型响应不是 JSON：{e}"))?;
+        serde_json::from_str(&text).map_err(|e| format!("服务商响应不是 JSON：{e}"))?;
     parsed
         .get("choices")
         .and_then(|value| value.get(0))
         .and_then(|value| value.get("message"))
         .cloned()
-        .ok_or_else(|| "模型响应缺少 choices[0].message".to_string())
+        .ok_or_else(|| "服务商响应缺少 choices[0].message".to_string())
 }
 
 fn require_model_config(
@@ -808,15 +808,15 @@ fn require_model_config(
     let config = {
         let conn = lock_db(state)?;
         if !crate::capabilities::capability_enabled(&conn, "model.chat")? {
-            return Err("模型对话能力已在能力中心停用，请先启用。".into());
+            return Err("服务商对话能力已在能力中心停用，请先启用。".into());
         }
         get_config_row(&conn)?
     };
     if config.base_url.trim().is_empty() {
-        return Err("尚未配置模型 Base URL，请到「设置」配置。".into());
+        return Err("尚未配置服务商 Base URL，请到「设置」配置。".into());
     }
     if config.chat_model.trim().is_empty() {
-        return Err("尚未配置聊天模型，请到「设置」配置。".into());
+        return Err("尚未配置对话服务标识，请到「设置」配置。".into());
     }
     let key = get_api_key().ok_or_else(|| "尚未配置 API Key，请到「设置」保存。".to_string())?;
     Ok((config, key))

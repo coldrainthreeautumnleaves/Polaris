@@ -1599,7 +1599,7 @@ button:disabled {
 
 /* ================================================================== */
 /* Chat-first UI rework                                               */
-/* 主界面只有聊天；记忆 / 知识库 / 终端 / 能力 / 模型都在设置里。     */
+/* 主界面只有聊天；记忆 / 知识库 / 终端 / 能力 / 服务商都在设置里。   */
 /* ================================================================== */
 
 .app-shell-chat-first {
@@ -2182,5 +2182,131 @@ button:disabled {
 
   .chat-page {
     padding: 22px 22px 18px;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Full-bleed chat: the chat surface covers the whole window           */
+/* ------------------------------------------------------------------ */
+
+.chat-page {
+  padding: 0;
+  display: flex;
+  justify-content: stretch;
+}
+
+.chat-column {
+  width: 100%;
+  max-width: none;
+  gap: 0;
+}
+
+.chat-header {
+  align-items: center;
+  padding: 14px max(22px, calc((100vw - 1100px) / 2)) 12px;
+  background: rgba(255, 255, 255, 0.76);
+  border-bottom: 1px solid #e2e6f2;
+  backdrop-filter: blur(14px);
+}
+
+.chat-header-brand {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-width: 0;
+}
+
+.chat-header-brand .brand-mark {
+  flex: 0 0 auto;
+  width: 36px;
+  height: 36px;
+  font-size: 18px;
+  border-radius: 11px;
+  box-shadow: 0 8px 18px rgba(79, 70, 229, 0.24);
+}
+
+.chat-header .chat-title .eyebrow {
+  margin-bottom: 3px;
+  font-size: 9.5px;
+  letter-spacing: 0.1em;
+}
+
+.chat-header .chat-title h1 {
+  max-width: 480px;
+  font-size: 20px;
+  line-height: 1.25;
+}
+
+.chat-header .chat-task-select select {
+  max-width: 290px;
+}
+
+.chat-column > .notice {
+  margin: 12px max(22px, calc((100vw - 960px) / 2)) 12px;
+}
+
+.chat-panel {
+  flex: 1 1 auto;
+  min-height: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.chat-panel .chat-stream {
+  padding: 24px max(24px, calc((100vw - 960px) / 2)) 14px;
+}
+
+.chat-panel .composer {
+  padding: 14px max(18px, calc((100vw - 960px) / 2)) 16px;
+}
+
+.chat-panel .composer textarea {
+  min-height: 78px;
+  background: #ffffff;
+  border-color: #d4daeb;
+}
+
+.settings-back-button {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 6px 2px;
+  padding: 6px 11px;
+  color: #404a6a;
+  font-size: 12px;
+  font-weight: 600;
+  background: #ffffff;
+  border: 1px solid #d9deef;
+  border-radius: 9px;
+  box-shadow: 0 4px 12px rgba(24, 32, 64, 0.04);
+}
+
+.settings-back-button:hover {
+  color: var(--accent-strong);
+  border-color: #bcbaff;
+  background: #f7f7ff;
+}
+
+@media (max-width: 1040px) {
+  .chat-page {
+    padding: 0;
+  }
+
+  .chat-header {
+    padding: 12px 18px 10px;
+  }
+
+  .chat-column > .notice {
+    margin: 10px 18px;
+  }
+
+  .chat-panel .chat-stream {
+    padding: 20px 18px 12px;
+  }
+
+  .chat-panel .composer {
+    padding: 12px 18px 14px;
   }
 }

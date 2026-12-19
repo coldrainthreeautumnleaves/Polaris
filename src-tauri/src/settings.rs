@@ -65,7 +65,7 @@ pub fn get_config_row(conn: &Connection) -> Result<ModelConfig, String> {
         .optional()
         .map_err(|e| e.to_string())?;
     match raw {
-        Some(value) => serde_json::from_str(&value).map_err(|e| format!("模型配置损坏：{e}")),
+        Some(value) => serde_json::from_str(&value).map_err(|e| format!("服务商配置损坏：{e}")),
         None => Ok(ModelConfig::default()),
     }
 }
@@ -119,7 +119,7 @@ pub fn save_model_config(
     let chat_model = input.chat_model.trim().to_string();
     let embedding_model = input.embedding_model.trim().to_string();
     if chat_model.is_empty() && embedding_model.is_empty() {
-        return Err("聊天模型和 embedding 模型至少填一个".into());
+        return Err("对话服务标识和向量检索服务标识至少填一个".into());
     }
     let config = ModelConfig {
         base_url,

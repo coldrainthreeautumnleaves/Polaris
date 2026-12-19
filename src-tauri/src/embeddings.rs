@@ -80,10 +80,10 @@ fn embedding_credentials(
     };
     let key = get_api_key().ok_or_else(|| "尚未配置 API Key（Windows 凭据管理器）".to_string())?;
     if config.base_url.trim().is_empty() {
-        return Err("尚未配置模型 Base URL".into());
+        return Err("尚未配置服务商 Base URL".into());
     }
     if config.embedding_model.trim().is_empty() {
-        return Err("尚未配置 embedding 模型".into());
+        return Err("尚未配置向量检索服务标识".into());
     }
     Ok((config, key))
 }

@@ -14,7 +14,7 @@ type SettingsTabInfo = {
 };
 
 const SETTINGS_TABS: SettingsTabInfo[] = [
-  { id: "models", label: "模型与数据", icon: "✦", hint: "模型、向量索引、审计与版本状态" },
+  { id: "models", label: "服务商与数据", icon: "✦", hint: "服务商、向量索引、审计与版本状态" },
   { id: "memory", label: "记忆", icon: "◈", hint: "长期记忆的查看、编辑、检索与导出" },
   { id: "knowledge", label: "知识库", icon: "▤", hint: "资料导入、切块、检索与引用" },
   { id: "terminal", label: "终端", icon: "⌘", hint: "系统级 ConPTY 终端与命令执行" },
@@ -229,7 +229,7 @@ function Tag({ children, tone = "neutral" }: { children: ReactNode; tone?: "neut
 }
 
 /* ------------------------------------------------------------------ */
-/* 对话框：BYOK 模型 + 工具调用 + 用户审批                               */
+/* 对话框：BYOK 服务商 + 工具调用 + 用户审批                              */
 /* ------------------------------------------------------------------ */
 
 function prettyToolContent(value: string): string {
@@ -382,11 +382,14 @@ function ChatPage({
     <div className="chat-page">
       <div className="chat-column">
         <header className="chat-header">
-          <div className="chat-title">
-            <span className="eyebrow">
-              {view?.status === "awaiting_approval" ? "等待你的批准" : "对话"}
-            </span>
-            <h1>{activeTask ? activeTask.title : "新对话"}</h1>
+          <div className="chat-header-brand">
+            <span className="brand-mark" aria-hidden="true">◈</span>
+            <div className="chat-title">
+              <span className="eyebrow">
+                桌面 Agent 平台 · {view?.status === "awaiting_approval" ? "等待你的批准" : "对话"}
+              </span>
+              <h1>{activeTask ? activeTask.title : "新对话"}</h1>
+            </div>
           </div>
           <div className="chat-header-actions">
             <label className="chat-task-select">
@@ -408,16 +411,19 @@ function ChatPage({
             <button className="button button-small" type="button" onClick={newChat}>
               ＋ 新对话
             </button>
+            <button className="button button-small" type="button" onClick={() => onOpenSettings()}>
+              ⚙ 设置
+            </button>
           </div>
         </header>
 
         {modelReady === false ? (
           <Notice tone="info">
-            模型尚未配置。请到
+            服务商尚未配置。请到
             <button className="link-button" onClick={() => onOpenSettings("models")}>
-              设置 → 模型与向量
+              设置 → 服务商
             </button>
-            填写 Base URL、聊天模型和 API Key（存 Windows 凭据管理器）。
+            填写 Base URL、对话服务和 API Key（存 Windows 凭据管理器）。
           </Notice>
         ) : null}
 
@@ -450,7 +456,7 @@ function ChatPage({
                   ))}
                 </div>
                 <p className="chat-welcome-note">
-                  记忆、知识库、终端、能力与审计都收在右上角的「设置」里。
+                  记忆、知识库、终端、能力与审计都收在聊天页右上角的「设置」里。
                 </p>
               </div>
             ) : (
@@ -468,7 +474,7 @@ function ChatPage({
                 if (message.role === "assistant" && message.content.length === 0 && message.toolCalls.length > 0) {
                   return (
                     <div className="tool-call-note" key={message.id}>
-                      模型请求调用工具：{message.toolCalls.map((call) => call.name).join("、")}
+                       Agent 请求调用工具：{message.toolCalls.map((call) => call.name).join("、")}
                     </div>
                   );
                 }
@@ -499,10 +505,10 @@ function ChatPage({
               const memoryKind = typeof args.kind === "string" ? args.kind : "fact";
               const memoryScope = typeof args.scope === "string" ? args.scope : "global";
               const approvalSummary = isTerminal
-                ? "模型请求通过系统级终端执行以下命令。它不会自动运行，需要你确认。"
+                ? "Agent 请求通过系统级终端执行以下命令。它不会自动运行，需要你确认。"
                 : isMemory
-                  ? "模型请求把下面这条内容写入长期记忆。请确认内容准确，且不含密码、密钥等敏感信息。"
-                  : `模型请求调用工具 ${call.name}。请确认参数后决定是否允许。`;
+                  ? "Agent 请求把下面这条内容写入长期记忆。请确认内容准确，且不含密码、密钥等敏感信息。"
+                  : `Agent 请求调用工具 ${call.name}。请确认参数后决定是否允许。`;
               return (
                 <article className="approval-card" key={call.callId}>
                   <div className="approval-head">
@@ -592,7 +598,7 @@ function ChatPage({
           {error ? <div className="chat-error"><Notice tone="error">{error}</Notice></div> : null}
           {pendingCount > 0 ? (
             <div className="chat-pending-note">
-              还有 {pendingCount} 个工具调用等待你批准；处理完之前不会继续向模型发送消息。
+              还有 {pendingCount} 个工具调用等待你批准；处理完之前不会继续向服务商发送消息。
             </div>
           ) : null}
           <form className="composer" onSubmit={submit}>
@@ -607,7 +613,7 @@ function ChatPage({
               }}
               placeholder={
                 modelReady === false
-                  ? "请先在设置中配置模型（Base URL、聊天模型、API Key）"
+                  ? "请先在设置中配置服务商（Base URL、对话服务、API Key）"
                   : pendingCount > 0
                     ? "请先处理上方等待批准的工具调用"
                     : "输入消息，例如：帮我看看当前目录里有什么……"
@@ -621,7 +627,7 @@ function ChatPage({
                 type="submit"
                 disabled={sending || pendingCount > 0 || modelReady === false || draft.trim().length === 0}
               >
-                {sending ? "模型思考中……" : "发送"}
+                {sending ? "等待回复中……" : "发送"}
               </button>
             </div>
           </form>
@@ -813,7 +819,7 @@ function MemoryPage({ refreshOverview }: { refreshOverview: () => Promise<void> 
           <div className="loading-line">正在读取本地记忆……</div>
         ) : memories.length === 0 ? (
           <Empty title={query ? "没有匹配的记忆" : "还没有记忆"}>
-            {query ? "换个关键词，或清空搜索查看全部。" : "在上方写第一条。记忆是底座能力，不依赖模型升级。"}
+            {query ? "换个关键词，或清空搜索查看全部。" : "在上方写第一条。记忆保存在本机，不依赖外部服务商。"}
           </Empty>
         ) : (
           <div className="card-list">
@@ -1336,7 +1342,7 @@ function CapabilitiesPage() {
     if (item.runtimeAvailable && item.health === "ok") return "运行中";
     switch (item.health) {
       case "unconfigured":
-        return "未配置模型";
+        return "未配置服务商";
       case "not_wired":
         return "仅登记 · 未接线";
       case "no_shell":
@@ -1674,10 +1680,10 @@ function SettingsPage({ overview, refreshOverview }: { overview: Overview | null
           <dd className="mono">{overview?.dbPath ?? "未连接"}</dd>
           <dt>默认工作目录</dt>
           <dd className="mono">{overview?.defaultCwd ?? "-"}</dd>
-          <dt>模型</dt>
-          <dd>见下方「模型与向量检索」配置（BYOK · OpenAI 兼容）</dd>
+          <dt>服务商</dt>
+          <dd>见下方「服务商与向量检索」配置（BYOK · OpenAI 兼容）</dd>
           <dt>向量检索</dt>
-          <dd>见下方「模型与向量检索」；配置后自动参与记忆 / 知识库检索</dd>
+          <dd>见下方「服务商与向量检索」；配置后自动参与记忆 / 知识库检索</dd>
           <dt>MCP / Skill</dt>
           <dd>v2.0 大版本内容，当前未开始</dd>
         </dl>
@@ -1724,7 +1730,7 @@ function SettingsPage({ overview, refreshOverview }: { overview: Overview | null
         <div className="panel-header">
           <div>
             <span className="eyebrow">BYOK · OpenAI 兼容接口</span>
-            <h3>模型与向量检索</h3>
+            <h3>服务商与向量检索</h3>
             <p className="muted">
               Base URL 指向 OpenAI 兼容服务；API Key 只存 Windows 凭据管理器，不写入 SQLite，也不会被前端读回。
             </p>
@@ -1744,7 +1750,7 @@ function SettingsPage({ overview, refreshOverview }: { overview: Overview | null
             />
           </label>
           <label className="field">
-            <span>聊天模型（后续对话循环使用）</span>
+            <span>对话服务标识（服务商接口的 model）</span>
             <input
               value={chatModel}
               onChange={(event) => setChatModel(event.target.value)}
@@ -1753,7 +1759,7 @@ function SettingsPage({ overview, refreshOverview }: { overview: Overview | null
             />
           </label>
           <label className="field">
-            <span>Embedding 模型（向量检索）</span>
+            <span>向量检索服务标识（服务商接口的 model）</span>
             <input
               value={embeddingModel}
               onChange={(event) => setEmbeddingModel(event.target.value)}
@@ -1779,7 +1785,7 @@ function SettingsPage({ overview, refreshOverview }: { overview: Overview | null
                 : "保存后由 Rust 侧读取密钥；不会出现在日志与导出包里"}
             </span>
             <button className="button button-primary" type="submit" disabled={saving}>
-              {saving ? "保存中……" : "保存模型配置"}
+              {saving ? "保存中……" : "保存服务商配置"}
             </button>
           </div>
         </form>
@@ -1808,7 +1814,7 @@ function SettingsPage({ overview, refreshOverview }: { overview: Overview | null
             type="button"
             disabled={building || !embedding?.configured}
             onClick={() => void rebuildEmbeddings()}
-            title={embedding?.configured ? undefined : "先配置 Base URL、Embedding 模型和 API Key"}
+            title={embedding?.configured ? undefined : "先配置 Base URL、向量检索服务标识和 API Key"}
           >
             {building ? "正在请求 embedding……" : "重建向量索引"}
           </button>
@@ -1830,7 +1836,7 @@ function SettingsPage({ overview, refreshOverview }: { overview: Overview | null
           <li className="done">系统级 ConPTY 终端：PowerShell / PowerShell 7 / cmd</li>
           <li className="done">能力注册表 v1：可编辑权限 / 参数 / 开关 + 审计日志</li>
           <li className="done">向量检索：embedding 索引 + 混合检索（配置后启用）</li>
-          <li className="done">模型对话 + Agent 工具循环（逐次审批）</li>
+          <li className="done">服务商对话 + Agent 工具循环（逐次审批）</li>
           <li className="done">上下文预算 / compaction 初版（token 估算 + 摘要 + checkpoint）</li>
         </ul>
       </section>
@@ -1881,17 +1887,22 @@ function SettingsHub({
   onTabChange,
   overview,
   refreshOverview,
+  onBackToChat,
 }: {
   tab: SettingsTab;
   onTabChange: (tab: SettingsTab) => void;
   overview: Overview | null;
   refreshOverview: () => Promise<void>;
+  onBackToChat: () => void;
 }) {
   const current = SETTINGS_TABS.find((item) => item.id === tab) ?? SETTINGS_TABS[0];
 
   return (
     <div className="settings-page">
       <aside className="settings-nav">
+        <button className="settings-back-button" type="button" onClick={onBackToChat}>
+          ← 返回对话
+        </button>
         <div className="settings-nav-head">
           <span className="eyebrow">设置</span>
           <h2>工作台设置</h2>
@@ -1914,7 +1925,7 @@ function SettingsHub({
             </button>
           ))}
         </nav>
-        <p className="settings-nav-note">返回聊天请点右上角「返回对话」。</p>
+        <p className="settings-nav-note">本地运行 · v1.0 开发中</p>
       </aside>
       <section className="settings-content">
         <header className="settings-content-head">
@@ -1961,30 +1972,6 @@ export default function App() {
 
   return (
     <div className="app-shell app-shell-chat-first">
-      <header className="app-topbar">
-        <button className="brand-button" type="button" onClick={() => setScreen("chat")}>
-          <span className="brand-mark" aria-hidden="true">◈</span>
-          <span className="brand-copy">
-            <strong>桌面 Agent 平台</strong>
-            <small>v1.0 · 本地优先</small>
-          </span>
-        </button>
-        <div className="app-topbar-right">
-          <span className="topbar-live">
-            <span className="dot dot-on" />
-            本地运行
-          </span>
-          <button
-            className={`settings-button ${screen === "settings" ? "settings-button-active" : ""}`}
-            type="button"
-            onClick={() => setScreen(screen === "settings" ? "chat" : "settings")}
-          >
-            <span aria-hidden="true">⚙</span>
-            {screen === "settings" ? "返回对话" : "设置"}
-          </button>
-        </div>
-      </header>
-
       {bootError ? (
         <div className="boot-banner">
           <Notice tone="error">
@@ -2002,6 +1989,7 @@ export default function App() {
             onTabChange={setSettingsTab}
             overview={overview}
             refreshOverview={refreshOverview}
+            onBackToChat={() => setScreen("chat")}
           />
         )}
       </main>
