@@ -7,6 +7,7 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
 > Plan: [桌面Agent平台-计划书](../桌面Agent平台-计划书/README.md) (local)
 > · Current version plan: [04-版本开发路线](../桌面Agent平台-计划书/04-版本开发路线.md)
 > · [v1.0 验收核对](./docs/v1.0-acceptance.md)
+> · [v1.0 回归评测矩阵](./docs/v1.0-evaluation.md)
 > · Status: **v1.0 in progress — not released**
 
 ## Current slice (what actually works)
