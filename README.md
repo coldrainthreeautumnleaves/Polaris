@@ -23,7 +23,13 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
 - **Knowledge base** in local SQLite:
   paste text → chunk → FTS5 `trigram` search → show source document; delete
   cascades to chunks and index.
-- **Task checkpoints** (basic): tasks and state snapshots stored in SQLite.
+- **Task checkpoints**: tasks and state snapshots stored in SQLite. The model can
+  call `save_task_checkpoint` to persist a structured state (goal, plan,
+  progress, decisions, files, unresolved questions); the latest checkpoint is
+  injected into the next system prompt so task memory survives context
+  compaction and restarts. If the model did not write one during a run, the
+  runtime appends a baseline checkpoint when the turn completes or waits for
+  approval (goal, progress, touched workspace files, pending calls).
 - **Capability center v1**: shows only capabilities with a working backend
   entry point.
 - **Capability registry + audit**: capabilities are stored in SQLite with
