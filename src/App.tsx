@@ -93,11 +93,43 @@ type EmbeddingBuildReport = {
   dim: number;
 };
 
-type ChatMessage = {
+type AgentToolCall = {
   id: string;
-  role: "user" | "assistant";
+  name: string;
+  arguments: unknown;
+};
+
+type AgentMessage = {
+  id: number;
+  role: "user" | "assistant" | "tool";
   content: string;
-  muted?: boolean;
+  toolCalls: AgentToolCall[];
+  toolCallId: string | null;
+  name: string | null;
+  createdAt: string;
+};
+
+type PendingCall = {
+  callId: string;
+  name: string;
+  arguments: Record<string, unknown>;
+  createdAt: string;
+};
+
+type AgentView = {
+  taskId: string;
+  status: "idle" | "completed" | "awaiting_approval";
+  messages: AgentMessage[];
+  pending: PendingCall[];
+};
+
+type TaskSummary = {
+  id: string;
+  title: string;
+  status: string;
+  workingDir: string | null;
+  createdAt: string;
+  updatedAt: string;
 };
 
 type NavItem = {
@@ -166,8 +198,16 @@ function Tag({ children, tone = "neutral" }: { children: ReactNode; tone?: "neut
 }
 
 /* ------------------------------------------------------------------ */
-/* 对话框：当前只做任务记录；模型循环在后续开发接入                    */
+/* 对话框：BYOK 模型 + 工具调用 + 用户审批                               */
 /* ------------------------------------------------------------------ */
+
+function prettyToolContent(value: string): string {
+  try {
+    return JSON.stringify(JSON.parse(value), null, 2);
+  } catch {
+    return value;
+  }
+}
 
 function ChatPage({
   onGo,
@@ -176,46 +216,57 @@ function ChatPage({
   onGo: (page: Page) => void;
   refreshOverview: () => Promise<void>;
 }) {
+  const [view, setView] = useState<AgentView | null>(null);
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
+  const [deciding, setDeciding] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [messages, setMessages] = useState<ChatMessage[]>([
-    {
-      id: "welcome",
-      role: "assistant",
-      content:
-        "v1.0“记忆与知识库”开发中。\n当前已接通的底座能力：系统级终端、长期记忆（FTS5 + LIKE 回退）、知识库。\n对话模型尚未接入——这里先记录任务并保存一个任务 checkpoint，不会假装已经执行。",
-    },
-  ]);
+  const [loadingHistory, setLoadingHistory] = useState(true);
+  const [modelReady, setModelReady] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    void (async () => {
+      try {
+        const config = await invoke<ModelConfigView>("get_model_config");
+        if (alive) {
+          setModelReady(
+            config.hasApiKey && config.baseUrl.trim().length > 0 && config.chatModel.trim().length > 0,
+          );
+        }
+      } catch {
+        if (alive) setModelReady(false);
+      }
+      try {
+        const tasks = await invoke<TaskSummary[]>("list_tasks", { limit: 1 });
+        if (tasks.length > 0) {
+          const state = await invoke<AgentView>("agent_get_state", { taskId: tasks[0].id });
+          if (alive && state.messages.length > 0) setView(state);
+        }
+      } catch {
+        // 没有历史对话时保持空状态
+      }
+      if (alive) setLoadingHistory(false);
+    })();
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const pendingCount = view?.pending.length ?? 0;
 
   const submit = async (event?: FormEvent) => {
     event?.preventDefault();
     const text = draft.trim();
-    if (!text || sending) return;
+    if (!text || sending || pendingCount > 0) return;
     setSending(true);
     setError(null);
     try {
-      const task = await invoke<{ id: string }>("create_task", {
-        input: { title: text.slice(0, 120), workingDir: null },
+      const next = await invoke<AgentView>("agent_send", {
+        taskId: view?.taskId ?? null,
+        content: text,
       });
-      await invoke("save_task_checkpoint", {
-        taskId: task.id,
-        stateJson: {
-          goal: text,
-          stage: "recorded",
-          note: "v1.0 开发中：模型对话/工具循环尚未接入",
-        },
-      });
-      setMessages((current) => [
-        ...current,
-        { id: `u-${crypto.randomUUID()}`, role: "user", content: text },
-        {
-          id: `a-${crypto.randomUUID()}`,
-          role: "assistant",
-          muted: true,
-          content: `任务已记录（${task.id.slice(0, 8)}），已写入任务 checkpoint。\n模型对话与工具循环尚未接入；不会伪造模型回复。`,
-        },
-      ]);
+      setView(next);
       setDraft("");
       await refreshOverview();
     } catch (err) {
@@ -225,22 +276,48 @@ function ChatPage({
     }
   };
 
-  const statusCards: { title: string; state: "已接通" | "未接入" | "骨架"; text: string; target: Page }[] = [
+  const decide = async (callId: string, approve: boolean) => {
+    if (!view || deciding) return;
+    setDeciding(callId);
+    setError(null);
+    try {
+      const next = await invoke<AgentView>("agent_decide_tool", {
+        taskId: view.taskId,
+        callId,
+        approve,
+      });
+      setView(next);
+      await refreshOverview();
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setDeciding(null);
+    }
+  };
+
+  const statusCards: { title: string; state: string; text: string; target: Page }[] = [
     { title: "系统级终端", state: "已接通", text: "ConPTY · PowerShell / cmd", target: "terminal" },
-    { title: "长期记忆", state: "已接通", text: "本地 SQLite + FTS5 检索", target: "memory" },
+    { title: "长期记忆", state: "已接通", text: "SQLite + FTS5 + 向量检索", target: "memory" },
     { title: "知识库", state: "已接通", text: "导入文本、切块、引用", target: "knowledge" },
-    { title: "模型对话循环", state: "未接入", text: "下一步开发：BYOK 模型 + Agent 工具循环", target: "settings" },
+    {
+      title: "模型对话循环",
+      state: modelReady ? "已接通" : modelReady === null ? "检查中" : "未配置",
+      text: modelReady ? "BYOK 模型 + 工具调用 · 每次执行需批准" : "去设置配置 Base URL、模型与 Key",
+      target: "settings",
+    },
   ];
+
+  const messages = view?.messages ?? [];
 
   return (
     <div className="page-stack">
       <section className="hero-card">
         <div>
           <span className="eyebrow">v1.0 主线 · 记忆与知识库</span>
-          <h2>先有一个能跑、能记住、能找到证据的桌面底座。</h2>
+          <h2>能跑、能记住、能找到证据，而且每一次本机执行都经过你批准。</h2>
           <p>
-            今天的能力清单以运行时为准：只有真正接通的功能才会出现在能力中心。现在可以运行系统级终端、
-            写入并检索长期记忆、导入知识库并检索出处。
+            对话已经接入外部 BYOK 模型（OpenAI 兼容接口）。模型可以请求调用系统级终端；命令不会自动执行，
+            必须先得到你的批准。长期记忆与知识库会自动作为参考资料注入当前对话。
           </p>
         </div>
         <div className="hero-stamp" aria-hidden="true">
@@ -252,7 +329,7 @@ function ChatPage({
       <div className="status-grid">
         {statusCards.map((card) => (
           <button className="status-card" key={card.title} onClick={() => onGo(card.target)}>
-            <span id={`state-${card.title}`} className={`dot ${card.state === "已接通" ? "dot-on" : "dot-off"}`} />
+            <span className={`dot ${card.state === "已接通" ? "dot-on" : "dot-off"}`} />
             <div className="status-card-body">
               <div className="status-card-top">
                 <strong>{card.title}</strong>
@@ -264,39 +341,143 @@ function ChatPage({
         ))}
       </div>
 
+      {modelReady === false ? (
+        <Notice tone="info">
+          模型尚未配置：请到
+          <button className="link-button" onClick={() => onGo("settings")}>
+            设置 → 模型与向量检索
+          </button>
+          填写 Base URL、聊天模型与 API Key（存 Windows 凭据管理器）。
+        </Notice>
+      ) : null}
+
       <section className="panel chat-panel">
         <div className="chat-stream" aria-live="polite">
-          {messages.map((message) => (
-            <div key={message.id} className={`bubble-row bubble-${message.role}`}>
-              <div className="bubble-avatar">{message.role === "user" ? "你" : "A"}</div>
-              <div className={`bubble ${message.muted ? "bubble-muted" : ""}`}>
-                {message.content.split("\n").map((line, index) => (
-                  <span key={index}>
-                    {line}
-                    {index < message.content.split("\n").length - 1 ? <br /> : null}
-                  </span>
-                ))}
+          {loadingHistory ? (
+            <div className="loading-line">正在读取上次对话……</div>
+          ) : messages.length === 0 ? (
+            <div className="bubble-row bubble-assistant">
+              <div className="bubble-avatar">A</div>
+              <div className="bubble bubble-muted">
+                v1.0“记忆与知识库”开发中。
+                {"\n"}已接通：系统级终端、长期记忆（FTS5 + 向量检索）、知识库，以及 BYOK 模型对话。
+                {"\n"}模型可以请求调用终端；每一次本机执行都必须经你批准。你也可以直接说“记住……”写入记忆。
               </div>
             </div>
-          ))}
+          ) : (
+            messages.map((message) => {
+              if (message.role === "tool") {
+                return (
+                  <details className="tool-result" key={message.id}>
+                    <summary>
+                      工具结果 · <span className="mono">{message.name ?? "tool"}</span>
+                    </summary>
+                    <pre>{prettyToolContent(message.content)}</pre>
+                  </details>
+                );
+              }
+              if (message.role === "assistant" && message.content.length === 0 && message.toolCalls.length > 0) {
+                return (
+                  <div className="tool-call-note" key={message.id}>
+                    模型请求调用工具：{message.toolCalls.map((call) => call.name).join("、")}
+                  </div>
+                );
+              }
+              return (
+                <div key={message.id} className={`bubble-row bubble-${message.role}`}>
+                  <div className="bubble-avatar">{message.role === "user" ? "你" : "A"}</div>
+                  <div className={`bubble ${message.role === "assistant" && message.toolCalls.length > 0 ? "bubble-with-tool" : ""}`}>
+                    {message.content}
+                    {message.role === "assistant" && message.toolCalls.length > 0 ? (
+                      <div className="bubble-tool-hint">
+                        接下来请求工具：{message.toolCalls.map((call) => call.name).join("、")}
+                      </div>
+                    ) : null}
+                  </div>
+                </div>
+              );
+            })
+          )}
+
+          {view?.pending.map((call) => {
+            const args = (call.arguments ?? {}) as Record<string, unknown>;
+            const command = typeof args.command === "string" ? args.command : "";
+            const shell = typeof args.shell === "string" ? args.shell : "powershell";
+            const cwd = typeof args.cwd === "string" ? args.cwd : "";
+            return (
+              <article className="approval-card" key={call.callId}>
+                <div className="approval-head">
+                  <Tag tone="warn">等待批准</Tag>
+                  <strong>{call.name}</strong>
+                </div>
+                <p className="approval-text">
+                  模型请求通过系统级终端执行以下命令。它不会自动运行，需要你确认。
+                </p>
+                {command ? <pre className="approval-command">{command}</pre> : null}
+                <div className="approval-meta">
+                  <Tag>{shell}</Tag>
+                  {cwd ? <span className="small muted mono">{cwd}</span> : null}
+                </div>
+                <details className="approval-detail">
+                  <summary>完整参数</summary>
+                  <pre>{JSON.stringify(call.arguments, null, 2)}</pre>
+                </details>
+                <div className="approval-actions">
+                  <button
+                    className="button button-danger"
+                    type="button"
+                    disabled={deciding !== null}
+                    onClick={() => void decide(call.callId, false)}
+                  >
+                    拒绝
+                  </button>
+                  <button
+                    className="button button-primary"
+                    type="button"
+                    disabled={deciding !== null}
+                    onClick={() => void decide(call.callId, true)}
+                  >
+                    {deciding === call.callId ? "处理中……" : "允许执行"}
+                  </button>
+                </div>
+              </article>
+            );
+          })}
         </div>
-        {error ? <Notice tone="error">{error}</Notice> : null}
+
+        {error ? <div className="chat-error"><Notice tone="error">{error}</Notice></div> : null}
+        {pendingCount > 0 ? (
+          <div className="chat-pending-note">
+            还有 {pendingCount} 个工具调用等待你批准；处理完之前不会继续向模型发送消息。
+          </div>
+        ) : null}
         <form className="composer" onSubmit={submit}>
           <textarea
             value={draft}
+            disabled={pendingCount > 0}
             onChange={(event) => setDraft(event.target.value)}
             onKeyDown={(event) => {
               if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
                 void submit(event);
               }
             }}
-            placeholder="输入一个任务，例如：帮我记住——周报每周五下午提交……（模型循环尚未接入，当前会记录为任务）"
+            placeholder={
+              modelReady === false
+                ? "请先在设置中配置模型（Base URL、聊天模型、API Key）"
+                : pendingCount > 0
+                  ? "请先处理上方等待批准的工具调用"
+                  : "输入任务，例如：帮我看看当前目录里有什么（模型会先请求你批准命令）"
+            }
             rows={3}
           />
           <div className="composer-row">
-            <span className="small muted">Ctrl / ⌘ + Enter 发送</span>
-            <button className="button button-primary" type="submit" disabled={sending || draft.trim().length === 0}>
-              {sending ? "记录中……" : "记录任务"}
+            <span className="small muted">Ctrl / ⌘ + Enter 发送 · 模型只能请求，指令须你批准</span>
+            <button
+              className="button button-primary"
+              type="submit"
+              disabled={sending || pendingCount > 0 || modelReady === false || draft.trim().length === 0}
+            >
+              {sending ? "模型思考中……" : "发送"}
             </button>
           </div>
         </form>

@@ -41,3 +41,4 @@ strip = true
 
 [dev-dependencies]
 tempfile = "3.27.0"
+tokio = { version = "1.54.2", features = ["rt", "macros"] }

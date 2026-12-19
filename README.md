@@ -31,13 +31,19 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
   embeds memories and knowledge chunks; memory/knowledge search merges keyword
   hits with cosine-ranked vector hits. Without embedding config, keyword search
   remains the fallback.
+- **BYOK model chat + agent tool loop**: a conversation calls
+  `/chat/completions`; the model can request `run_terminal`. **Every tool call
+  pauses for explicit user approval**; approving runs the command through the
+  same ConPTY terminal core, then the tool result is fed back to the model.
+  Message/assistant tool-call/tool-result history is persisted in SQLite; recent
+  long-term memories and knowledge hits are injected as clearly-labelled
+  reference data. A 12-step tool limit prevents runaway loops.
 - **Visual shell**: dialog + execution process layout, memory manager,
   knowledge base, terminal, capabilities, settings/status.
 
 ## Not connected yet
 
-- Model chat loop (BYOK, OpenAI-compatible) and agent tool loop
-- Context budget / compaction UI / automatic memory extraction
+- Context compaction UI / automatic memory extraction
 - Auto-update, v1.0 installers / signing
 - MCP, Skill packs, image/video generation, small games (v2.0 / v3.0)
 - WSL terminal (later v1.x small version)

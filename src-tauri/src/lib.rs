@@ -1,3 +1,4 @@
+mod agent;
 mod capabilities;
 mod db;
 mod embeddings;
@@ -65,6 +66,9 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_overview,
+            agent::agent_send,
+            agent::agent_decide_tool,
+            agent::agent_get_state,
             capabilities::list_capabilities,
             memory::list_memories,
             memory::create_memory,

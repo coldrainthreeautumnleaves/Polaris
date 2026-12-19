@@ -62,6 +62,28 @@ pub fn init_schema(conn: &Connection) -> rusqlite::Result<()> {
             token_usage_json TEXT
         );
 
+        CREATE TABLE IF NOT EXISTS agent_messages (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+            role TEXT NOT NULL,
+            content TEXT NOT NULL,
+            tool_calls_json TEXT,
+            tool_call_id TEXT,
+            name TEXT,
+            model TEXT,
+            created_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_agent_messages_task ON agent_messages(task_id, id);
+
+        CREATE TABLE IF NOT EXISTS pending_tool_calls (
+            task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+            call_id TEXT NOT NULL,
+            name TEXT NOT NULL,
+            arguments TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            PRIMARY KEY (task_id, call_id)
+        );
+
         CREATE TABLE IF NOT EXISTS memories (
             id TEXT PRIMARY KEY,
             kind TEXT NOT NULL DEFAULT 'fact',

@@ -55,6 +55,19 @@ pub fn current_capabilities() -> Vec<CapabilityView> {
             permissions: vec!["task.read".into(), "task.write".into()],
             available: true,
         },
+        CapabilityView {
+            id: "model.chat".into(),
+            name: "模型对话与工具调用".into(),
+            description: "OpenAI 兼容 BYOK 对话；模型可请求终端工具，每次执行必须经用户批准".into(),
+            kind: "builtin".into(),
+            risk: "L2".into(),
+            permissions: vec![
+                "model.network".into(),
+                "model.chat".into(),
+                "approval.required".into(),
+            ],
+            available: true,
+        },
     ]
 }
 
