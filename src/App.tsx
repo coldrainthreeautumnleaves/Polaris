@@ -719,7 +719,7 @@ function ChatPage({
                   ))}
                 </div>
                 <p className="chat-welcome-note">
-                  记忆、知识库、终端、能力与审计都收在左下角的「设置」里。
+                  说“记住…”写入记忆，说“把这段记到知识库…”保存资料；都可在左下角「设置」管理。
                 </p>
               </div>
             ) : (
@@ -807,16 +807,20 @@ function ChatPage({
               const args = (call.arguments ?? {}) as Record<string, unknown>;
               const isTerminal = call.name === "run_terminal";
               const isMemory = call.name === "remember_memory";
+              const isKnowledge = call.name === "remember_knowledge";
               const command = typeof args.command === "string" ? args.command : "";
               const shell = typeof args.shell === "string" ? args.shell : "powershell";
               const cwd = typeof args.cwd === "string" ? args.cwd : "";
               const memoryContent = typeof args.content === "string" ? args.content : "";
               const memoryKind = typeof args.kind === "string" ? args.kind : "fact";
               const memoryScope = typeof args.scope === "string" ? args.scope : "global";
+              const knowledgeTitle = typeof args.title === "string" ? args.title : "";
               const approvalSummary = isTerminal
                 ? "Agent 请求通过系统级终端执行以下命令。它不会自动运行，需要你确认。"
                 : isMemory
                   ? "Agent 请求把下面这条内容写入长期记忆。请确认内容准确，且不含密码、密钥等敏感信息。"
+                  : isKnowledge
+                    ? "Agent 请求把下面这段资料存入本地知识库（自动切块，之后可被检索和引用）。请确认内容准确，且不含密码、密钥等敏感信息。"
                   : `Agent 请求调用工具 ${call.name}。请确认参数后决定是否允许。`;
               return (
                 <article className="approval-card" key={call.callId}>
@@ -829,6 +833,13 @@ function ChatPage({
                     command ? <pre className="approval-command">{command}</pre> : null
                   ) : isMemory ? (
                     memoryContent ? <pre className="approval-command">{memoryContent}</pre> : null
+                  ) : isKnowledge ? (
+                    knowledgeTitle || memoryContent ? (
+                      <pre className="approval-command">
+                        {knowledgeTitle ? `${knowledgeTitle}\n\n` : ""}
+                        {memoryContent}
+                      </pre>
+                    ) : null
                   ) : (
                     <pre className="approval-command">{prettyToolContent(JSON.stringify(args))}</pre>
                   )}
@@ -842,6 +853,11 @@ function ChatPage({
                       <>
                         <Tag tone="accent">{KIND_LABEL[memoryKind] ?? memoryKind}</Tag>
                         <Tag>{memoryScope}</Tag>
+                      </>
+                    ) : isKnowledge ? (
+                      <>
+                        <Tag tone="accent">知识库</Tag>
+                        <span className="small muted">保存后自动切块，可被检索与引用</span>
                       </>
                     ) : (
                       <Tag>{call.name}</Tag>
@@ -1055,7 +1071,7 @@ function MemoryPage({ refreshOverview }: { refreshOverview: () => Promise<void> 
           <div>
             <span className="eyebrow">v1.0 主功能</span>
             <h2>长期记忆</h2>
-            <p className="muted">写入本地 SQLite；FTS5 失效时自动回退到 LIKE 子串搜索。</p>
+            <p className="muted">写入本地 SQLite；在聊天里说“记住…”并批准，也会写到这里。</p>
           </div>
           <div className="header-actions">
             <Tag tone="accent">FTS5</Tag>
@@ -1270,7 +1286,7 @@ function KnowledgePage({ refreshOverview }: { refreshOverview: () => Promise<voi
           <div>
             <span className="eyebrow">v1.0 主功能</span>
             <h2>知识库</h2>
-            <p className="muted">粘贴资料 → 切块 → SQLite FTS5 检索 → 引用出处。当前先收纯文本。</p>
+            <p className="muted">粘贴资料 → 切块 → 检索 → 引用。也可在聊天里说“把这段记到知识库…”并批准。</p>
           </div>
           <Tag tone="accent">{documents.length} 份资料</Tag>
         </div>

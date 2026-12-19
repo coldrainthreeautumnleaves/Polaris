@@ -84,10 +84,7 @@ fn now() -> String {
     Utc::now().to_rfc3339()
 }
 
-pub fn insert_document(
-    conn: &mut Connection,
-    input: DocumentInput,
-) -> Result<DocumentSummary, String> {
+pub fn insert_document(conn: &Connection, input: DocumentInput) -> Result<DocumentSummary, String> {
     let title = input.title.trim();
     let title = if title.is_empty() {
         "未命名资料"
@@ -105,7 +102,7 @@ pub fn insert_document(
 
     let id = Uuid::new_v4().to_string();
     let ts = now();
-    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
     tx.execute(
         "INSERT INTO documents (id, title, source_path, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?4)",
         params![id, title, input.source_path, ts],
@@ -233,8 +230,8 @@ pub fn add_document(
     state: tauri::State<'_, AppState>,
     input: DocumentInput,
 ) -> Result<DocumentSummary, String> {
-    let mut conn = lock_db(&state)?;
-    insert_document(&mut conn, input)
+    let conn = lock_db(&state)?;
+    insert_document(&conn, input)
 }
 
 #[tauri::command]
@@ -264,9 +261,9 @@ mod tests {
 
     #[test]
     fn add_search_delete_document() {
-        let mut c = conn();
+        let c = conn();
         let doc = insert_document(
-            &mut c,
+            &c,
             DocumentInput {
                 title: "测试资料".into(),
                 content: "Rust 所有权与借用检查器。\n\n桌面 Agent 需要可审计的记忆。".into(),

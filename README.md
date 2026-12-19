@@ -75,10 +75,14 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
   Shift/Alt+Enter also insert a newline.
 - **Memory & knowledge tools for the agent**: `remember_memory` writes a
   long-term memory only after explicit user approval (web UI shows the content,
-  kind and scope); read-only `search_memory` and `search_knowledge` run
-  automatically inside the bounded tool loop and feed results back to the
-  model. `run_terminal` still pauses for approval. Unknown/disabled
-  capabilities return an error tool result instead of executing.
+  kind and scope); `remember_knowledge` writes a knowledge-base document
+  (title + text, chunked and indexed) only after approval. Read-only
+  `search_memory` and `search_knowledge` run automatically inside the bounded
+  tool loop and feed results back to the model. Explicit suggestions must be
+  said in chat (“记住…” / “把这段记到知识库…”), or added from the respective
+  settings page; automatic memory extraction is still a v1.x item.
+  `run_terminal` still pauses for approval. Unknown/disabled capabilities
+  return an error tool result instead of executing.
 - **Context citations + compaction baseline**:
   injected memory references carry `id / kind / scope / source / updated_at /
   importance / confidence`; the chat shows “本轮参考资料” with the memory ids
