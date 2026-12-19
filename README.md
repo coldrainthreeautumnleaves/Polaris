@@ -142,6 +142,11 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
   is tokenised (`--accent-25` … `--accent-950`) so switching changes buttons,
   links, focus rings, tints, borders and glow colors together. The choice is
   stored in `localStorage`; the default is 藏蓝 (deep navy).
+- **Accessibility baseline**: the settings dialog traps Tab/Shift+Tab focus,
+  locks page scrolling while open, closes on Escape and restores the previous
+  focus; notices use `role="status"` / `role="alert"`; the composer textarea
+  has an accessible label; OS `prefers-reduced-motion` collapses animations and
+  transitions.
 - **Frameless window chrome**: the Tauri window runs with
   `decorations: false`; the app draws its own slim title bar (drag region via
   `data-tauri-drag-region`) with self-drawn **minimize / maximize-restore /

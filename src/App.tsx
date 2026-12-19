@@ -287,7 +287,11 @@ function stripAnsi(value: string): string {
 }
 
 function Notice({ tone = "info", children }: { tone?: "info" | "error" | "ok"; children: ReactNode }) {
-  return <div className={`notice notice-${tone}`}>{children}</div>;
+  return (
+    <div className={`notice notice-${tone}`} role={tone === "error" ? "alert" : "status"}>
+      {children}
+    </div>
+  );
 }
 
 function Empty({ title, children }: { title: string; children?: ReactNode }) {
@@ -987,6 +991,7 @@ function ChatPage({
           <form className="composer" onSubmit={submit}>
             <textarea
               value={draft}
+              aria-label="消息输入"
               disabled={pendingCount > 0}
               ref={composerRef}
               onChange={(event) => setDraft(event.target.value)}
@@ -2516,16 +2521,49 @@ function SettingsHub({
 }) {
   const current = SETTINGS_TABS.find((item) => item.id === tab) ?? SETTINGS_TABS[0];
   const closeButtonRef = useRef<HTMLButtonElement>(null);
+  const modalRef = useRef<HTMLElement>(null);
 
   useEffect(() => {
     const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
     closeButtonRef.current?.focus();
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
+      if (event.key === "Escape") {
+        event.preventDefault();
+        onClose();
+        return;
+      }
+      if (event.key !== "Tab") return;
+      const modal = modalRef.current;
+      if (!modal) return;
+      const focusable = Array.from(
+        modal.querySelectorAll<HTMLElement>(
+          'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        ),
+      ).filter((element) => element.getClientRects().length > 0);
+      if (focusable.length === 0) {
+        event.preventDefault();
+        modal.focus();
+        return;
+      }
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      const active = document.activeElement;
+      if (event.shiftKey) {
+        if (active === first || active === modal) {
+          event.preventDefault();
+          last.focus();
+        }
+      } else if (active === last) {
+        event.preventDefault();
+        first.focus();
+      }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => {
       window.removeEventListener("keydown", onKeyDown);
+      document.body.style.overflow = previousOverflow;
       previousFocus?.focus();
     };
   }, [onClose]);
@@ -2538,10 +2576,12 @@ function SettingsHub({
       }}
     >
       <section
+        ref={modalRef}
         className="settings-modal"
         role="dialog"
         aria-modal="true"
         aria-labelledby="settings-title"
+        tabIndex={-1}
       >
         <header className="settings-modal-header">
           <div>

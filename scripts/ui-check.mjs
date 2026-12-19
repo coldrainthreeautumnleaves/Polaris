@@ -597,4 +597,64 @@ async function open(mocks) {
   await browser.close();
 }
 
+// 10) Settings dialog traps keyboard focus, locks scrolling, and restores focus on close.
+{
+  const { browser, page, errors } = await open(makeMocks());
+  await page.waitForTimeout(250);
+  await page.locator(".sidebar-settings-button").click();
+  await page.waitForTimeout(200);
+  const modalInfo = await page.evaluate(() => {
+    const modal = document.querySelector(".settings-modal");
+    if (!modal) return null;
+    const focusables = Array.from(
+      modal.querySelectorAll(
+        'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+      ),
+    ).filter((element) => element.getClientRects().length > 0);
+    focusables[0]?.focus();
+    return {
+      count: focusables.length,
+      closeIsFirst: focusables[0] === modal.querySelector(".settings-close-button"),
+      overflow: document.body.style.overflow,
+    };
+  });
+  await page.keyboard.press("Shift+Tab");
+  const shiftTabWraps = await page.evaluate(() => {
+    const modal = document.querySelector(".settings-modal");
+    if (!modal) return false;
+    const focusables = Array.from(
+      modal.querySelectorAll(
+        'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+      ),
+    ).filter((element) => element.getClientRects().length > 0);
+    return document.activeElement === focusables[focusables.length - 1];
+  });
+  await page.keyboard.press("Tab");
+  const tabWraps = await page.evaluate(() => document.activeElement === document.querySelector(".settings-close-button"));
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(150);
+  const afterClose = await page.evaluate(() => ({
+    dialogClosed: !document.querySelector(".settings-modal"),
+    overflow: document.body.style.overflow,
+    focusRestored: document.activeElement?.classList.contains("sidebar-settings-button") ?? false,
+  }));
+  console.log(
+    "a11y-modal:",
+    JSON.stringify(modalInfo),
+    "shiftTabWraps",
+    shiftTabWraps,
+    "tabWraps",
+    tabWraps,
+    "closed",
+    afterClose.dialogClosed,
+    "overflowRestored",
+    afterClose.overflow === "",
+    "focusRestored",
+    afterClose.focusRestored,
+    "errors:",
+    errors,
+  );
+  await browser.close();
+}
+
 console.log("done");
