@@ -74,8 +74,9 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
   result is fed back to the model.
   Message/assistant tool-call/tool-result history is persisted in SQLite; recent
   long-term memories and knowledge hits are injected as clearly-labelled
-  reference data. A 12-step tool limit, a 300-second per-run time budget and
-  repeated-identical-tool-call detection (3 by default) stop runaway loops.
+  reference data. A 12-step tool limit, a 300-second per-run time budget, an
+  estimated per-run token budget and repeated-identical-tool-call detection
+  (3 by default) stop runaway loops.
 - **Model tool-support fallback**: when an OpenAI-compatible endpoint rejects
   `tools` / function calling as unsupported, the request is retried once
   without tool definitions, and that provider+model pair is remembered as
@@ -133,6 +134,9 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
   tool result sent to the model; the complete output is kept at
   `<workspace>/.desktop-agent/tool-outputs/terminal-*.txt` and returned in the
   `outputFile` field so it remains available through the workspace file tools.
+  `model.chat.runTokenBudget` (default 80000, estimated by the same coarse
+  estimator) counts each model call's prompt + completion tokens and stops the
+  run once the limit is exceeded.
 - **Mainstream chat layout**: left sidebar lists chat sessions and keeps the
   Settings button at the bottom-left; the right side is the conversation
   workspace (messages, approval cards, references, composer). Clicking Settings

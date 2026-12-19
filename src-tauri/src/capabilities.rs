@@ -153,6 +153,7 @@ fn seeds() -> Vec<Seed> {
             config: json!({
                 "maxToolSteps": 12,
                 "contextTokenBudget": 16000,
+                "runTokenBudget": 80000,
                 "timeLimitMs": 300000,
                 "toolRepeatLimit": 3
             }),

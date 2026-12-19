@@ -21,6 +21,7 @@ const DEFAULT_CONTEXT_TOKEN_BUDGET: usize = 16_000;
 const MAX_TOOL_STEPS: i64 = 12;
 const DEFAULT_TIME_LIMIT_MS: u64 = 300_000;
 const DEFAULT_TOOL_REPEAT_LIMIT: u64 = 3;
+const DEFAULT_RUN_TOKEN_BUDGET: usize = 80_000;
 const TOOL_UNSUPPORTED_PREFIX: &str = "__DAP_TOOL_UNSUPPORTED__:";
 
 #[derive(Debug, Clone, Serialize)]
@@ -1974,6 +1975,16 @@ fn require_model_config(
     Ok((config, key))
 }
 
+fn run_token_budget_error(used: usize, limit: usize) -> Option<String> {
+    if used > limit {
+        Some(format!(
+            "本次运行已超过 token 预算（估算 {used} / {limit} token），已停止。"
+        ))
+    } else {
+        None
+    }
+}
+
 async fn run_model_step(
     state: &tauri::State<'_, AppState>,
     app: &tauri::AppHandle,
@@ -1981,7 +1992,7 @@ async fn run_model_step(
     cancel: &AtomicBool,
     paused: &AtomicBool,
 ) -> Result<AgentStateView, String> {
-    let (time_limit_ms, repeat_limit) = {
+    let (time_limit_ms, repeat_limit, run_token_budget) = {
         let conn = lock_db(state)?;
         let time_limit_ms =
             crate::capabilities::capability_config(&conn, "model.chat", "timeLimitMs")
@@ -1993,9 +2004,16 @@ async fn run_model_step(
                 .and_then(|value| value.as_u64())
                 .unwrap_or(DEFAULT_TOOL_REPEAT_LIMIT)
                 .clamp(2, 8) as usize;
-        (time_limit_ms, repeat_limit)
+        let run_token_budget =
+            crate::capabilities::capability_config(&conn, "model.chat", "runTokenBudget")
+                .and_then(|value| value.as_u64())
+                .map(|value| value as usize)
+                .unwrap_or(DEFAULT_RUN_TOKEN_BUDGET)
+                .clamp(4_000, 2_000_000);
+        (time_limit_ms, repeat_limit, run_token_budget)
     };
     let deadline = Instant::now() + Duration::from_millis(time_limit_ms);
+    let mut used_tokens: usize = 0;
     let checkpoint_before_id: i64 = {
         let conn = lock_db(state)?;
         conn.query_row(
@@ -2037,6 +2055,10 @@ async fn run_model_step(
             }
             context
         };
+        used_tokens = used_tokens.saturating_add(context.estimated_tokens);
+        if let Some(error) = run_token_budget_error(used_tokens, run_token_budget) {
+            return Err(error);
+        }
         let mut tools_enabled = {
             let conn = lock_db(state)?;
             !model_tools_unsupported(&conn, &config)
@@ -2101,6 +2123,17 @@ async fn run_model_step(
                 "本次任务已超过时间预算（{} 秒），已停止。",
                 time_limit_ms / 1000
             ));
+        }
+        let completion_tokens = estimate_tokens(&outcome.content)
+            + estimate_tokens(&outcome.reasoning_content)
+            + outcome
+                .tool_calls
+                .iter()
+                .map(|call| estimate_tokens(&call.to_string()))
+                .sum::<usize>();
+        used_tokens = used_tokens.saturating_add(completion_tokens);
+        if let Some(error) = run_token_budget_error(used_tokens, run_token_budget) {
+            return Err(error);
         }
         let content = outcome.content;
         let reasoning_content = outcome.reasoning_content;
@@ -3350,6 +3383,14 @@ mod tests {
                 .unwrap_err(),
             "已取消"
         );
+    }
+
+    #[test]
+    fn run_token_budget_stops_after_limit_is_exceeded() {
+        assert!(run_token_budget_error(80_000, 80_000).is_none());
+        let error = run_token_budget_error(80_001, 80_000).unwrap();
+        assert!(error.contains("token 预算"));
+        assert!(error.contains("80001 / 80000"));
     }
 
     #[test]
