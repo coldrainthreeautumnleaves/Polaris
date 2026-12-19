@@ -298,6 +298,9 @@ function ChatPage({
     reasoning: string;
     content: string;
   } | null>(null);
+  const [pendingUserText, setPendingUserText] = useState<string | null>(null);
+  const chatStreamRef = useRef<HTMLDivElement | null>(null);
+  const stickToBottomRef = useRef(true);
 
   useEffect(() => {
     let alive = true;
@@ -333,6 +336,20 @@ function ChatPage({
       unlisten?.();
     };
   }, []);
+
+  useEffect(() => {
+    const node = chatStreamRef.current;
+    if (!node || !stickToBottomRef.current) return;
+    node.scrollTop = node.scrollHeight;
+  }, [
+    view?.taskId,
+    view?.messages.length,
+    view?.pending.length,
+    live?.reasoning.length,
+    live?.content.length,
+    pendingUserText,
+    loadingHistory,
+  ]);
 
   const refreshTasks = useCallback(async () => {
     try {
@@ -396,6 +413,7 @@ function ChatPage({
     }
     setLoadingHistory(true);
     setLive(null);
+    stickToBottomRef.current = true;
     setError(null);
     try {
       setView(await invoke<AgentView>("agent_get_state", { taskId }));
@@ -416,6 +434,7 @@ function ChatPage({
     }
     setView(null);
     setLive(null);
+    stickToBottomRef.current = true;
     setDraft("");
     setError(null);
   };
@@ -426,6 +445,9 @@ function ChatPage({
     if (!text || sending || pendingCount > 0) return;
     setSending(true);
     setLive(null);
+    stickToBottomRef.current = true;
+    setPendingUserText(text);
+    setDraft("");
     setError(null);
     try {
       const next = await invoke<AgentView>("agent_send", {
@@ -433,13 +455,16 @@ function ChatPage({
         content: text,
       });
       setView(next);
-      setDraft("");
+      setPendingUserText(null);
+      setLive(null);
       await Promise.all([refreshOverview(), refreshTasks()]);
     } catch (err) {
       setError(errorText(err));
+      setDraft((current) => (current.trim().length > 0 ? current : text));
     } finally {
       setSending(false);
       setLive(null);
+      setPendingUserText(null);
     }
   };
 
@@ -447,6 +472,7 @@ function ChatPage({
     if (!view || deciding) return;
     setDeciding(callId);
     setLive(null);
+    stickToBottomRef.current = true;
     setError(null);
     try {
       const next = await invoke<AgentView>("agent_decide_tool", {
@@ -455,6 +481,7 @@ function ChatPage({
         approve,
       });
       setView(next);
+      setLive(null);
       await Promise.all([refreshOverview(), refreshTasks()]);
     } catch (err) {
       setError(errorText(err));
@@ -466,7 +493,8 @@ function ChatPage({
 
   const activeTask = view ? tasks.find((task) => task.id === view.taskId) : undefined;
   const messages = view?.messages ?? [];
-  const hasConversation = messages.length > 0 || pendingCount > 0 || live !== null;
+  const hasConversation =
+    messages.length > 0 || pendingCount > 0 || live !== null || pendingUserText !== null;
   const suggestions = [
     "帮我记住：周报每周五下午提交。",
     "帮我看看当前目录里有什么。",
@@ -550,10 +578,16 @@ function ChatPage({
           <div
             className={`chat-stream ${hasConversation || loadingHistory ? "" : "chat-stream-empty"}`}
             aria-live="polite"
+            ref={chatStreamRef}
+            onScroll={(event) => {
+              const node = event.currentTarget;
+              stickToBottomRef.current =
+                node.scrollHeight - node.scrollTop - node.clientHeight < 80;
+            }}
           >
             {loadingHistory ? (
               <div className="loading-line">正在读取上次对话……</div>
-            ) : messages.length === 0 && !live ? (
+            ) : messages.length === 0 && !live && pendingUserText === null ? (
               <div className="chat-welcome">
                 <div className="chat-welcome-mark" aria-hidden="true">
                   <Sparkles size={25} strokeWidth={1.9} />
@@ -627,6 +661,13 @@ function ChatPage({
                 );
               })
             )}
+
+            {pendingUserText !== null ? (
+              <div className="bubble-row bubble-user pending-user-bubble">
+                <div className="bubble-avatar">你</div>
+                <div className="bubble">{pendingUserText}</div>
+              </div>
+            ) : null}
 
             {live ? (
               <div className="bubble-row bubble-assistant live-bubble">
@@ -786,9 +827,10 @@ function ChatPage({
                 className="button button-primary"
                 type="submit"
                 disabled={sending || pendingCount > 0 || modelReady === false || draft.trim().length === 0}
+                aria-busy={sending}
               >
-                <Send size={15} />
-                {sending ? "等待回复中……" : "发送"}
+                {sending ? <RefreshCw size={15} className="spin" /> : <Send size={15} />}
+                发送
               </button>
             </div>
           </form>

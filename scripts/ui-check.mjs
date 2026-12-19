@@ -153,6 +153,14 @@ async function open(mocks) {
     const eventListeners = new Map();
     let nextCallback = 1;
     let nextEvent = 1;
+    const emitTauri = (event, payload) => {
+      for (const [id, listener] of eventListeners) {
+        if (listener.event === event) {
+          const callback = callbacks.get(listener.handlerId);
+          if (callback) callback({ event, id, payload });
+        }
+      }
+    };
     window.__TAURI_INTERNALS__ = {
       metadata: { currentWindow: { label: "main" } },
       transformCallback: (callback) => {
@@ -172,6 +180,32 @@ async function open(mocks) {
         if (cmd === "plugin:event|unlisten") {
           eventListeners.delete(args.eventId);
           return null;
+        }
+        if (cmd === "agent_send") {
+          const taskId = args.taskId ?? "stream-task";
+          const streamId = `stream-${Date.now()}`;
+          const nowIso = new Date().toISOString();
+          const reasoning = "先确认用户想要流式输出，再把思考过程单独显示在回复上方。\n";
+          const answer = "这是流式输出的正文，正在逐字显示。";
+          emitTauri("agent-stream", { taskId, streamId, kind: "start", delta: "" });
+          await new Promise((resolve) => setTimeout(resolve, 120));
+          emitTauri("agent-stream", { taskId, streamId, kind: "reasoning_delta", delta: reasoning });
+          await new Promise((resolve) => setTimeout(resolve, 120));
+          emitTauri("agent-stream", { taskId, streamId, kind: "content_delta", delta: "这是流式输出的正文，" });
+          await new Promise((resolve) => setTimeout(resolve, 500));
+          emitTauri("agent-stream", { taskId, streamId, kind: "content_delta", delta: "正在逐字显示。" });
+          await new Promise((resolve) => setTimeout(resolve, 250));
+          return {
+            taskId,
+            status: "completed",
+            messages: [
+              { id: 101, role: "user", content: args.content, reasoningContent: "", toolCalls: [], toolCallId: null, name: null, createdAt: nowIso },
+              { id: 102, role: "assistant", content: answer, reasoningContent: reasoning, toolCalls: [], toolCallId: null, name: null, createdAt: nowIso },
+            ],
+            pending: [],
+            memoryReferences: [],
+            knowledgeReferences: [],
+          };
         }
         if (cmd === "save_model_config") {
           const input = args.input ?? {};
@@ -199,14 +233,7 @@ async function open(mocks) {
         eventListeners.delete(eventId);
       },
     };
-    window.__tauriMockEmit = (event, payload) => {
-      for (const [id, listener] of eventListeners) {
-        if (listener.event === event) {
-          const callback = callbacks.get(listener.handlerId);
-          if (callback) callback({ event, id, payload });
-        }
-      }
-    };
+    window.__tauriMockEmit = emitTauri;
   }, mocks);
   await page.goto("http://localhost:1420/", { waitUntil: "networkidle" });
   console.log("window controls:", await page.locator(".window-control").count());
@@ -380,6 +407,43 @@ async function open(mocks) {
   const caretCount = await page.locator(".stream-caret").count();
   console.log("streaming visible:", liveText.slice(0, 260), "caret:", caretCount, "errors:", errors);
   await page.screenshot({ path: path.join(outDir, "ui-07-chat-streaming.png") });
+  await browser.close();
+}
+
+// 6) Sending a message shows the user bubble immediately, keeps the button label
+//    stable and streams the answer into the same chat stream.
+{
+  const { browser, page, errors } = await open(makeMocks());
+  await page.waitForTimeout(250);
+  await page.locator(".composer textarea").fill("测试流式发送");
+  await page.locator(".composer button[type=submit]").click();
+  await page.waitForTimeout(30);
+  const earlyPending = await page.locator(".pending-user-bubble").count();
+  const earlyLive = await page.locator(".live-bubble").count();
+  const earlyButton = (await page.locator(".composer button[type=submit]").innerText()).trim();
+  await page.waitForTimeout(300);
+  const midLiveText = (await page.locator(".live-bubble").innerText()).replace(/\s+/g, " ");
+  await page.screenshot({ path: path.join(outDir, "ui-08-chat-live-after-send.png") });
+  await page.waitForTimeout(1000);
+  const finalPending = await page.locator(".pending-user-bubble").count();
+  const finalRows = await page.locator(".bubble-row").count();
+  await page.screenshot({ path: path.join(outDir, "ui-09-chat-stream-done.png") });
+  console.log(
+    "send-streaming: pending",
+    earlyPending,
+    "live",
+    earlyLive,
+    "button",
+    JSON.stringify(earlyButton),
+    "mid:",
+    midLiveText.slice(0, 180),
+    "finalPending",
+    finalPending,
+    "finalRows",
+    finalRows,
+    "errors:",
+    errors,
+  );
   await browser.close();
 }
 

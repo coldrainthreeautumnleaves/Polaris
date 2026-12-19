@@ -68,7 +68,9 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
   reasoning is stored per assistant message (`agent_messages.reasoning_content`,
   migrated for existing databases) and shown in a collapsible “思考过程” block.
   The 服务商 tab exposes `reasoning_effort` (low / high / max, or off); the
-  compatible fallback accepts a non-streaming JSON completion as well.
+  compatible fallback accepts a non-streaming JSON completion as well. Sending
+  inserts the user bubble immediately, auto-scrolls the stream, and keeps the
+  button label as “发送” (disabled spinner while the reply streams).
 - **Memory & knowledge tools for the agent**: `remember_memory` writes a
   long-term memory only after explicit user approval (web UI shows the content,
   kind and scope); read-only `search_memory` and `search_knowledge` run
