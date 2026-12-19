@@ -1,5 +1,7 @@
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension, params};
 use std::path::Path;
+
+pub const SCHEMA_VERSION: i64 = 2;
 
 /// Open the local SQLite database and apply the schema.
 ///
@@ -12,7 +14,48 @@ pub fn open_database(path: &Path) -> Result<Connection, Box<dyn std::error::Erro
 
     let conn = Connection::open(path)?;
     conn.execute_batch("PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL;")?;
-    init_schema(&conn)?;
+    let has_schema_meta: i64 = conn.query_row(
+        "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'schema_meta'",
+        [],
+        |row| row.get(0),
+    )?;
+    let mut pre_migration_backup: Option<String> = None;
+    if has_schema_meta > 0 {
+        let current_version: Option<String> = conn
+            .query_row(
+                "SELECT value FROM schema_meta WHERE key = 'schema_version'",
+                [],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let current_version = current_version
+            .and_then(|value| value.parse::<i64>().ok())
+            .unwrap_or(0);
+        if current_version < SCHEMA_VERSION {
+            let directory = crate::backup::backup_dir(path);
+            let backup =
+                crate::backup::create_backup_to(&conn, &directory, "agent-before-migration")
+                    .map_err(|error| {
+                        std::io::Error::other(format!("迁移前备份失败，已停止迁移：{error}"))
+                    })?;
+            pre_migration_backup = Some(backup.file_name);
+        }
+    }
+    if let Err(error) = init_schema(&conn) {
+        let backup_note = pre_migration_backup
+            .as_deref()
+            .map(|name| format!("；迁移前备份：{name}"))
+            .unwrap_or_default();
+        return Err(
+            std::io::Error::other(format!("schema 初始化/迁移失败{backup_note}：{error}")).into(),
+        );
+    }
+    if let Some(file_name) = pre_migration_backup {
+        conn.execute(
+            "INSERT OR REPLACE INTO schema_meta(key, value) VALUES ('last_migration_backup', ?1)",
+            params![file_name],
+        )?;
+    }
     Ok(conn)
 }
 
@@ -202,6 +245,11 @@ pub fn init_schema(conn: &Connection) -> rusqlite::Result<()> {
         "reasoning_content",
         "reasoning_content TEXT NOT NULL DEFAULT ''",
     )?;
+    conn.execute(
+        "INSERT INTO schema_meta(key, value) VALUES ('schema_version', ?1)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        params![SCHEMA_VERSION.to_string()],
+    )?;
     Ok(())
 }
 
@@ -270,5 +318,68 @@ mod tests {
             )
             .unwrap();
         assert_eq!(has_column, 1);
+    }
+
+    #[test]
+    fn open_database_backs_up_before_schema_migration() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("agent.db");
+        {
+            let conn = Connection::open(&path).unwrap();
+            init_schema(&conn).unwrap();
+            conn.execute(
+                "UPDATE schema_meta SET value = '1' WHERE key = 'schema_version'",
+                [],
+            )
+            .unwrap();
+        }
+
+        let conn = open_database(&path).unwrap();
+        let version: String = conn
+            .query_row(
+                "SELECT value FROM schema_meta WHERE key = 'schema_version'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(version, SCHEMA_VERSION.to_string());
+
+        let backup_name: String = conn
+            .query_row(
+                "SELECT value FROM schema_meta WHERE key = 'last_migration_backup'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(backup_name.starts_with("agent-before-migration-"));
+        let backup = Connection::open(dir.path().join("backups").join(&backup_name)).unwrap();
+        let old_version: String = backup
+            .query_row(
+                "SELECT value FROM schema_meta WHERE key = 'schema_version'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(old_version, "1");
+
+        let reopened = open_database(&path).unwrap();
+        let backups = std::fs::read_dir(dir.path().join("backups"))
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|entry| {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                name.starts_with("agent-before-migration-") && name.ends_with(".db")
+            })
+            .count();
+        assert_eq!(backups, 1);
+        drop(reopened);
+    }
+
+    #[test]
+    fn fresh_database_does_not_get_migration_backup() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("agent.db");
+        let _conn = open_database(&path).unwrap();
+        assert!(!dir.path().join("backups").exists());
     }
 }

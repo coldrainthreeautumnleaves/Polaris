@@ -47,7 +47,10 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
   data `backups/` folder; “恢复此备份” validates integrity and core tables,
   rejects path traversal, takes a `agent-before-restore-*.db` safety backup
   first, restores in place, then re-applies the schema and built-in capability
-  registry. Both operations append audit records.
+  registry. Both operations append audit records. On startup, an existing
+  database with an older `schema_version` is backed up first as
+  `agent-before-migration-*.db` (recorded in `schema_meta.last_migration_backup`);
+  if that backup fails, migration is aborted instead of touching the data.
 - **Vector retrieval (v1.0 main feature)**: the embedding API is configured
   separately from the chat API: its own Base URL, embedding service identifier
   (`model`) and API key. Both API keys are stored separately in Windows
