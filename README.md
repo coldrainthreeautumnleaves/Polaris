@@ -77,10 +77,12 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
   deterministic compaction summary (earlier user requests + last assistant
   excerpt). A `context_compaction` task checkpoint is written when compaction
   happens.
-- **Chat-first visual shell**: the main window is the conversation workspace
-  (history, messages, approval cards, references, composer). Everything else
-  lives in Settings: model + embedding + data/audit, memory, knowledge base,
-  terminal and capability center.
+- **Mainstream chat layout**: left sidebar lists chat sessions and keeps the
+  Settings button at the bottom-left; the right side is the conversation
+  workspace (messages, approval cards, references, composer). Clicking Settings
+  opens a modal dialog with tabs for provider + embedding + data/audit, memory,
+  knowledge base, terminal and capability center. Closing supports the close
+  button, backdrop click, and Escape.
 
 ## Not connected yet
 

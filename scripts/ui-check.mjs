@@ -168,7 +168,7 @@ async function open(mocks) {
   console.log("chat-empty:", (await page.locator("body").innerText()).slice(0, 500));
   console.log("errors:", errors);
 
-  await page.locator(".chat-header-actions .button").filter({ hasText: "设置" }).click();
+  await page.locator(".sidebar-settings-button").click();
   await page.waitForTimeout(300);
   await page.screenshot({ path: path.join(outDir, "ui-02-settings-models.png") });
   for (const tab of ["memory", "knowledge", "terminal", "capabilities"]) {
@@ -177,6 +177,9 @@ async function open(mocks) {
     await page.screenshot({ path: path.join(outDir, `ui-03-settings-${tab}.png`) });
     console.log(`tab ${tab}:`, (await page.locator(".settings-content").innerText()).slice(0, 300));
   }
+  await page.locator(".settings-close-button").click();
+  await page.waitForTimeout(200);
+  console.log("settings closed:", (await page.locator(".settings-modal").count()) === 0);
   await browser.close();
 }
 

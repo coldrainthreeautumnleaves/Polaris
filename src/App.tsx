@@ -3,7 +3,6 @@ import type { FormEvent, ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import "./App.css";
 
-type AppScreen = "chat" | "settings";
 type SettingsTab = "models" | "memory" | "knowledge" | "terminal" | "capabilities";
 
 type SettingsTabInfo = {
@@ -379,41 +378,63 @@ function ChatPage({
   ];
 
   return (
-    <div className="chat-page">
-      <div className="chat-column">
-        <header className="chat-header">
-          <div className="chat-header-brand">
-            <span className="brand-mark" aria-hidden="true">◈</span>
-            <div className="chat-title">
-              <span className="eyebrow">
-                桌面 Agent 平台 · {view?.status === "awaiting_approval" ? "等待你的批准" : "对话"}
-              </span>
-              <h1>{activeTask ? activeTask.title : "新对话"}</h1>
-            </div>
+    <div className="chat-layout">
+      <aside className="conversation-sidebar">
+        <div className="session-brand">
+          <span className="brand-mark" aria-hidden="true">◈</span>
+          <div>
+            <strong>桌面 Agent 平台</strong>
+            <small>v1.0 · 本地优先</small>
           </div>
-          <div className="chat-header-actions">
-            <label className="chat-task-select">
-              <span className="small muted">任务历史</span>
-              <select
-                value={view?.taskId ?? ""}
-                onChange={(event) => void openTask(event.target.value)}
-                aria-label="选择历史任务"
-              >
-                <option value="">新对话（尚未发送）</option>
-                {tasks.map((task) => (
-                  <option key={task.id} value={task.id}>
-                    {task.status === "done" ? "✓ " : "● "}
-                    {task.title.length > 44 ? `${task.title.slice(0, 44)}…` : task.title} · {formatDate(task.updatedAt)}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <button className="button button-small" type="button" onClick={newChat}>
-              ＋ 新对话
-            </button>
-            <button className="button button-small" type="button" onClick={() => onOpenSettings()}>
-              ⚙ 设置
-            </button>
+        </div>
+        <button className="new-chat-button" type="button" onClick={newChat}>
+          <span aria-hidden="true">＋</span>
+          新对话
+        </button>
+        <div className="session-list-head">
+          <span>聊天会话</span>
+          <span>{tasks.length}</span>
+        </div>
+        <nav className="session-list" aria-label="聊天会话">
+          {tasks.length === 0 ? (
+            <p className="session-empty">还没有聊天会话。发送第一条消息后会自动保存到这里。</p>
+          ) : (
+            tasks.map((task) => {
+              const active = task.id === view?.taskId;
+              return (
+                <button
+                  key={task.id}
+                  type="button"
+                  className={`session-item ${active ? "session-item-active" : ""}`}
+                  onClick={() => void openTask(task.id)}
+                  title={task.title}
+                  aria-current={active ? "page" : undefined}
+                >
+                  <span className={`session-dot ${task.status === "done" ? "session-dot-done" : ""}`} aria-hidden="true" />
+                  <span className="session-copy">
+                    <strong>{task.title || "未命名对话"}</strong>
+                    <small>
+                      {task.status === "done" ? "已完成" : "进行中"} · {formatDate(task.updatedAt)}
+                    </small>
+                  </span>
+                </button>
+              );
+            })
+          )}
+        </nav>
+        <button className="sidebar-settings-button" type="button" onClick={() => onOpenSettings()}>
+          <span aria-hidden="true">⚙</span>
+          设置
+        </button>
+      </aside>
+
+      <section className="chat-main">
+        <header className="chat-header">
+          <div className="chat-title">
+            <span className="eyebrow">
+              {view?.status === "awaiting_approval" ? "等待你的批准" : "对话"}
+            </span>
+            <h1>{activeTask ? activeTask.title : "新对话"}</h1>
           </div>
         </header>
 
@@ -421,7 +442,7 @@ function ChatPage({
           <Notice tone="info">
             服务商尚未配置。请到
             <button className="link-button" onClick={() => onOpenSettings("models")}>
-              设置 → 服务商
+              左下角的「设置」→ 服务商
             </button>
             填写 Base URL、对话服务和 API Key（存 Windows 凭据管理器）。
           </Notice>
@@ -456,7 +477,7 @@ function ChatPage({
                   ))}
                 </div>
                 <p className="chat-welcome-note">
-                  记忆、知识库、终端、能力与审计都收在聊天页右上角的「设置」里。
+                  记忆、知识库、终端、能力与审计都收在左下角的「设置」里。
                 </p>
               </div>
             ) : (
@@ -632,7 +653,7 @@ function ChatPage({
             </div>
           </form>
         </section>
-      </div>
+      </section>
     </div>
   );
 }
@@ -1887,58 +1908,93 @@ function SettingsHub({
   onTabChange,
   overview,
   refreshOverview,
-  onBackToChat,
+  onClose,
 }: {
   tab: SettingsTab;
   onTabChange: (tab: SettingsTab) => void;
   overview: Overview | null;
   refreshOverview: () => Promise<void>;
-  onBackToChat: () => void;
+  onClose: () => void;
 }) {
   const current = SETTINGS_TABS.find((item) => item.id === tab) ?? SETTINGS_TABS[0];
+  const closeButtonRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    closeButtonRef.current?.focus();
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      previousFocus?.focus();
+    };
+  }, [onClose]);
 
   return (
-    <div className="settings-page">
-      <aside className="settings-nav">
-        <button className="settings-back-button" type="button" onClick={onBackToChat}>
-          ← 返回对话
-        </button>
-        <div className="settings-nav-head">
-          <span className="eyebrow">设置</span>
-          <h2>工作台设置</h2>
-          <p>聊天主界面之外的功能，都收在这里。</p>
-        </div>
-        <nav className="settings-tabs" aria-label="设置分区">
-          {SETTINGS_TABS.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              className={`settings-tab ${tab === item.id ? "settings-tab-active" : ""}`}
-              onClick={() => onTabChange(item.id)}
-              aria-current={tab === item.id ? "page" : undefined}
-            >
-              <span className="settings-tab-icon" aria-hidden="true">{item.icon}</span>
-              <span className="settings-tab-copy">
-                <strong>{item.label}</strong>
-                <small>{item.hint}</small>
-              </span>
-            </button>
-          ))}
-        </nav>
-        <p className="settings-nav-note">本地运行 · v1.0 开发中</p>
-      </aside>
-      <section className="settings-content">
-        <header className="settings-content-head">
-          <span className="eyebrow">设置 · {current.label}</span>
-          <h1>{current.label}</h1>
-          <p>{current.hint}</p>
+    <div
+      className="settings-backdrop"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
+      <section
+        className="settings-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="settings-title"
+      >
+        <header className="settings-modal-header">
+          <div>
+            <span className="eyebrow">设置</span>
+            <h2 id="settings-title">工作台设置</h2>
+          </div>
+          <button
+            ref={closeButtonRef}
+            className="settings-close-button"
+            type="button"
+            onClick={onClose}
+            aria-label="关闭设置"
+          >
+            ×
+          </button>
         </header>
-        <div className="settings-body">
-          {tab === "models" ? <SettingsPage overview={overview} refreshOverview={refreshOverview} /> : null}
-          {tab === "memory" ? <MemoryPage refreshOverview={refreshOverview} /> : null}
-          {tab === "knowledge" ? <KnowledgePage refreshOverview={refreshOverview} /> : null}
-          {tab === "terminal" ? <TerminalPage defaultCwd={overview?.defaultCwd ?? ""} /> : null}
-          {tab === "capabilities" ? <CapabilitiesPage /> : null}
+        <div className="settings-modal-body">
+          <aside className="settings-nav">
+            <nav className="settings-tabs" aria-label="设置分区">
+              {SETTINGS_TABS.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  className={`settings-tab ${tab === item.id ? "settings-tab-active" : ""}`}
+                  onClick={() => onTabChange(item.id)}
+                  aria-current={tab === item.id ? "page" : undefined}
+                >
+                  <span className="settings-tab-icon" aria-hidden="true">{item.icon}</span>
+                  <span className="settings-tab-copy">
+                    <strong>{item.label}</strong>
+                    <small>{item.hint}</small>
+                  </span>
+                </button>
+              ))}
+            </nav>
+            <p className="settings-nav-note">聊天主界面之外的功能，都收在这里。</p>
+          </aside>
+          <section className="settings-content">
+            <header className="settings-content-head">
+              <span className="eyebrow">设置 · {current.label}</span>
+              <h1>{current.label}</h1>
+              <p>{current.hint}</p>
+            </header>
+            <div className="settings-body">
+              {tab === "models" ? <SettingsPage overview={overview} refreshOverview={refreshOverview} /> : null}
+              {tab === "memory" ? <MemoryPage refreshOverview={refreshOverview} /> : null}
+              {tab === "knowledge" ? <KnowledgePage refreshOverview={refreshOverview} /> : null}
+              {tab === "terminal" ? <TerminalPage defaultCwd={overview?.defaultCwd ?? ""} /> : null}
+              {tab === "capabilities" ? <CapabilitiesPage /> : null}
+            </div>
+          </section>
         </div>
       </section>
     </div>
@@ -1946,7 +2002,7 @@ function SettingsHub({
 }
 
 export default function App() {
-  const [screen, setScreen] = useState<AppScreen>("chat");
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("models");
   const [overview, setOverview] = useState<Overview | null>(null);
   const [bootError, setBootError] = useState<string | null>(null);
@@ -1965,9 +2021,11 @@ export default function App() {
     void refreshOverview();
   }, [refreshOverview]);
 
+  const closeSettings = useCallback(() => setSettingsOpen(false), []);
+
   const openSettings = (tab?: SettingsTab) => {
     if (tab) setSettingsTab(tab);
-    setScreen("settings");
+    setSettingsOpen(true);
   };
 
   return (
@@ -1981,18 +2039,18 @@ export default function App() {
       ) : null}
 
       <main className="app-main">
-        {screen === "chat" ? (
-          <ChatPage onOpenSettings={openSettings} refreshOverview={refreshOverview} />
-        ) : (
-          <SettingsHub
-            tab={settingsTab}
-            onTabChange={setSettingsTab}
-            overview={overview}
-            refreshOverview={refreshOverview}
-            onBackToChat={() => setScreen("chat")}
-          />
-        )}
+        <ChatPage onOpenSettings={openSettings} refreshOverview={refreshOverview} />
       </main>
+
+      {settingsOpen ? (
+        <SettingsHub
+          tab={settingsTab}
+          onTabChange={setSettingsTab}
+          overview={overview}
+          refreshOverview={refreshOverview}
+          onClose={closeSettings}
+        />
+      ) : null}
     </div>
   );
 }
