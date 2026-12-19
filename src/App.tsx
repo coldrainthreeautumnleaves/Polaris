@@ -1,9 +1,25 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import "./App.css";
 
-type Page = "chat" | "memory" | "knowledge" | "terminal" | "capabilities" | "settings";
+type AppScreen = "chat" | "settings";
+type SettingsTab = "models" | "memory" | "knowledge" | "terminal" | "capabilities";
+
+type SettingsTabInfo = {
+  id: SettingsTab;
+  label: string;
+  icon: string;
+  hint: string;
+};
+
+const SETTINGS_TABS: SettingsTabInfo[] = [
+  { id: "models", label: "模型与数据", icon: "✦", hint: "模型、向量索引、审计与版本状态" },
+  { id: "memory", label: "记忆", icon: "◈", hint: "长期记忆的查看、编辑、检索与导出" },
+  { id: "knowledge", label: "知识库", icon: "▤", hint: "资料导入、切块、检索与引用" },
+  { id: "terminal", label: "终端", icon: "⌘", hint: "系统级 ConPTY 终端与命令执行" },
+  { id: "capabilities", label: "能力", icon: "◇", hint: "能力注册表、权限、参数与开关" },
+];
 
 type Overview = {
   version: string;
@@ -153,23 +169,6 @@ type TaskSummary = {
   updatedAt: string;
 };
 
-type NavItem = {
-  id: Page;
-  label: string;
-  icon: string;
-  title: string;
-  subtitle: string;
-};
-
-const NAV: NavItem[] = [
-  { id: "chat", label: "对话框", icon: "◌", title: "对话框", subtitle: "交代任务、看执行过程、拿结果" },
-  { id: "memory", label: "记忆", icon: "◈", title: "记忆", subtitle: "v1.0 主功能 · 本地长期记忆与检索" },
-  { id: "knowledge", label: "知识库", icon: "▤", title: "知识库", subtitle: "导入资料、切块、检索、引用" },
-  { id: "terminal", label: "终端", icon: "⌘", title: "系统级终端", subtitle: "ConPTY · PowerShell / cmd · 本机真实进程" },
-  { id: "capabilities", label: "能力", icon: "✦", title: "能力中心", subtitle: "只显示当前真正可用的能力" },
-  { id: "settings", label: "设置", icon: "⚙", title: "设置与状态", subtitle: "本地数据、版本与开发进度" },
-];
-
 const KIND_LABEL: Record<string, string> = {
   fact: "事实",
   preference: "偏好",
@@ -231,10 +230,10 @@ function prettyToolContent(value: string): string {
 }
 
 function ChatPage({
-  onGo,
+  onOpenSettings,
   refreshOverview,
 }: {
-  onGo: (page: Page) => void;
+  onOpenSettings: (tab?: SettingsTab) => void;
   refreshOverview: () => Promise<void>;
 }) {
   const [view, setView] = useState<AgentView | null>(null);
@@ -359,245 +358,239 @@ function ChatPage({
     }
   };
 
-  const statusCards: { title: string; state: string; text: string; target: Page }[] = [
-    { title: "系统级终端", state: "已接通", text: "ConPTY · PowerShell / cmd", target: "terminal" },
-    { title: "长期记忆", state: "已接通", text: "SQLite + FTS5 + 向量检索", target: "memory" },
-    { title: "知识库", state: "已接通", text: "导入文本、切块、引用", target: "knowledge" },
-    {
-      title: "模型对话循环",
-      state: modelReady ? "已接通" : modelReady === null ? "检查中" : "未配置",
-      text: modelReady ? "BYOK 模型 + 工具调用 · 每次执行需批准" : "去设置配置 Base URL、模型与 Key",
-      target: "settings",
-    },
+  const activeTask = view ? tasks.find((task) => task.id === view.taskId) : undefined;
+  const messages = view?.messages ?? [];
+  const hasConversation = messages.length > 0 || pendingCount > 0;
+  const suggestions = [
+    "帮我记住：周报每周五下午提交。",
+    "帮我看看当前目录里有什么。",
+    "在知识库里查找相关记录。",
   ];
 
-  const messages = view?.messages ?? [];
-
   return (
-    <div className="page-stack">
-      <section className="hero-card">
-        <div>
-          <span className="eyebrow">v1.0 主线 · 记忆与知识库</span>
-          <h2>能跑、能记住、能找到证据，而且每一次本机执行都经过你批准。</h2>
-          <p>
-            对话已经接入外部 BYOK 模型（OpenAI 兼容接口）。模型可以请求调用系统级终端；命令不会自动执行，
-            必须先得到你的批准。长期记忆与知识库会自动作为参考资料注入当前对话。
-          </p>
-        </div>
-        <div className="hero-stamp" aria-hidden="true">
-          <span>v1</span>
-          <small>development</small>
-        </div>
-      </section>
-
-      <div className="status-grid">
-        {statusCards.map((card) => (
-          <button className="status-card" key={card.title} onClick={() => onGo(card.target)}>
-            <span className={`dot ${card.state === "已接通" ? "dot-on" : "dot-off"}`} />
-            <div className="status-card-body">
-              <div className="status-card-top">
-                <strong>{card.title}</strong>
-                <span className="small muted">{card.state}</span>
-              </div>
-              <span className="small muted">{card.text}</span>
-            </div>
-          </button>
-        ))}
-      </div>
-
-      {modelReady === false ? (
-        <Notice tone="info">
-          模型尚未配置：请到
-          <button className="link-button" onClick={() => onGo("settings")}>
-            设置 → 模型与向量检索
-          </button>
-          填写 Base URL、聊天模型与 API Key（存 Windows 凭据管理器）。
-        </Notice>
-      ) : null}
-
-      <div className="chat-toolbar">
-        <label className="chat-task-select">
-          <span className="small muted">任务历史</span>
-          <select
-            value={view?.taskId ?? ""}
-            onChange={(event) => void openTask(event.target.value)}
-            aria-label="选择历史任务"
-          >
-            <option value="">新对话（尚未发送）</option>
-            {tasks.map((task) => (
-              <option key={task.id} value={task.id}>
-                {task.status === "done" ? "✓ " : "● "}
-                {task.title.length > 44 ? `${task.title.slice(0, 44)}…` : task.title} · {formatDate(task.updatedAt)}
-              </option>
-            ))}
-          </select>
-        </label>
-        <button className="button button-small" type="button" onClick={newChat}>
-          新对话
-        </button>
-      </div>
-
-      <section className="panel chat-panel">
-        <div className="chat-stream" aria-live="polite">
-          {loadingHistory ? (
-            <div className="loading-line">正在读取上次对话……</div>
-          ) : messages.length === 0 ? (
-            <div className="bubble-row bubble-assistant">
-              <div className="bubble-avatar">A</div>
-              <div className="bubble bubble-muted">
-                v1.0“记忆与知识库”开发中。
-                {"\n"}已接通：系统级终端、长期记忆（FTS5 + 向量检索）、知识库，以及 BYOK 模型对话。
-                {"\n"}模型可以请求调用终端；每一次本机执行都必须经你批准。你也可以直接说“记住……”写入记忆。
-              </div>
-            </div>
-          ) : (
-            messages.map((message) => {
-              if (message.role === "tool") {
-                return (
-                  <details className="tool-result" key={message.id}>
-                    <summary>
-                      工具结果 · <span className="mono">{message.name ?? "tool"}</span>
-                    </summary>
-                    <pre>{prettyToolContent(message.content)}</pre>
-                  </details>
-                );
-              }
-              if (message.role === "assistant" && message.content.length === 0 && message.toolCalls.length > 0) {
-                return (
-                  <div className="tool-call-note" key={message.id}>
-                    模型请求调用工具：{message.toolCalls.map((call) => call.name).join("、")}
-                  </div>
-                );
-              }
-              return (
-                <div key={message.id} className={`bubble-row bubble-${message.role}`}>
-                  <div className="bubble-avatar">{message.role === "user" ? "你" : "A"}</div>
-                  <div className={`bubble ${message.role === "assistant" && message.toolCalls.length > 0 ? "bubble-with-tool" : ""}`}>
-                    {message.content}
-                    {message.role === "assistant" && message.toolCalls.length > 0 ? (
-                      <div className="bubble-tool-hint">
-                        接下来请求工具：{message.toolCalls.map((call) => call.name).join("、")}
-                      </div>
-                    ) : null}
-                  </div>
-                </div>
-              );
-            })
-          )}
-
-          {view?.pending.map((call) => {
-            const args = (call.arguments ?? {}) as Record<string, unknown>;
-            const command = typeof args.command === "string" ? args.command : "";
-            const shell = typeof args.shell === "string" ? args.shell : "powershell";
-            const cwd = typeof args.cwd === "string" ? args.cwd : "";
-            return (
-              <article className="approval-card" key={call.callId}>
-                <div className="approval-head">
-                  <Tag tone="warn">等待批准</Tag>
-                  <strong>{call.name}</strong>
-                </div>
-                <p className="approval-text">
-                  模型请求通过系统级终端执行以下命令。它不会自动运行，需要你确认。
-                </p>
-                {command ? <pre className="approval-command">{command}</pre> : null}
-                <div className="approval-meta">
-                  <Tag>{shell}</Tag>
-                  {cwd ? <span className="small muted mono">{cwd}</span> : null}
-                </div>
-                <details className="approval-detail">
-                  <summary>完整参数</summary>
-                  <pre>{JSON.stringify(call.arguments, null, 2)}</pre>
-                </details>
-                <div className="approval-actions">
-                  <button
-                    className="button button-danger"
-                    type="button"
-                    disabled={deciding !== null}
-                    onClick={() => void decide(call.callId, false)}
-                  >
-                    拒绝
-                  </button>
-                  <button
-                    className="button button-primary"
-                    type="button"
-                    disabled={deciding !== null}
-                    onClick={() => void decide(call.callId, true)}
-                  >
-                    {deciding === call.callId ? "处理中……" : "允许执行"}
-                  </button>
-                </div>
-              </article>
-            );
-          })}
-
-          {view && (view.memoryReferences.length > 0 || view.knowledgeReferences.length > 0) ? (
-            <details className="references-panel">
-              <summary>
-                本轮参考资料：长期记忆 {view.memoryReferences.length} 条 · 知识库 {view.knowledgeReferences.length} 处
-              </summary>
-              <div className="reference-list">
-                {view.memoryReferences.map((memory) => (
-                  <div className="reference-item" key={`memory-${memory.id}`}>
-                    <div className="reference-head">
-                      <Tag tone="accent">{KIND_LABEL[memory.kind] ?? memory.kind}</Tag>
-                      <span className="small muted">
-                        id {memory.id.slice(0, 8)} · {memory.scope} · {memory.sourceType} · {formatDate(memory.updatedAt)}
-                      </span>
-                    </div>
-                    <p>{memory.content.length > 300 ? `${memory.content.slice(0, 300)}……` : memory.content}</p>
-                  </div>
-                ))}
-                {view.knowledgeReferences.map((hit) => (
-                  <div className="reference-item" key={`knowledge-${hit.chunkId}`}>
-                    <div className="reference-head">
-                      <Tag>知识库</Tag>
-                      <span className="small muted">《{hit.title}》 · doc {hit.documentId.slice(0, 8)}</span>
-                    </div>
-                    <p>{hit.content.length > 260 ? `${hit.content.slice(0, 260)}……` : hit.content}</p>
-                  </div>
-                ))}
-              </div>
-            </details>
-          ) : null}
-        </div>
-
-        {error ? <div className="chat-error"><Notice tone="error">{error}</Notice></div> : null}
-        {pendingCount > 0 ? (
-          <div className="chat-pending-note">
-            还有 {pendingCount} 个工具调用等待你批准；处理完之前不会继续向模型发送消息。
+    <div className="chat-page">
+      <div className="chat-column">
+        <header className="chat-header">
+          <div className="chat-title">
+            <span className="eyebrow">
+              {view?.status === "awaiting_approval" ? "等待你的批准" : "对话"}
+            </span>
+            <h1>{activeTask ? activeTask.title : "新对话"}</h1>
           </div>
-        ) : null}
-        <form className="composer" onSubmit={submit}>
-          <textarea
-            value={draft}
-            disabled={pendingCount > 0}
-            onChange={(event) => setDraft(event.target.value)}
-            onKeyDown={(event) => {
-              if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
-                void submit(event);
-              }
-            }}
-            placeholder={
-              modelReady === false
-                ? "请先在设置中配置模型（Base URL、聊天模型、API Key）"
-                : pendingCount > 0
-                  ? "请先处理上方等待批准的工具调用"
-                  : "输入任务，例如：帮我看看当前目录里有什么（模型会先请求你批准命令）"
-            }
-            rows={3}
-          />
-          <div className="composer-row">
-            <span className="small muted">Ctrl / ⌘ + Enter 发送 · 模型只能请求，指令须你批准</span>
-            <button
-              className="button button-primary"
-              type="submit"
-              disabled={sending || pendingCount > 0 || modelReady === false || draft.trim().length === 0}
-            >
-              {sending ? "模型思考中……" : "发送"}
+          <div className="chat-header-actions">
+            <label className="chat-task-select">
+              <span className="small muted">任务历史</span>
+              <select
+                value={view?.taskId ?? ""}
+                onChange={(event) => void openTask(event.target.value)}
+                aria-label="选择历史任务"
+              >
+                <option value="">新对话（尚未发送）</option>
+                {tasks.map((task) => (
+                  <option key={task.id} value={task.id}>
+                    {task.status === "done" ? "✓ " : "● "}
+                    {task.title.length > 44 ? `${task.title.slice(0, 44)}…` : task.title} · {formatDate(task.updatedAt)}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <button className="button button-small" type="button" onClick={newChat}>
+              ＋ 新对话
             </button>
           </div>
-        </form>
-      </section>
+        </header>
+
+        {modelReady === false ? (
+          <Notice tone="info">
+            模型尚未配置。请到
+            <button className="link-button" onClick={() => onOpenSettings("models")}>
+              设置 → 模型与向量
+            </button>
+            填写 Base URL、聊天模型和 API Key（存 Windows 凭据管理器）。
+          </Notice>
+        ) : null}
+
+        <section className="chat-panel">
+          <div
+            className={`chat-stream ${hasConversation || loadingHistory ? "" : "chat-stream-empty"}`}
+            aria-live="polite"
+          >
+            {loadingHistory ? (
+              <div className="loading-line">正在读取上次对话……</div>
+            ) : messages.length === 0 ? (
+              <div className="chat-welcome">
+                <div className="chat-welcome-mark" aria-hidden="true">◈</div>
+                <h2>把任务交给我。</h2>
+                <p>
+                  直接聊天、查知识库、记住重要的事，或让我在本机执行命令。
+                  每一次本机执行都会先征得你的批准。
+                </p>
+                <div className="chat-suggestions">
+                  {suggestions.map((suggestion) => (
+                    <button
+                      key={suggestion}
+                      type="button"
+                      className="suggestion"
+                      disabled={pendingCount > 0}
+                      onClick={() => setDraft(suggestion)}
+                    >
+                      {suggestion}
+                    </button>
+                  ))}
+                </div>
+                <p className="chat-welcome-note">
+                  记忆、知识库、终端、能力与审计都收在右上角的「设置」里。
+                </p>
+              </div>
+            ) : (
+              messages.map((message) => {
+                if (message.role === "tool") {
+                  return (
+                    <details className="tool-result" key={message.id}>
+                      <summary>
+                        工具结果 · <span className="mono">{message.name ?? "tool"}</span>
+                      </summary>
+                      <pre>{prettyToolContent(message.content)}</pre>
+                    </details>
+                  );
+                }
+                if (message.role === "assistant" && message.content.length === 0 && message.toolCalls.length > 0) {
+                  return (
+                    <div className="tool-call-note" key={message.id}>
+                      模型请求调用工具：{message.toolCalls.map((call) => call.name).join("、")}
+                    </div>
+                  );
+                }
+                return (
+                  <div key={message.id} className={`bubble-row bubble-${message.role}`}>
+                    <div className="bubble-avatar">{message.role === "user" ? "你" : "A"}</div>
+                    <div className={`bubble ${message.role === "assistant" && message.toolCalls.length > 0 ? "bubble-with-tool" : ""}`}>
+                      {message.content}
+                      {message.role === "assistant" && message.toolCalls.length > 0 ? (
+                        <div className="bubble-tool-hint">
+                          接下来请求工具：{message.toolCalls.map((call) => call.name).join("、")}
+                        </div>
+                      ) : null}
+                    </div>
+                  </div>
+                );
+              })
+            )}
+
+            {view?.pending.map((call) => {
+              const args = (call.arguments ?? {}) as Record<string, unknown>;
+              const command = typeof args.command === "string" ? args.command : "";
+              const shell = typeof args.shell === "string" ? args.shell : "powershell";
+              const cwd = typeof args.cwd === "string" ? args.cwd : "";
+              return (
+                <article className="approval-card" key={call.callId}>
+                  <div className="approval-head">
+                    <Tag tone="warn">等待批准</Tag>
+                    <strong>{call.name}</strong>
+                  </div>
+                  <p className="approval-text">
+                    模型请求通过系统级终端执行以下命令。它不会自动运行，需要你确认。
+                  </p>
+                  {command ? <pre className="approval-command">{command}</pre> : null}
+                  <div className="approval-meta">
+                    <Tag>{shell}</Tag>
+                    {cwd ? <span className="small muted mono">{cwd}</span> : null}
+                  </div>
+                  <details className="approval-detail">
+                    <summary>完整参数</summary>
+                    <pre>{JSON.stringify(call.arguments, null, 2)}</pre>
+                  </details>
+                  <div className="approval-actions">
+                    <button
+                      className="button button-danger"
+                      type="button"
+                      disabled={deciding !== null}
+                      onClick={() => void decide(call.callId, false)}
+                    >
+                      拒绝
+                    </button>
+                    <button
+                      className="button button-primary"
+                      type="button"
+                      disabled={deciding !== null}
+                      onClick={() => void decide(call.callId, true)}
+                    >
+                      {deciding === call.callId ? "处理中……" : "允许执行"}
+                    </button>
+                  </div>
+                </article>
+              );
+            })}
+
+            {view && (view.memoryReferences.length > 0 || view.knowledgeReferences.length > 0) ? (
+              <details className="references-panel">
+                <summary>
+                  本轮参考资料：长期记忆 {view.memoryReferences.length} 条 · 知识库 {view.knowledgeReferences.length} 处
+                </summary>
+                <div className="reference-list">
+                  {view.memoryReferences.map((memory) => (
+                    <div className="reference-item" key={`memory-${memory.id}`}>
+                      <div className="reference-head">
+                        <Tag tone="accent">{KIND_LABEL[memory.kind] ?? memory.kind}</Tag>
+                        <span className="small muted">
+                          id {memory.id.slice(0, 8)} · {memory.scope} · {memory.sourceType} · {formatDate(memory.updatedAt)}
+                        </span>
+                      </div>
+                      <p>{memory.content.length > 300 ? `${memory.content.slice(0, 300)}……` : memory.content}</p>
+                    </div>
+                  ))}
+                  {view.knowledgeReferences.map((hit) => (
+                    <div className="reference-item" key={`knowledge-${hit.chunkId}`}>
+                      <div className="reference-head">
+                        <Tag>知识库</Tag>
+                        <span className="small muted">《{hit.title}》 · doc {hit.documentId.slice(0, 8)}</span>
+                      </div>
+                      <p>{hit.content.length > 260 ? `${hit.content.slice(0, 260)}……` : hit.content}</p>
+                    </div>
+                  ))}
+                </div>
+              </details>
+            ) : null}
+          </div>
+
+          {error ? <div className="chat-error"><Notice tone="error">{error}</Notice></div> : null}
+          {pendingCount > 0 ? (
+            <div className="chat-pending-note">
+              还有 {pendingCount} 个工具调用等待你批准；处理完之前不会继续向模型发送消息。
+            </div>
+          ) : null}
+          <form className="composer" onSubmit={submit}>
+            <textarea
+              value={draft}
+              disabled={pendingCount > 0}
+              onChange={(event) => setDraft(event.target.value)}
+              onKeyDown={(event) => {
+                if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
+                  void submit(event);
+                }
+              }}
+              placeholder={
+                modelReady === false
+                  ? "请先在设置中配置模型（Base URL、聊天模型、API Key）"
+                  : pendingCount > 0
+                    ? "请先处理上方等待批准的工具调用"
+                    : "输入消息，例如：帮我看看当前目录里有什么……"
+              }
+              rows={3}
+            />
+            <div className="composer-row">
+              <span className="small muted">Ctrl / ⌘ + Enter 发送 · 本机执行须你批准</span>
+              <button
+                className="button button-primary"
+                type="submit"
+                disabled={sending || pendingCount > 0 || modelReady === false || draft.trim().length === 0}
+              >
+                {sending ? "模型思考中……" : "发送"}
+              </button>
+            </div>
+          </form>
+        </section>
+      </div>
     </div>
   );
 }
@@ -1490,7 +1483,7 @@ function CapabilitiesPage() {
 /* 设置与状态                                                           */
 /* ------------------------------------------------------------------ */
 
-function SettingsPage({ overview, refreshOverview }: { overview: Overview | null; refreshOverview: () => Promise<void> }) {
+function SettingsPage({ overview }: { overview: Overview | null }) {
   const [model, setModel] = useState<ModelConfigView | null>(null);
   const [embedding, setEmbedding] = useState<EmbeddingStatus | null>(null);
   const [baseUrl, setBaseUrl] = useState("");
@@ -1571,17 +1564,6 @@ function SettingsPage({ overview, refreshOverview }: { overview: Overview | null
 
   return (
     <div className="page-stack">
-      <section className="hero-card hero-card-small">
-        <div>
-          <span className="eyebrow">本地 · 开发版</span>
-          <h2>设置与状态</h2>
-          <p>当前是 v1.0 的前置底座阶段。数据库、任务和记忆都保存在本机。</p>
-        </div>
-        <button className="button" onClick={() => void refreshOverview()}>
-          重新读取
-        </button>
-      </section>
-
       {overview ? (
         <div className="stats-grid">
           <div className="stat-card">
@@ -1780,8 +1762,67 @@ function SettingsPage({ overview, refreshOverview }: { overview: Overview | null
 /* App shell                                                            */
 /* ------------------------------------------------------------------ */
 
+function SettingsHub({
+  tab,
+  onTabChange,
+  overview,
+  refreshOverview,
+}: {
+  tab: SettingsTab;
+  onTabChange: (tab: SettingsTab) => void;
+  overview: Overview | null;
+  refreshOverview: () => Promise<void>;
+}) {
+  const current = SETTINGS_TABS.find((item) => item.id === tab) ?? SETTINGS_TABS[0];
+
+  return (
+    <div className="settings-page">
+      <aside className="settings-nav">
+        <div className="settings-nav-head">
+          <span className="eyebrow">设置</span>
+          <h2>工作台设置</h2>
+          <p>聊天主界面之外的功能，都收在这里。</p>
+        </div>
+        <nav className="settings-tabs" aria-label="设置分区">
+          {SETTINGS_TABS.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              className={`settings-tab ${tab === item.id ? "settings-tab-active" : ""}`}
+              onClick={() => onTabChange(item.id)}
+              aria-current={tab === item.id ? "page" : undefined}
+            >
+              <span className="settings-tab-icon" aria-hidden="true">{item.icon}</span>
+              <span className="settings-tab-copy">
+                <strong>{item.label}</strong>
+                <small>{item.hint}</small>
+              </span>
+            </button>
+          ))}
+        </nav>
+        <p className="settings-nav-note">返回聊天请点右上角「返回对话」。</p>
+      </aside>
+      <section className="settings-content">
+        <header className="settings-content-head">
+          <span className="eyebrow">设置 · {current.label}</span>
+          <h1>{current.label}</h1>
+          <p>{current.hint}</p>
+        </header>
+        <div className="settings-body">
+          {tab === "models" ? <SettingsPage overview={overview} /> : null}
+          {tab === "memory" ? <MemoryPage refreshOverview={refreshOverview} /> : null}
+          {tab === "knowledge" ? <KnowledgePage refreshOverview={refreshOverview} /> : null}
+          {tab === "terminal" ? <TerminalPage defaultCwd={overview?.defaultCwd ?? ""} /> : null}
+          {tab === "capabilities" ? <CapabilitiesPage /> : null}
+        </div>
+      </section>
+    </div>
+  );
+}
+
 export default function App() {
-  const [page, setPage] = useState<Page>("chat");
+  const [screen, setScreen] = useState<AppScreen>("chat");
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>("models");
   const [overview, setOverview] = useState<Overview | null>(null);
   const [bootError, setBootError] = useState<string | null>(null);
 
@@ -1799,73 +1840,56 @@ export default function App() {
     void refreshOverview();
   }, [refreshOverview]);
 
-  const currentNav = useMemo(() => NAV.find((item) => item.id === page) ?? NAV[0], [page]);
+  const openSettings = (tab?: SettingsTab) => {
+    if (tab) setSettingsTab(tab);
+    setScreen("settings");
+  };
 
   return (
-    <div className="app-shell">
-      <aside className="sidebar">
-        <div className="brand">
-          <div className="brand-mark" aria-hidden="true">◈</div>
-          <div>
-            <strong>桌面 Agent</strong>
-            <span>平台</span>
-          </div>
-        </div>
-
-        <nav className="nav" aria-label="主导航">
-          {NAV.map((item) => (
-            <button
-              key={item.id}
-              className={`nav-item ${page === item.id ? "nav-item-active" : ""}`}
-              onClick={() => setPage(item.id)}
-              aria-current={page === item.id ? "page" : undefined}
-            >
-              <span className="nav-icon" aria-hidden="true">{item.icon}</span>
-              <span>{item.label}</span>
-              {item.id === "memory" && overview ? <span className="nav-count">{overview.memoryCount}</span> : null}
-              {item.id === "knowledge" && overview ? <span className="nav-count">{overview.documentCount}</span> : null}
-            </button>
-          ))}
-        </nav>
-
-        <div className="sidebar-foot">
-          <div className="side-status">
+    <div className="app-shell app-shell-chat-first">
+      <header className="app-topbar">
+        <button className="brand-button" type="button" onClick={() => setScreen("chat")}>
+          <span className="brand-mark" aria-hidden="true">◈</span>
+          <span className="brand-copy">
+            <strong>桌面 Agent 平台</strong>
+            <small>v1.0 · 本地优先</small>
+          </span>
+        </button>
+        <div className="app-topbar-right">
+          <span className="topbar-live">
             <span className="dot dot-on" />
-            <div>
-              <strong>本地运行</strong>
-              <span>v1.0 开发中</span>
-            </div>
-          </div>
-          <p>当前大版本：v1.0 记忆与知识库</p>
+            本地运行
+          </span>
+          <button
+            className={`settings-button ${screen === "settings" ? "settings-button-active" : ""}`}
+            type="button"
+            onClick={() => setScreen(screen === "settings" ? "chat" : "settings")}
+          >
+            <span aria-hidden="true">⚙</span>
+            {screen === "settings" ? "返回对话" : "设置"}
+          </button>
         </div>
-      </aside>
+      </header>
 
-      <main className="main">
-        <header className="topbar">
-          <div>
-            <h1>{currentNav.title}</h1>
-            <p>{currentNav.subtitle}</p>
-          </div>
-          <div className="topbar-right">
-            <span className="pill">本地数据</span>
-            <span className="pill pill-accent">v1.0 开发中</span>
-          </div>
-        </header>
-
-        {bootError ? (
-          <div className="boot-error">
-            <Notice tone="error">无法连接 Tauri 后端：{bootError}。请在 `pnpm tauri dev` 中运行，而不是只开浏览器预览。</Notice>
-          </div>
-        ) : null}
-
-        <div className="page-content">
-          {page === "chat" ? <ChatPage onGo={setPage} refreshOverview={refreshOverview} /> : null}
-          {page === "memory" ? <MemoryPage refreshOverview={refreshOverview} /> : null}
-          {page === "knowledge" ? <KnowledgePage refreshOverview={refreshOverview} /> : null}
-          {page === "terminal" ? <TerminalPage defaultCwd={overview?.defaultCwd ?? ""} /> : null}
-          {page === "capabilities" ? <CapabilitiesPage /> : null}
-          {page === "settings" ? <SettingsPage overview={overview} refreshOverview={refreshOverview} /> : null}
+      {bootError ? (
+        <div className="boot-banner">
+          <Notice tone="error">
+            无法连接 Tauri 后端：{bootError}。请在 `pnpm tauri dev` 中运行，而不是只开浏览器预览。
+          </Notice>
         </div>
+      ) : null}
+
+      <main className="app-main">
+        {screen === "chat" ? (
+          <ChatPage onOpenSettings={openSettings} refreshOverview={refreshOverview} />
+        ) : (
+          <SettingsHub
+            tab={settingsTab}
+            onTabChange={setSettingsTab}
+            overview={overview}
+            refreshOverview={refreshOverview}
+          />
+        )}
       </main>
     </div>
   );

@@ -30,3 +30,6 @@ dist-ssr
 *.db-wal
 *.db-shm
 src-tauri/target
+
+# Local UI screenshot output (scripts/ui-check.mjs)
+ui-shots/

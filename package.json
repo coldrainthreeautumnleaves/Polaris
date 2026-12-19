@@ -8,6 +8,7 @@
     "dev": "vite",
     "build": "tsc && vite build",
     "typecheck": "tsc --noEmit",
+    "ui:check": "node scripts/ui-check.mjs",
     "preview": "vite preview",
     "tauri": "tauri"
   },
@@ -21,6 +22,7 @@
     "@types/react": "^19.1.8",
     "@types/react-dom": "^19.1.6",
     "@vitejs/plugin-react": "^6.0.2",
+    "playwright-core": "^1.66.1",
     "typescript": "~6.0.3",
     "vite": "^8.0.16"
   }

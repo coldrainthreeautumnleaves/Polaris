@@ -65,12 +65,14 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
   deterministic compaction summary (earlier user requests + last assistant
   excerpt). A `context_compaction` task checkpoint is written when compaction
   happens.
-- **Visual shell**: dialog + execution process layout, memory manager,
-  knowledge base, terminal, capabilities, settings/status.
+- **Chat-first visual shell**: the main window is the conversation workspace
+  (history, messages, approval cards, references, composer). Everything else
+  lives in Settings: model + embedding + data/audit, memory, knowledge base,
+  terminal and capability center.
 
 ## Not connected yet
 
-- Context compaction UI / automatic memory extraction
+- Automatic memory extraction (later v1.x small version)
 - Auto-update, v1.0 installers / signing
 - MCP, Skill packs, image/video generation, small games (v2.0 / v3.0)
 - WSL terminal (later v1.x small version)
@@ -99,6 +101,13 @@ cd src-tauri
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 cargo test
+```
+
+Optional visual smoke check (needs the Vite dev server running and local
+Microsoft Edge; writes ignored screenshots under `ui-shots/`):
+
+```powershell
+pnpm ui:check
 ```
 
 ## Layout

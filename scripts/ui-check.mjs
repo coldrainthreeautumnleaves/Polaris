@@ -1,0 +1,206 @@
+import { chromium } from "playwright-core";
+import fs from "node:fs/promises";
+import path from "node:path";
+
+const edge = process.env.EDGE_PATH ?? "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe";
+const outDir = process.env.UI_SHOT_DIR ?? path.join(process.cwd(), "ui-shots");
+await fs.mkdir(outDir, { recursive: true });
+
+const now = "2026-12-19T16:30:00+08:00";
+const memories = [
+  {
+    id: "a1b2c3d4-0000-4000-8000-000000000001",
+    kind: "preference",
+    scope: "global",
+    content: "回答时优先给出结论，再补充依据。",
+    sourceType: "explicit",
+    sourceId: null,
+    importance: 0.8,
+    confidence: 1,
+    createdAt: now,
+    updatedAt: now,
+    expiresAt: null,
+    status: "active",
+    supersedesId: null,
+  },
+  {
+    id: "a1b2c3d4-0000-4000-8000-000000000002",
+    kind: "fact",
+    scope: "work",
+    content: "周报每周五下午提交。",
+    sourceType: "explicit",
+    sourceId: null,
+    importance: 0.6,
+    confidence: 0.9,
+    createdAt: now,
+    updatedAt: now,
+    expiresAt: null,
+    status: "active",
+    supersedesId: null,
+  },
+];
+
+const capabilities = [
+  {
+    id: "terminal.exec",
+    name: "终端执行",
+    description: "通过系统级 ConPTY 运行 PowerShell / PowerShell 7 / cmd 命令",
+    kind: "builtin",
+    source: "builtin",
+    risk: "L2",
+    permissions: ["shell.exec"],
+    inputSchema: {},
+    config: { timeoutMs: 120000, maxOutputChars: 12000 },
+    enabled: true,
+    builtin: true,
+    runtimeAvailable: true,
+    health: "ok",
+    createdAt: now,
+    updatedAt: now,
+  },
+  {
+    id: "model.chat",
+    name: "模型对话与工具调用",
+    description: "OpenAI 兼容 BYOK 对话；模型可请求终端工具，每次执行必须经用户批准",
+    kind: "builtin",
+    source: "builtin",
+    risk: "L2",
+    permissions: ["model.network", "model.chat"],
+    inputSchema: {},
+    config: { maxToolSteps: 12, contextTokenBudget: 16000 },
+    enabled: true,
+    builtin: true,
+    runtimeAvailable: true,
+    health: "ok",
+    createdAt: now,
+    updatedAt: now,
+  },
+  {
+    id: "custom.demo",
+    name: "示例登记能力",
+    description: "只登记，尚未接线。",
+    kind: "custom",
+    source: "user",
+    risk: "L1",
+    permissions: ["demo.read"],
+    inputSchema: {},
+    config: {},
+    enabled: true,
+    builtin: false,
+    runtimeAvailable: false,
+    health: "not_wired",
+    createdAt: now,
+    updatedAt: now,
+  },
+];
+
+function makeMocks(overrides = {}) {
+  return {
+    get_overview: {
+      version: "0.1.0",
+      dbPath: "C:\\Users\\demo\\AppData\\Roaming\\com.desktopagent.platform\\agent.db",
+      memoryCount: memories.length,
+      documentCount: 1,
+      taskCount: 0,
+      defaultCwd: "C:\\Users\\demo",
+    },
+    get_model_config: {
+      baseUrl: "https://api.example.com/v1",
+      chatModel: "deepseek-chat",
+      embeddingModel: "text-embedding-3-small",
+      hasApiKey: true,
+      keyringAvailable: true,
+    },
+    embedding_status: {
+      configured: true,
+      embeddingModel: "text-embedding-3-small",
+      hasApiKey: true,
+      memoryTotal: memories.length,
+      memoryEmbedded: memories.length,
+      chunkTotal: 1,
+      chunkEmbedded: 1,
+    },
+    list_audit_log: [],
+    list_tasks: [],
+    list_memories: memories,
+    list_documents: [],
+    list_capabilities: capabilities,
+    list_shells: [
+      { id: "powershell", label: "Windows PowerShell", available: true },
+      { id: "cmd", label: "cmd", available: true },
+      { id: "pwsh", label: "PowerShell 7", available: false },
+    ],
+    ...overrides,
+  };
+}
+
+async function open(mocks) {
+  const browser = await chromium.launch({ executablePath: edge, headless: true });
+  const page = await browser.newPage({ viewport: { width: 1280, height: 820 } });
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(`pageerror: ${error.message}`));
+  page.on("console", (message) => {
+    if (message.type() === "error") errors.push(`console: ${message.text()}`);
+  });
+  await page.addInitScript((mockData) => {
+    window.__TAURI_INTERNALS__ = {
+      invoke: async (cmd, args = {}) => {
+        if (cmd === "list_tasks" && Array.isArray(mockData.list_tasks) && mockData.list_tasks.length === 0 && mockData.agent_get_state) {
+          return [];
+        }
+        return Object.prototype.hasOwnProperty.call(mockData, cmd) ? mockData[cmd] : null;
+      },
+      transformCallback: () => 0,
+      unregisterCallback: () => {},
+    };
+  }, mocks);
+  await page.goto("http://localhost:1420/", { waitUntil: "networkidle" });
+  return { browser, page, errors };
+}
+
+// 1) Empty chat state.
+{
+  const { browser, page, errors } = await open(makeMocks());
+  await page.screenshot({ path: path.join(outDir, "ui-01-chat-empty.png") });
+  console.log("chat-empty:", (await page.locator("body").innerText()).slice(0, 500));
+  console.log("errors:", errors);
+
+  await page.locator(".settings-button").click();
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: path.join(outDir, "ui-02-settings-models.png") });
+  for (const tab of ["memory", "knowledge", "terminal", "capabilities"]) {
+    await page.locator(".settings-tab").filter({ hasText: { memory: "记忆", knowledge: "知识库", terminal: "终端", capabilities: "能力" }[tab] }).click();
+    await page.waitForTimeout(250);
+    await page.screenshot({ path: path.join(outDir, `ui-03-settings-${tab}.png`) });
+    console.log(`tab ${tab}:`, (await page.locator(".settings-content").innerText()).slice(0, 300));
+  }
+  await browser.close();
+}
+
+// 2) Chat with a pending tool call and references.
+{
+  const taskId = "11111111-1111-4111-8111-111111111111";
+  const agentView = {
+    taskId,
+    status: "awaiting_approval",
+    messages: [
+      { id: 1, role: "user", content: "帮我看看当前目录里有什么。", toolCalls: [], toolCallId: null, name: null, createdAt: now },
+      { id: 2, role: "assistant", content: "我先列出当前目录的内容。", toolCalls: [{ id: "call_1", name: "run_terminal", arguments: { command: "Get-ChildItem" } }], toolCallId: null, name: null, createdAt: now },
+    ],
+    pending: [{ callId: "call_1", name: "run_terminal", arguments: { command: "Get-ChildItem", shell: "powershell" }, createdAt: now }],
+    memoryReferences: memories,
+    knowledgeReferences: [],
+  };
+  const { browser, page, errors } = await open(
+    makeMocks({
+      list_tasks: [{ id: taskId, title: "帮我看看当前目录里有什么", status: "active", workingDir: null, createdAt: now, updatedAt: now }],
+      agent_get_state: agentView,
+    }),
+  );
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: path.join(outDir, "ui-04-chat-approval.png") });
+  console.log("chat-approval errors:", errors);
+  await browser.close();
+}
+
+console.log("done");
