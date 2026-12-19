@@ -122,4 +122,31 @@ mod tests {
         assert_eq!(rows[0].action, "capability.update");
         assert_eq!(rows[1].detail.as_ref().unwrap()["shell"], "powershell");
     }
+
+    #[test]
+    fn audit_log_rejects_update_and_delete() {
+        let conn = Connection::open_in_memory().unwrap();
+        init_schema(&conn).unwrap();
+        append_audit(
+            &conn,
+            None,
+            "user",
+            "terminal.exec",
+            Some("L2"),
+            Some("allowed"),
+            None,
+        )
+        .unwrap();
+        assert!(
+            conn.execute("UPDATE audit_log SET action = 'tampered' WHERE id = 1", [])
+                .is_err()
+        );
+        assert!(
+            conn.execute("DELETE FROM audit_log WHERE id = 1", [])
+                .is_err()
+        );
+        let rows = list_audit_rows(&conn, 10).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].action, "terminal.exec");
+    }
 }

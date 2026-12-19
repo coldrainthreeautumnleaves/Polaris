@@ -43,7 +43,8 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
   marked “仅登记 · 未接线” until a backend exists), and disable/enable the
   terminal or model chat capability. Terminal runs, model tool requests,
   approve/deny decisions, tool results and capability edits append to the
-  `audit_log`; recent entries are shown in Settings.
+  `audit_log`; SQLite triggers reject UPDATE and DELETE on the audit table;
+  recent entries are shown in Settings.
 - **Task history + new chat**: the chat toolbar lists recent tasks with their
   status/updated time; select one to restore its persisted agent state or start
   a new conversation. Pending tool approvals stay with their task.
