@@ -170,9 +170,9 @@ async function open(mocks) {
 
   await page.locator(".sidebar-settings-button").click();
   await page.waitForTimeout(300);
-  await page.screenshot({ path: path.join(outDir, "ui-02-settings-models.png") });
-  for (const tab of ["memory", "knowledge", "terminal", "capabilities"]) {
-    await page.locator(".settings-tab").filter({ hasText: { memory: "记忆", knowledge: "知识库", terminal: "终端", capabilities: "能力" }[tab] }).click();
+  await page.screenshot({ path: path.join(outDir, "ui-02-settings-provider.png") });
+  for (const tab of ["data", "memory", "knowledge", "terminal", "capabilities"]) {
+    await page.locator(".settings-tab").filter({ hasText: { data: "数据与审计", memory: "记忆", knowledge: "知识库", terminal: "终端", capabilities: "能力" }[tab] }).click();
     await page.waitForTimeout(250);
     await page.screenshot({ path: path.join(outDir, `ui-03-settings-${tab}.png`) });
     console.log(`tab ${tab}:`, (await page.locator(".settings-content").innerText()).slice(0, 300));

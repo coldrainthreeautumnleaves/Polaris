@@ -80,9 +80,10 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
 - **Mainstream chat layout**: left sidebar lists chat sessions and keeps the
   Settings button at the bottom-left; the right side is the conversation
   workspace (messages, approval cards, references, composer). Clicking Settings
-  opens a modal dialog with tabs for provider + embedding + data/audit, memory,
-  knowledge base, terminal and capability center. Closing supports the close
-  button, backdrop click, and Escape.
+  opens a modal dialog with a dedicated **服务商** tab (Base URL, chat/embedding
+  service identifiers, API key, vector index) plus tabs for 数据与审计, 记忆,
+  知识库, 终端 and 能力. Closing supports the close button, backdrop click, and
+  Escape.
 
 ## Not connected yet
 

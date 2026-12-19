@@ -1,23 +1,43 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import {
+  BookOpen,
+  BrainCircuit,
+  Database,
+  Download,
+  HardDriveDownload,
+  Plus,
+  RefreshCw,
+  RotateCcw,
+  Save,
+  Send,
+  Server,
+  Settings,
+  Shapes,
+  Sparkles,
+  SquareTerminal,
+  X,
+} from "lucide-react";
+import type { LucideIcon } from "lucide-react";
 import "./App.css";
 
-type SettingsTab = "models" | "memory" | "knowledge" | "terminal" | "capabilities";
+type SettingsTab = "provider" | "data" | "memory" | "knowledge" | "terminal" | "capabilities";
 
 type SettingsTabInfo = {
   id: SettingsTab;
   label: string;
-  icon: string;
+  icon: LucideIcon;
   hint: string;
 };
 
 const SETTINGS_TABS: SettingsTabInfo[] = [
-  { id: "models", label: "服务商与数据", icon: "✦", hint: "服务商、向量索引、审计与版本状态" },
-  { id: "memory", label: "记忆", icon: "◈", hint: "长期记忆的查看、编辑、检索与导出" },
-  { id: "knowledge", label: "知识库", icon: "▤", hint: "资料导入、切块、检索与引用" },
-  { id: "terminal", label: "终端", icon: "⌘", hint: "系统级 ConPTY 终端与命令执行" },
-  { id: "capabilities", label: "能力", icon: "◇", hint: "能力注册表、权限、参数与开关" },
+  { id: "provider", label: "服务商", icon: Server, hint: "Base URL、服务标识与 API Key" },
+  { id: "data", label: "数据与审计", icon: Database, hint: "本地数据、备份恢复、审计与版本状态" },
+  { id: "memory", label: "记忆", icon: BrainCircuit, hint: "长期记忆的查看、编辑、检索与导出" },
+  { id: "knowledge", label: "知识库", icon: BookOpen, hint: "资料导入、切块、检索与引用" },
+  { id: "terminal", label: "终端", icon: SquareTerminal, hint: "系统级 ConPTY 终端与命令执行" },
+  { id: "capabilities", label: "能力", icon: Shapes, hint: "能力注册表、权限、参数与开关" },
 ];
 
 type Overview = {
@@ -381,14 +401,16 @@ function ChatPage({
     <div className="chat-layout">
       <aside className="conversation-sidebar">
         <div className="session-brand">
-          <span className="brand-mark" aria-hidden="true">◈</span>
+          <span className="brand-mark" aria-hidden="true">
+            <Sparkles size={18} strokeWidth={2} />
+          </span>
           <div>
             <strong>桌面 Agent 平台</strong>
             <small>v1.0 · 本地优先</small>
           </div>
         </div>
         <button className="new-chat-button" type="button" onClick={newChat}>
-          <span aria-hidden="true">＋</span>
+          <Plus size={15} strokeWidth={2.2} aria-hidden="true" />
           新对话
         </button>
         <div className="session-list-head">
@@ -423,7 +445,7 @@ function ChatPage({
           )}
         </nav>
         <button className="sidebar-settings-button" type="button" onClick={() => onOpenSettings()}>
-          <span aria-hidden="true">⚙</span>
+          <Settings size={16} aria-hidden="true" />
           设置
         </button>
       </aside>
@@ -441,7 +463,7 @@ function ChatPage({
         {modelReady === false ? (
           <Notice tone="info">
             服务商尚未配置。请到
-            <button className="link-button" onClick={() => onOpenSettings("models")}>
+            <button className="link-button" onClick={() => onOpenSettings("provider")}>
               左下角的「设置」→ 服务商
             </button>
             填写 Base URL、对话服务和 API Key（存 Windows 凭据管理器）。
@@ -457,7 +479,9 @@ function ChatPage({
               <div className="loading-line">正在读取上次对话……</div>
             ) : messages.length === 0 ? (
               <div className="chat-welcome">
-                <div className="chat-welcome-mark" aria-hidden="true">◈</div>
+                <div className="chat-welcome-mark" aria-hidden="true">
+                  <Sparkles size={25} strokeWidth={1.9} />
+                </div>
                 <h2>把任务交给我。</h2>
                 <p>
                   直接聊天、查知识库、记住重要的事，或让我在本机执行命令。
@@ -501,7 +525,9 @@ function ChatPage({
                 }
                 return (
                   <div key={message.id} className={`bubble-row bubble-${message.role}`}>
-                    <div className="bubble-avatar">{message.role === "user" ? "你" : "A"}</div>
+                  <div className="bubble-avatar">
+                    {message.role === "user" ? "你" : <Sparkles size={14} strokeWidth={1.9} />}
+                  </div>
                     <div className={`bubble ${message.role === "assistant" && message.toolCalls.length > 0 ? "bubble-with-tool" : ""}`}>
                       {message.content}
                       {message.role === "assistant" && message.toolCalls.length > 0 ? (
@@ -648,6 +674,7 @@ function ChatPage({
                 type="submit"
                 disabled={sending || pendingCount > 0 || modelReady === false || draft.trim().length === 0}
               >
+                <Send size={15} />
                 {sending ? "等待回复中……" : "发送"}
               </button>
             </div>
@@ -771,6 +798,7 @@ function MemoryPage({ refreshOverview }: { refreshOverview: () => Promise<void> 
           <div className="header-actions">
             <Tag tone="accent">FTS5</Tag>
             <button className="button button-small" type="button" onClick={() => void exportMemories()}>
+              <Download size={14} />
               导出记忆
             </button>
           </div>
@@ -1546,7 +1574,7 @@ function CapabilitiesPage() {
 /* 设置与状态                                                           */
 /* ------------------------------------------------------------------ */
 
-function SettingsPage({ overview, refreshOverview }: { overview: Overview | null; refreshOverview: () => Promise<void> }) {
+function ProviderSettingsPage() {
   const [model, setModel] = useState<ModelConfigView | null>(null);
   const [embedding, setEmbedding] = useState<EmbeddingStatus | null>(null);
   const [baseUrl, setBaseUrl] = useState("");
@@ -1557,24 +1585,15 @@ function SettingsPage({ overview, refreshOverview }: { overview: Overview | null
   const [building, setBuilding] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [report, setReport] = useState<string | null>(null);
-  const [audit, setAudit] = useState<AuditEntry[]>([]);
-  const [backups, setBackups] = useState<BackupInfo[]>([]);
-  const [backupBusy, setBackupBusy] = useState(false);
-  const [restoreBusy, setRestoreBusy] = useState<string | null>(null);
-  const [backupNotice, setBackupNotice] = useState<string | null>(null);
 
   const loadSettings = useCallback(async () => {
     try {
-      const [config, status, auditEntries, backupEntries] = await Promise.all([
+      const [config, status] = await Promise.all([
         invoke<ModelConfigView>("get_model_config"),
         invoke<EmbeddingStatus>("embedding_status"),
-        invoke<AuditEntry[]>("list_audit_log", { limit: 30 }),
-        invoke<BackupInfo[]>("list_backups"),
       ]);
       setModel(config);
       setEmbedding(status);
-      setAudit(auditEntries);
-      setBackups(backupEntries);
       setBaseUrl(config.baseUrl);
       setChatModel(config.chatModel);
       setEmbeddingModel(config.embeddingModel);
@@ -1631,135 +1650,37 @@ function SettingsPage({ overview, refreshOverview }: { overview: Overview | null
     }
   };
 
-  const createBackup = async () => {
-    if (backupBusy) return;
-    setBackupBusy(true);
-    setError(null);
-    setBackupNotice(null);
-    try {
-      const info = await invoke<BackupInfo>("create_backup");
-      setBackupNotice(`已创建备份：${info.fileName}（${Math.max(1, Math.round(info.sizeBytes / 1024))} KB）`);
-      setBackups(await invoke<BackupInfo[]>("list_backups"));
-    } catch (err) {
-      setError(errorText(err));
-    } finally {
-      setBackupBusy(false);
-    }
-  };
-
-  const restoreBackup = async (backup: BackupInfo) => {
-    if (restoreBusy) return;
-    if (!window.confirm(`用备份「${backup.fileName}」覆盖当前数据库？\n恢复前会自动备份当前数据库。`)) {
-      return;
-    }
-    setRestoreBusy(backup.fileName);
-    setError(null);
-    setBackupNotice(null);
-    try {
-      const result = await invoke<RestoreReport>("restore_backup", { fileName: backup.fileName });
-      setBackupNotice(`已从 ${result.restoredFrom} 恢复；恢复前的数据库已备份为 ${result.safetyBackup}`);
-      await Promise.all([loadSettings(), refreshOverview()]);
-    } catch (err) {
-      setError(errorText(err));
-    } finally {
-      setRestoreBusy(null);
-    }
-  };
-
   return (
-    <div className="page-stack">
-      {overview ? (
-        <div className="stats-grid">
-          <div className="stat-card">
-            <span className="small muted">长期记忆</span>
-            <strong>{overview.memoryCount}</strong>
-          </div>
-          <div className="stat-card">
-            <span className="small muted">知识库文档</span>
-            <strong>{overview.documentCount}</strong>
-          </div>
-          <div className="stat-card">
-            <span className="small muted">任务</span>
-            <strong>{overview.taskCount}</strong>
-          </div>
-          <div className="stat-card">
-            <span className="small muted">版本</span>
-            <strong>{overview.version}</strong>
-          </div>
+    <div className="page-stack provider-settings">
+      <section className="provider-overview">
+        <div className="provider-overview-copy">
+          <span className="eyebrow">BYOK · OpenAI 兼容接口</span>
+          <h2>统一连接设置</h2>
+          <p>
+            连接一个 OpenAI 兼容服务商；对话与向量检索共用同一套 Base URL 与 API Key。密钥只存在 Windows
+            凭据管理器，不写入 SQLite，也不会回传给前端。
+          </p>
         </div>
-      ) : null}
-
-      <section className="panel">
-        <div className="panel-header">
-          <div>
-            <h3>本地数据</h3>
-            <p className="muted">SQLite · WAL · 外键 · FTS5</p>
-          </div>
+        <div className="provider-overview-badges">
+          <Tag tone={model?.hasApiKey ? "ok" : "warn"}>
+            {model?.hasApiKey ? "API Key 已保存" : "API Key 未设置"}
+          </Tag>
+          <Tag tone={model?.baseUrl ? "accent" : "neutral"}>
+            {model?.baseUrl ? "地址已设置" : "地址未设置"}
+          </Tag>
         </div>
-        <dl className="kv">
-          <dt>数据库</dt>
-          <dd className="mono">{overview?.dbPath ?? "未连接"}</dd>
-          <dt>默认工作目录</dt>
-          <dd className="mono">{overview?.defaultCwd ?? "-"}</dd>
-          <dt>服务商</dt>
-          <dd>见下方「服务商与向量检索」配置（BYOK · OpenAI 兼容）</dd>
-          <dt>向量检索</dt>
-          <dd>见下方「服务商与向量检索」；配置后自动参与记忆 / 知识库检索</dd>
-          <dt>MCP / Skill</dt>
-          <dd>v2.0 大版本内容，当前未开始</dd>
-        </dl>
       </section>
 
-      <section className="panel">
-        <div className="panel-header">
-          <div>
-            <h3>备份与恢复</h3>
-            <p className="muted">SQLite 在线备份 · 恢复前自动再备份当前数据库 · 恢复后重新加载设置</p>
-          </div>
-          <button className="button button-small" type="button" disabled={backupBusy} onClick={() => void createBackup()}>
-            {backupBusy ? "备份中……" : "立即备份"}
-          </button>
-        </div>
-        {backupNotice ? <div className="export-notice"><Notice tone="ok">{backupNotice}</Notice></div> : null}
-        {backups.length === 0 ? (
-          <Empty title="还没有备份">点击“立即备份”会在应用数据目录的 backups/ 下生成一个独立的 SQLite 备份文件。</Empty>
-        ) : (
-          <div className="backup-list">
-            {backups.map((backup) => (
-              <div className="backup-row" key={backup.fileName}>
-                <div className="backup-copy">
-                  <strong className="mono">{backup.fileName}</strong>
-                  <span className="small muted">
-                    {formatDate(backup.createdAt)} · {Math.max(1, Math.round(backup.sizeBytes / 1024))} KB
-                  </span>
-                </div>
-                <button
-                  className="button button-small"
-                  type="button"
-                  disabled={restoreBusy !== null}
-                  onClick={() => void restoreBackup(backup)}
-                >
-                  {restoreBusy === backup.fileName ? "恢复中……" : "恢复此备份"}
-                </button>
-              </div>
-            ))}
-          </div>
-        )}
-      </section>
+      {error ? <Notice tone="error">{error}</Notice> : null}
 
-      <section className="panel">
+      <form className="panel provider-form" onSubmit={saveModel}>
         <div className="panel-header">
           <div>
-            <span className="eyebrow">BYOK · OpenAI 兼容接口</span>
-            <h3>服务商与向量检索</h3>
-            <p className="muted">
-              Base URL 指向 OpenAI 兼容服务；API Key 只存 Windows 凭据管理器，不写入 SQLite，也不会被前端读回。
-            </p>
+            <h3>连接信息</h3>
+            <p className="muted">填写服务商地址、接口中的服务标识和 API Key。</p>
           </div>
-          <Tag tone={model?.hasApiKey ? "ok" : "warn"}>{model?.hasApiKey ? "Key 已保存" : "Key 未设置"}</Tag>
         </div>
-        {error ? <Notice tone="error">{error}</Notice> : null}
-        <form className="form-grid" onSubmit={saveModel}>
+        <div className="form-grid">
           <label className="field span-2">
             <span>Base URL</span>
             <input
@@ -1806,11 +1727,23 @@ function SettingsPage({ overview, refreshOverview }: { overview: Overview | null
                 : "保存后由 Rust 侧读取密钥；不会出现在日志与导出包里"}
             </span>
             <button className="button button-primary" type="submit" disabled={saving}>
+              <Save size={15} />
               {saving ? "保存中……" : "保存服务商配置"}
             </button>
           </div>
-        </form>
+        </div>
+      </form>
 
+      <section className="panel">
+        <div className="panel-header">
+          <div>
+            <h3>向量索引</h3>
+            <p className="muted">记忆和知识块向量化后参与混合检索；模型或维度变化后在这里重建。</p>
+          </div>
+          <Tag tone={embedding?.configured ? "ok" : "warn"}>
+            {embedding?.configured ? "已就绪" : "未就绪"}
+          </Tag>
+        </div>
         <div className="embedding-box">
           <div className="embedding-counts">
             <div>
@@ -1837,10 +1770,166 @@ function SettingsPage({ overview, refreshOverview }: { overview: Overview | null
             onClick={() => void rebuildEmbeddings()}
             title={embedding?.configured ? undefined : "先配置 Base URL、向量检索服务标识和 API Key"}
           >
-            {building ? "正在请求 embedding……" : "重建向量索引"}
+            <RefreshCw size={14} className={building ? "spin" : ""} />
+            {building ? "正在重建向量索引……" : "重建向量索引"}
           </button>
         </div>
-        {report ? <Notice tone="ok">{report}</Notice> : null}
+        {report ? <div className="embedding-report"><Notice tone="ok">{report}</Notice></div> : null}
+      </section>
+    </div>
+  );
+}
+
+function DataSettingsPage({
+  overview,
+  refreshOverview,
+}: {
+  overview: Overview | null;
+  refreshOverview: () => Promise<void>;
+}) {
+  const [audit, setAudit] = useState<AuditEntry[]>([]);
+  const [backups, setBackups] = useState<BackupInfo[]>([]);
+  const [backupBusy, setBackupBusy] = useState(false);
+  const [restoreBusy, setRestoreBusy] = useState<string | null>(null);
+  const [backupNotice, setBackupNotice] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const loadData = useCallback(async () => {
+    try {
+      const [auditEntries, backupEntries] = await Promise.all([
+        invoke<AuditEntry[]>("list_audit_log", { limit: 40 }),
+        invoke<BackupInfo[]>("list_backups"),
+      ]);
+      setAudit(auditEntries);
+      setBackups(backupEntries);
+      setError(null);
+    } catch (err) {
+      setError(errorText(err));
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadData();
+  }, [loadData]);
+
+  const createBackup = async () => {
+    if (backupBusy) return;
+    setBackupBusy(true);
+    setError(null);
+    setBackupNotice(null);
+    try {
+      const info = await invoke<BackupInfo>("create_backup");
+      setBackupNotice(`已创建备份：${info.fileName}（${Math.max(1, Math.round(info.sizeBytes / 1024))} KB）`);
+      setBackups(await invoke<BackupInfo[]>("list_backups"));
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBackupBusy(false);
+    }
+  };
+
+  const restoreBackup = async (backup: BackupInfo) => {
+    if (restoreBusy) return;
+    if (!window.confirm(`用备份「${backup.fileName}」覆盖当前数据库？\n恢复前会自动备份当前数据库。`)) {
+      return;
+    }
+    setRestoreBusy(backup.fileName);
+    setError(null);
+    setBackupNotice(null);
+    try {
+      const result = await invoke<RestoreReport>("restore_backup", { fileName: backup.fileName });
+      setBackupNotice(`已从 ${result.restoredFrom} 恢复；恢复前的数据库已备份为 ${result.safetyBackup}`);
+      await Promise.all([loadData(), refreshOverview()]);
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setRestoreBusy(null);
+    }
+  };
+
+  return (
+    <div className="page-stack">
+      {overview ? (
+        <div className="stats-grid">
+          <div className="stat-card">
+            <span className="small muted">长期记忆</span>
+            <strong>{overview.memoryCount}</strong>
+          </div>
+          <div className="stat-card">
+            <span className="small muted">知识库文档</span>
+            <strong>{overview.documentCount}</strong>
+          </div>
+          <div className="stat-card">
+            <span className="small muted">任务</span>
+            <strong>{overview.taskCount}</strong>
+          </div>
+          <div className="stat-card">
+            <span className="small muted">版本</span>
+            <strong>{overview.version}</strong>
+          </div>
+        </div>
+      ) : null}
+
+      {error ? <Notice tone="error">{error}</Notice> : null}
+
+      <section className="panel">
+        <div className="panel-header">
+          <div>
+            <h3>本地数据</h3>
+            <p className="muted">SQLite · WAL · 外键 · FTS5</p>
+          </div>
+        </div>
+        <dl className="kv">
+          <dt>数据库</dt>
+          <dd className="mono">{overview?.dbPath ?? "未连接"}</dd>
+          <dt>默认工作目录</dt>
+          <dd className="mono">{overview?.defaultCwd ?? "-"}</dd>
+          <dt>服务商</dt>
+          <dd>在「服务商」标签中配置（BYOK · OpenAI 兼容）</dd>
+          <dt>向量检索</dt>
+          <dd>在「服务商」标签中配置并重建索引；配置后自动参与记忆 / 知识库检索</dd>
+          <dt>MCP / Skill</dt>
+          <dd>v2.0 大版本内容，当前未开始</dd>
+        </dl>
+      </section>
+
+      <section className="panel">
+        <div className="panel-header">
+          <div>
+            <h3>备份与恢复</h3>
+            <p className="muted">SQLite 在线备份 · 恢复前自动再备份当前数据库 · 恢复后重新加载设置</p>
+          </div>
+          <button className="button button-small" type="button" disabled={backupBusy} onClick={() => void createBackup()}>
+            <HardDriveDownload size={15} />
+            {backupBusy ? "备份中……" : "立即备份"}
+          </button>
+        </div>
+        {backupNotice ? <div className="export-notice"><Notice tone="ok">{backupNotice}</Notice></div> : null}
+        {backups.length === 0 ? (
+          <Empty title="还没有备份">点击“立即备份”会在应用数据目录的 backups/ 下生成一个独立的 SQLite 备份文件。</Empty>
+        ) : (
+          <div className="backup-list">
+            {backups.map((backup) => (
+              <div className="backup-row" key={backup.fileName}>
+                <div className="backup-copy">
+                  <strong className="mono">{backup.fileName}</strong>
+                  <span className="small muted">
+                    {formatDate(backup.createdAt)} · {Math.max(1, Math.round(backup.sizeBytes / 1024))} KB
+                  </span>
+                </div>
+                <button
+                  className="button button-small"
+                  type="button"
+                  disabled={restoreBusy !== null}
+                  onClick={() => void restoreBackup(backup)}
+                >
+                  <RotateCcw size={13} />
+                  {restoreBusy === backup.fileName ? "恢复中……" : "恢复此备份"}
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
       </section>
 
       <section className="panel">
@@ -1852,7 +1941,7 @@ function SettingsPage({ overview, refreshOverview }: { overview: Overview | null
         </div>
         <ul className="check-list">
           <li className="done">本地 SQLite 数据库与 schema</li>
-          <li className="done">长期记忆：新增 / 编辑 / 删除 / 搜索</li>
+          <li className="done">长期记忆：新增 / 编辑 / 删除 / 搜索 / 导出</li>
           <li className="done">知识库：文本导入 / 切块 / 检索</li>
           <li className="done">系统级 ConPTY 终端：PowerShell / PowerShell 7 / cmd</li>
           <li className="done">能力注册表 v1：可编辑权限 / 参数 / 开关 + 审计日志</li>
@@ -1868,7 +1957,8 @@ function SettingsPage({ overview, refreshOverview }: { overview: Overview | null
             <h3>最近审计</h3>
             <p className="muted">append-only 记录 · 工具请求 / 批准 / 结果 / 能力变更</p>
           </div>
-          <button className="button button-ghost button-small" type="button" onClick={() => void loadSettings()}>
+          <button className="button button-ghost button-small" type="button" onClick={() => void loadData()}>
+            <RefreshCw size={13} />
             刷新
           </button>
         </div>
@@ -1957,27 +2047,32 @@ function SettingsHub({
             onClick={onClose}
             aria-label="关闭设置"
           >
-            ×
+            <X size={18} />
           </button>
         </header>
         <div className="settings-modal-body">
           <aside className="settings-nav">
             <nav className="settings-tabs" aria-label="设置分区">
-              {SETTINGS_TABS.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  className={`settings-tab ${tab === item.id ? "settings-tab-active" : ""}`}
-                  onClick={() => onTabChange(item.id)}
-                  aria-current={tab === item.id ? "page" : undefined}
-                >
-                  <span className="settings-tab-icon" aria-hidden="true">{item.icon}</span>
-                  <span className="settings-tab-copy">
-                    <strong>{item.label}</strong>
-                    <small>{item.hint}</small>
-                  </span>
-                </button>
-              ))}
+              {SETTINGS_TABS.map((item) => {
+                const Icon = item.icon;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className={`settings-tab ${tab === item.id ? "settings-tab-active" : ""}`}
+                    onClick={() => onTabChange(item.id)}
+                    aria-current={tab === item.id ? "page" : undefined}
+                  >
+                    <span className="settings-tab-icon" aria-hidden="true">
+                      <Icon size={16} strokeWidth={1.9} />
+                    </span>
+                    <span className="settings-tab-copy">
+                      <strong>{item.label}</strong>
+                      <small>{item.hint}</small>
+                    </span>
+                  </button>
+                );
+              })}
             </nav>
             <p className="settings-nav-note">聊天主界面之外的功能，都收在这里。</p>
           </aside>
@@ -1988,7 +2083,8 @@ function SettingsHub({
               <p>{current.hint}</p>
             </header>
             <div className="settings-body">
-              {tab === "models" ? <SettingsPage overview={overview} refreshOverview={refreshOverview} /> : null}
+              {tab === "provider" ? <ProviderSettingsPage /> : null}
+              {tab === "data" ? <DataSettingsPage overview={overview} refreshOverview={refreshOverview} /> : null}
               {tab === "memory" ? <MemoryPage refreshOverview={refreshOverview} /> : null}
               {tab === "knowledge" ? <KnowledgePage refreshOverview={refreshOverview} /> : null}
               {tab === "terminal" ? <TerminalPage defaultCwd={overview?.defaultCwd ?? ""} /> : null}
@@ -2003,7 +2099,7 @@ function SettingsHub({
 
 export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [settingsTab, setSettingsTab] = useState<SettingsTab>("models");
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>("provider");
   const [overview, setOverview] = useState<Overview | null>(null);
   const [bootError, setBootError] = useState<string | null>(null);
 
