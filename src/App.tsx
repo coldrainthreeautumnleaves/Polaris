@@ -140,6 +140,8 @@ type AgentView = {
   status: "idle" | "completed" | "awaiting_approval";
   messages: AgentMessage[];
   pending: PendingCall[];
+  memoryReferences: Memory[];
+  knowledgeReferences: KnowledgeHit[];
 };
 
 type TaskSummary = {
@@ -462,6 +464,36 @@ function ChatPage({
               </article>
             );
           })}
+
+          {view && (view.memoryReferences.length > 0 || view.knowledgeReferences.length > 0) ? (
+            <details className="references-panel">
+              <summary>
+                本轮参考资料：长期记忆 {view.memoryReferences.length} 条 · 知识库 {view.knowledgeReferences.length} 处
+              </summary>
+              <div className="reference-list">
+                {view.memoryReferences.map((memory) => (
+                  <div className="reference-item" key={`memory-${memory.id}`}>
+                    <div className="reference-head">
+                      <Tag tone="accent">{KIND_LABEL[memory.kind] ?? memory.kind}</Tag>
+                      <span className="small muted">
+                        id {memory.id.slice(0, 8)} · {memory.scope} · {memory.sourceType} · {formatDate(memory.updatedAt)}
+                      </span>
+                    </div>
+                    <p>{memory.content.length > 300 ? `${memory.content.slice(0, 300)}……` : memory.content}</p>
+                  </div>
+                ))}
+                {view.knowledgeReferences.map((hit) => (
+                  <div className="reference-item" key={`knowledge-${hit.chunkId}`}>
+                    <div className="reference-head">
+                      <Tag>知识库</Tag>
+                      <span className="small muted">《{hit.title}》 · doc {hit.documentId.slice(0, 8)}</span>
+                    </div>
+                    <p>{hit.content.length > 260 ? `${hit.content.slice(0, 260)}……` : hit.content}</p>
+                  </div>
+                ))}
+              </div>
+            </details>
+          ) : null}
         </div>
 
         {error ? <div className="chat-error"><Notice tone="error">{error}</Notice></div> : null}
@@ -1618,7 +1650,7 @@ function SettingsPage({ overview, refreshOverview }: { overview: Overview | null
           <li className="done">能力注册表 v1：可编辑权限 / 参数 / 开关 + 审计日志</li>
           <li className="done">向量检索：embedding 索引 + 混合检索（配置后启用）</li>
           <li className="done">模型对话 + Agent 工具循环（逐次审批）</li>
-          <li>上下文预算 / compaction</li>
+          <li className="done">上下文预算 / compaction 初版（token 估算 + 摘要 + checkpoint）</li>
         </ul>
       </section>
 

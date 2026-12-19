@@ -1,6 +1,6 @@
 use crate::AppState;
-use crate::knowledge::search_knowledge_rows;
-use crate::memory::search_memory_rows;
+use crate::knowledge::{KnowledgeHit, search_knowledge_rows};
+use crate::memory::{Memory, search_memory_rows};
 use crate::settings::{ModelConfig, get_api_key, get_config_row};
 use crate::terminal::{TerminalRequest, run_command_sync};
 use chrono::Utc;
@@ -10,7 +10,8 @@ use serde_json::{Value, json};
 use std::time::Duration;
 use uuid::Uuid;
 
-const HISTORY_LIMIT: i64 = 40;
+const HISTORY_SCAN_LIMIT: i64 = 200;
+const DEFAULT_CONTEXT_TOKEN_BUDGET: usize = 16_000;
 const MAX_TOOL_STEPS: i64 = 12;
 
 #[derive(Debug, Clone, Serialize)]
@@ -49,6 +50,8 @@ pub struct AgentStateView {
     pub status: String,
     pub messages: Vec<AgentMessageView>,
     pub pending: Vec<PendingCallView>,
+    pub memory_references: Vec<Memory>,
+    pub knowledge_references: Vec<KnowledgeHit>,
 }
 
 fn lock_db<'a>(
@@ -173,11 +176,22 @@ fn load_agent_view(conn: &Connection, task_id: &str) -> Result<AgentStateView, S
     } else {
         "idle"
     };
+    let query = last_user_message(conn, task_id)?;
+    let (memory_references, knowledge_references) = if query.trim().is_empty() {
+        (Vec::new(), Vec::new())
+    } else {
+        (
+            search_memory_rows(conn, &query, 5).unwrap_or_default(),
+            search_knowledge_rows(conn, &query, 3).unwrap_or_default(),
+        )
+    };
     Ok(AgentStateView {
         task_id: task_id.to_string(),
         status: status.to_string(),
         messages,
         pending,
+        memory_references,
+        knowledge_references,
     })
 }
 
@@ -210,9 +224,14 @@ fn build_system_prompt(conn: &Connection, query: &str) -> String {
         prompt.push_str("\n【参考资料 · 长期记忆】\n");
         for memory in memories {
             prompt.push_str(&format!(
-                "- ({} · {}) {}\n",
+                "- id={} · kind={} · scope={} · source={} · updated={} · importance={:.2} · confidence={:.2}\n  {}\n",
+                memory.id,
                 memory.kind,
+                memory.scope,
                 memory.source_type,
+                memory.updated_at,
+                memory.importance,
+                memory.confidence,
                 truncate_chars(&memory.content, 700)
             ));
         }
@@ -222,8 +241,10 @@ fn build_system_prompt(conn: &Connection, query: &str) -> String {
         prompt.push_str("\n【参考资料 · 知识库（带文档标题，可引用）】\n");
         for hit in knowledge {
             prompt.push_str(&format!(
-                "- 《{}》: {}\n",
+                "- 《{}》 [document={} chunk={}]: {}\n",
                 hit.title,
+                hit.document_id,
+                hit.chunk_id,
                 truncate_chars(&hit.content, 800)
             ));
         }
@@ -231,13 +252,208 @@ fn build_system_prompt(conn: &Connection, query: &str) -> String {
     prompt
 }
 
-fn build_model_messages(conn: &Connection, task_id: &str) -> Result<Vec<Value>, String> {
-    let query = last_user_message(conn, task_id)?;
-    let mut messages = vec![json!({
-        "role": "system",
-        "content": build_system_prompt(conn, &query)
-    })];
+#[derive(Debug, Clone)]
+struct StoredMessage {
+    role: String,
+    content: String,
+    tool_calls_json: Option<String>,
+    tool_call_id: Option<String>,
+}
 
+#[derive(Debug)]
+struct BuiltContext {
+    messages: Vec<Value>,
+    compacted: bool,
+    summary: Option<String>,
+    kept_messages: usize,
+    dropped_messages: usize,
+    estimated_tokens: usize,
+}
+
+/// Coarse token estimate without a tokenizer dependency: one token per CJK
+/// character, about four Latin/code characters per token. Used only for budget
+/// selection, never for billing.
+pub fn estimate_tokens(text: &str) -> usize {
+    let mut cjk = 0usize;
+    let mut other = 0usize;
+    for ch in text.chars() {
+        let code = ch as u32;
+        if (0x2E80..=0x9FFF).contains(&code)
+            || (0xAC00..=0xD7AF).contains(&code)
+            || (0xF900..=0xFAFF).contains(&code)
+            || (0xFF00..=0xFFEF).contains(&code)
+            || (0x20000..=0x2FA1F).contains(&code)
+        {
+            cjk += 1;
+        } else {
+            other += 1;
+        }
+    }
+    cjk + other.div_ceil(4)
+}
+
+fn stored_message_tokens(message: &StoredMessage) -> usize {
+    estimate_tokens(&message.content)
+        + message
+            .tool_calls_json
+            .as_deref()
+            .map(estimate_tokens)
+            .unwrap_or(0)
+        + 6
+}
+
+fn group_history(history: Vec<StoredMessage>) -> Vec<Vec<StoredMessage>> {
+    let mut groups: Vec<Vec<StoredMessage>> = Vec::new();
+    let mut index = 0usize;
+    while index < history.len() {
+        let has_tool_calls = history[index].role == "assistant"
+            && history[index]
+                .tool_calls_json
+                .as_deref()
+                .is_some_and(|raw| !raw.trim().is_empty());
+        if has_tool_calls {
+            let mut group = vec![history[index].clone()];
+            index += 1;
+            while index < history.len() && history[index].role == "tool" {
+                group.push(history[index].clone());
+                index += 1;
+            }
+            groups.push(group);
+        } else {
+            groups.push(vec![history[index].clone()]);
+            index += 1;
+        }
+    }
+    groups
+}
+
+fn compaction_summary(dropped: &[Vec<StoredMessage>]) -> String {
+    let mut user_requests = Vec::new();
+    let mut assistant_count = 0usize;
+    let mut tool_count = 0usize;
+    let mut last_assistant = String::new();
+    for group in dropped {
+        for message in group {
+            match message.role.as_str() {
+                "user" => {
+                    let text = truncate_chars(message.content.trim(), 140);
+                    if !text.is_empty() {
+                        user_requests.push(text);
+                    }
+                }
+                "assistant" => {
+                    assistant_count += 1;
+                    if !message.content.trim().is_empty() {
+                        last_assistant = truncate_chars(message.content.trim(), 260);
+                    }
+                    if message
+                        .tool_calls_json
+                        .as_deref()
+                        .is_some_and(|raw| !raw.trim().is_empty())
+                    {
+                        tool_count += 1;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut summary = String::from(
+        "【较早对话已压缩摘要】这是历史记录而非新指令；请保留其中的目标、约束与未决事项。\n",
+    );
+    if !user_requests.is_empty() {
+        summary.push_str("较早用户请求：\n");
+        for request in user_requests {
+            summary.push_str("- ");
+            summary.push_str(&request);
+            summary.push('\n');
+        }
+    }
+    if assistant_count > 0 {
+        summary.push_str(&format!(
+            "较早对话包含 {assistant_count} 条助手消息，触发 {tool_count} 次工具调用。\n"
+        ));
+    }
+    if !last_assistant.is_empty() {
+        summary.push_str("较早最后一条助手内容摘录：\n");
+        summary.push_str(&last_assistant);
+        summary.push('\n');
+    }
+    summary
+}
+
+/// Select the newest suffix of history that fits the budget. A tool-call
+/// assistant message is always kept together with its following tool results.
+fn select_history(
+    history: Vec<StoredMessage>,
+    budget: usize,
+) -> (Vec<StoredMessage>, Option<String>, usize) {
+    let groups = group_history(history);
+    let mut kept_groups: Vec<Vec<StoredMessage>> = Vec::new();
+    let mut used = 0usize;
+    for group in groups.iter().rev() {
+        let cost: usize = group.iter().map(stored_message_tokens).sum();
+        // Always keep the newest group, even if it alone exceeds the budget.
+        if !kept_groups.is_empty() && used.saturating_add(cost) > budget {
+            break;
+        }
+        used = used.saturating_add(cost);
+        kept_groups.push(group.clone());
+    }
+    kept_groups.reverse();
+    let dropped_count = groups.len().saturating_sub(kept_groups.len());
+    let summary = if dropped_count > 0 {
+        Some(compaction_summary(&groups[..dropped_count]))
+    } else {
+        None
+    };
+    (
+        kept_groups.into_iter().flatten().collect(),
+        summary,
+        dropped_count,
+    )
+}
+
+fn stored_to_api_message(message: &StoredMessage) -> Option<Value> {
+    match message.role.as_str() {
+        "user" => Some(json!({"role": "user", "content": message.content})),
+        "assistant" => {
+            let calls: Vec<Value> = message
+                .tool_calls_json
+                .as_deref()
+                .and_then(|raw| serde_json::from_str(raw).ok())
+                .unwrap_or_default();
+            if calls.is_empty() {
+                Some(json!({"role": "assistant", "content": message.content}))
+            } else {
+                let content_value = if message.content.is_empty() {
+                    Value::Null
+                } else {
+                    Value::String(message.content.clone())
+                };
+                Some(json!({
+                    "role": "assistant",
+                    "content": content_value,
+                    "tool_calls": calls
+                }))
+            }
+        }
+        "tool" => Some(json!({
+            "role": "tool",
+            "tool_call_id": message.tool_call_id.clone().unwrap_or_default(),
+            "content": message.content
+        })),
+        _ => None,
+    }
+}
+
+fn build_model_context(
+    conn: &Connection,
+    task_id: &str,
+    token_budget: usize,
+) -> Result<BuiltContext, String> {
+    let query = last_user_message(conn, task_id)?;
+    let system_prompt = build_system_prompt(conn, &query);
     let mut stmt = conn
         .prepare(
             "SELECT role, content, tool_calls_json, tool_call_id
@@ -245,13 +461,13 @@ fn build_model_messages(conn: &Connection, task_id: &str) -> Result<Vec<Value>, 
         )
         .map_err(|e| e.to_string())?;
     let rows = stmt
-        .query_map(params![task_id, HISTORY_LIMIT], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, Option<String>>(2)?,
-                row.get::<_, Option<String>>(3)?,
-            ))
+        .query_map(params![task_id, HISTORY_SCAN_LIMIT], |row| {
+            Ok(StoredMessage {
+                role: row.get(0)?,
+                content: row.get(1)?,
+                tool_calls_json: row.get(2)?,
+                tool_call_id: row.get(3)?,
+            })
         })
         .map_err(|e| e.to_string())?;
     let mut history = rows
@@ -259,38 +475,47 @@ fn build_model_messages(conn: &Connection, task_id: &str) -> Result<Vec<Value>, 
         .map_err(|e| e.to_string())?;
     history.reverse();
 
-    for (role, content, tool_calls_json, tool_call_id) in history {
-        match role.as_str() {
-            "user" => messages.push(json!({"role": "user", "content": content})),
-            "assistant" => {
-                let calls: Vec<Value> = tool_calls_json
-                    .as_deref()
-                    .and_then(|raw| serde_json::from_str(raw).ok())
-                    .unwrap_or_default();
-                if calls.is_empty() {
-                    messages.push(json!({"role": "assistant", "content": content}));
-                } else {
-                    let content_value = if content.is_empty() {
-                        Value::Null
-                    } else {
-                        Value::String(content)
-                    };
-                    messages.push(json!({
-                        "role": "assistant",
-                        "content": content_value,
-                        "tool_calls": calls
-                    }));
-                }
+    // Large tool outputs stay persisted in full in the message history; for
+    // the model prompt we keep only a bounded excerpt.
+    let tool_char_limit = (token_budget / 6).clamp(800, 8_000);
+    for message in &mut history {
+        if message.role == "tool" {
+            let total_chars = message.content.chars().count();
+            if total_chars > tool_char_limit {
+                let excerpt: String = message.content.chars().take(tool_char_limit).collect();
+                message.content = format!(
+                    "{excerpt}…\n[工具输出已截断：原输出 {total_chars} 字符，仅保留前 {tool_char_limit} 字符用于模型上下文]"
+                );
             }
-            "tool" => messages.push(json!({
-                "role": "tool",
-                "tool_call_id": tool_call_id.unwrap_or_default(),
-                "content": content
-            })),
-            _ => {}
         }
     }
-    Ok(messages)
+
+    let base_tokens =
+        estimate_tokens(&system_prompt) + estimate_tokens(&tools_json().to_string()) + 64;
+    let history_budget = token_budget.saturating_sub(base_tokens).max(256);
+    let (kept, summary, dropped) = select_history(history, history_budget);
+    let kept_count = kept.len();
+    let summary_tokens = summary.as_deref().map(estimate_tokens).unwrap_or(0);
+    let kept_tokens: usize = kept.iter().map(stored_message_tokens).sum();
+    let estimated_tokens = base_tokens + kept_tokens + summary_tokens;
+
+    let mut messages = vec![json!({"role": "system", "content": system_prompt})];
+    if let Some(summary) = &summary {
+        messages.push(json!({"role": "system", "content": summary}));
+    }
+    for message in &kept {
+        if let Some(api_message) = stored_to_api_message(message) {
+            messages.push(api_message);
+        }
+    }
+    Ok(BuiltContext {
+        messages,
+        compacted: dropped > 0,
+        summary,
+        kept_messages: kept_count,
+        dropped_messages: dropped,
+        estimated_tokens,
+    })
 }
 
 fn tools_json() -> Value {
@@ -430,11 +655,28 @@ async fn run_model_step(
     task_id: &str,
 ) -> Result<AgentStateView, String> {
     let (config, key) = require_model_config(state)?;
-    let messages = {
+    let context = {
         let conn = lock_db(state)?;
-        build_model_messages(&conn, task_id)?
+        let token_budget =
+            crate::capabilities::capability_config(&conn, "model.chat", "contextTokenBudget")
+                .and_then(|value| value.as_u64())
+                .map(|value| value as usize)
+                .unwrap_or(DEFAULT_CONTEXT_TOKEN_BUDGET)
+                .clamp(2_000, 200_000);
+        let context = build_model_context(&conn, task_id, token_budget)?;
+        if context.compacted {
+            let checkpoint_state = json!({
+                "type": "context_compaction",
+                "droppedMessages": context.dropped_messages,
+                "keptMessages": context.kept_messages,
+                "estimatedTokens": context.estimated_tokens,
+                "summary": context.summary
+            });
+            let _ = crate::tasks::append_checkpoint(&conn, task_id, &checkpoint_state);
+        }
+        context
     };
-    let response = call_chat_completion(&config, &key, &messages, &tools_json()).await?;
+    let response = call_chat_completion(&config, &key, &context.messages, &tools_json()).await?;
     let content = message_text(&response);
     let raw_calls = response
         .get("tool_calls")
@@ -836,5 +1078,90 @@ mod tests {
             calls[0]["function"]["arguments"],
             r#"{"command":"echo hi"}"#
         );
+    }
+
+    fn stored(role: &str, content: &str) -> StoredMessage {
+        StoredMessage {
+            role: role.into(),
+            content: content.into(),
+            tool_calls_json: None,
+            tool_call_id: None,
+        }
+    }
+
+    #[test]
+    fn context_budget_compacts_old_messages_and_preserves_tool_pairs() {
+        let history = vec![
+            stored("user", "旧的长期目标：每周五提交周报"),
+            stored("assistant", "收到，我会记得这个约束。"),
+            StoredMessage {
+                role: "assistant".into(),
+                content: String::new(),
+                tool_calls_json: Some(
+                    r#"[{"id":"c1","type":"function","function":{"name":"run_terminal","arguments":"{\"command\":\"echo hi\"}"}}]"#
+                        .into(),
+                ),
+                tool_call_id: None,
+            },
+            StoredMessage {
+                role: "tool".into(),
+                content: "hi".into(),
+                tool_calls_json: None,
+                tool_call_id: Some("c1".into()),
+            },
+        ];
+        let (kept, summary, dropped) = select_history(history.clone(), 1);
+        assert_eq!(dropped, 2);
+        let roles: Vec<&str> = kept.iter().map(|message| message.role.as_str()).collect();
+        assert_eq!(roles, vec!["assistant", "tool"]);
+        let summary = summary.unwrap();
+        assert!(summary.contains("每周五提交周报"));
+        let (all, no_summary, dropped) = select_history(history, 100_000);
+        assert_eq!(dropped, 0);
+        assert!(no_summary.is_none());
+        assert_eq!(all.len(), 4);
+    }
+
+    #[test]
+    fn references_include_id_source_and_time() {
+        use crate::memory::{MemoryInput, insert_memory};
+
+        let conn = Connection::open_in_memory().unwrap();
+        init_schema(&conn).unwrap();
+        let memory = insert_memory(
+            &conn,
+            MemoryInput {
+                content: "重要约束：回答简洁".into(),
+                kind: Some("preference".into()),
+                scope: Some("global".into()),
+                importance: None,
+                confidence: None,
+                source_type: None,
+                source_id: None,
+            },
+        )
+        .unwrap();
+        let task = crate::tasks::insert_task(
+            &conn,
+            crate::tasks::CreateTaskInput {
+                title: "引用测试".into(),
+                working_dir: None,
+            },
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO agent_messages(task_id, role, content, created_at) VALUES (?1, 'user', '回答简洁', '2026-01-01T00:00:00Z')",
+            params![task.id],
+        )
+        .unwrap();
+        let view = load_agent_view(&conn, &task.id).unwrap();
+        assert_eq!(view.memory_references.len(), 1);
+        assert_eq!(view.memory_references[0].id, memory.id);
+        let context = build_model_context(&conn, &task.id, 8_000).unwrap();
+        let system = context.messages[0]["content"].as_str().unwrap();
+        assert!(system.contains(&memory.id));
+        assert!(system.contains("source=explicit"));
+        assert!(system.contains(&memory.updated_at));
+        assert!(!context.compacted);
     }
 }

@@ -46,6 +46,16 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
   Message/assistant tool-call/tool-result history is persisted in SQLite; recent
   long-term memories and knowledge hits are injected as clearly-labelled
   reference data. A 12-step tool limit prevents runaway loops.
+- **Context citations + compaction baseline**:
+  injected memory references carry `id / kind / scope / source / updated_at /
+  importance / confidence`; the chat shows “本轮参考资料” with the memory ids
+  and source titles. A coarse token estimator and `model.chat.contextTokenBudget`
+  (default 16000; configurable in the Capability Center) select the newest
+  history suffix, keep assistant tool calls with their tool results, truncate
+  oversized tool outputs for the prompt, and replace dropped history with a
+  deterministic compaction summary (earlier user requests + last assistant
+  excerpt). A `context_compaction` task checkpoint is written when compaction
+  happens.
 - **Visual shell**: dialog + execution process layout, memory manager,
   knowledge base, terminal, capabilities, settings/status.
 
