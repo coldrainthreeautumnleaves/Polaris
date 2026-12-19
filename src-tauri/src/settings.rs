@@ -122,6 +122,11 @@ pub fn save_config_row(conn: &Connection, config: &ModelConfig) -> Result<(), St
         params![MODEL_CONFIG_KEY, value],
     )
     .map_err(|e| e.to_string())?;
+    conn.execute(
+        "DELETE FROM settings WHERE key LIKE 'model.tools_unsupported.%'",
+        [],
+    )
+    .map_err(|e| e.to_string())?;
     Ok(())
 }
 

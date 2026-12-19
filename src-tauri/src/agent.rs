@@ -21,6 +21,7 @@ const DEFAULT_CONTEXT_TOKEN_BUDGET: usize = 16_000;
 const MAX_TOOL_STEPS: i64 = 12;
 const DEFAULT_TIME_LIMIT_MS: u64 = 300_000;
 const DEFAULT_TOOL_REPEAT_LIMIT: u64 = 3;
+const TOOL_UNSUPPORTED_PREFIX: &str = "__DAP_TOOL_UNSUPPORTED__:";
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -1034,6 +1035,49 @@ fn is_file_tool(name: &str) -> bool {
     )
 }
 
+fn looks_like_tool_unsupported(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    let mentions_tools =
+        lower.contains("tool") || lower.contains("function") || text.contains("工具");
+    let negated = lower.contains("not support")
+        || lower.contains("unsupported")
+        || lower.contains("not allowed")
+        || lower.contains("not permitted")
+        || lower.contains("doesn't support")
+        || text.contains("不支持");
+    mentions_tools && negated
+}
+
+fn model_tools_flag_key(config: &ModelConfig) -> String {
+    format!(
+        "model.tools_unsupported.{}|{}",
+        config.base_url.trim_end_matches('/'),
+        config.chat_model.trim()
+    )
+}
+
+fn model_tools_unsupported(conn: &Connection, config: &ModelConfig) -> bool {
+    conn.query_row(
+        "SELECT 1 FROM settings WHERE key = ?1",
+        params![model_tools_flag_key(config)],
+        |_| Ok(()),
+    )
+    .optional()
+    .ok()
+    .flatten()
+    .is_some()
+}
+
+fn mark_model_tools_unsupported(conn: &Connection, config: &ModelConfig) -> Result<(), String> {
+    conn.execute(
+        "INSERT INTO settings(key, value) VALUES (?1, '1')
+         ON CONFLICT(key) DO UPDATE SET value = '1'",
+        params![model_tools_flag_key(config)],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 fn task_workspace_dir(conn: &Connection, task_id: &str) -> Result<PathBuf, String> {
     let working_dir: Option<String> = conn
         .query_row(
@@ -1683,6 +1727,12 @@ where
     let status = response.status();
     if !status.is_success() {
         let text = response.text().await.unwrap_or_default();
+        if status.is_client_error() && looks_like_tool_unsupported(&text) {
+            return Err(format!(
+                "{TOOL_UNSUPPORTED_PREFIX}{}",
+                text.chars().take(600).collect::<String>()
+            ));
+        }
         return Err(format!(
             "服务商接口返回 {status}：{}",
             text.chars().take(600).collect::<String>()
@@ -1914,7 +1964,7 @@ async fn run_model_step(
             ));
         }
         let (config, key) = require_model_config(state)?;
-        let context = {
+        let mut context = {
             let conn = lock_db(state)?;
             let token_budget =
                 crate::capabilities::capability_config(&conn, "model.chat", "contextTokenBudget")
@@ -1935,17 +1985,63 @@ async fn run_model_step(
             }
             context
         };
+        let mut tools_enabled = {
+            let conn = lock_db(state)?;
+            !model_tools_unsupported(&conn, &config)
+        };
+        if !tools_enabled {
+            context.messages.push(json!({
+                "role": "system",
+                "content": "当前模型接口不支持工具调用；不要调用工具，直接用文字回答用户。"
+            }));
+        }
         let stream_id = Uuid::new_v4().to_string();
         emit_agent_stream(app, task_id, &stream_id, "start", "");
-        let outcome = call_chat_completion_stream(
+        let tools_payload = if tools_enabled {
+            tools_json()
+        } else {
+            json!([])
+        };
+        let outcome = match call_chat_completion_stream(
             &config,
             &key,
             &context.messages,
-            &tools_json(),
+            &tools_payload,
             cancel,
             |kind, delta| emit_agent_stream(app, task_id, &stream_id, kind, delta),
         )
-        .await?;
+        .await
+        {
+            Ok(outcome) => outcome,
+            Err(error) if tools_enabled && error.starts_with(TOOL_UNSUPPORTED_PREFIX) => {
+                {
+                    let conn = lock_db(state)?;
+                    mark_model_tools_unsupported(&conn, &config)?;
+                }
+                tools_enabled = false;
+                context.messages.push(json!({
+                    "role": "system",
+                    "content": "当前模型接口不支持工具调用；不要调用工具，直接用文字回答用户。"
+                }));
+                let retry_stream_id = Uuid::new_v4().to_string();
+                emit_agent_stream(app, task_id, &retry_stream_id, "start", "");
+                call_chat_completion_stream(
+                    &config,
+                    &key,
+                    &context.messages,
+                    &json!([]),
+                    cancel,
+                    |kind, delta| emit_agent_stream(app, task_id, &retry_stream_id, kind, delta),
+                )
+                .await?
+            }
+            Err(error) => {
+                if let Some(detail) = error.strip_prefix(TOOL_UNSUPPORTED_PREFIX) {
+                    return Err(format!("服务商接口不支持工具调用：{detail}"));
+                }
+                return Err(error);
+            }
+        };
         if Instant::now() >= deadline {
             return Err(format!(
                 "本次任务已超过时间预算（{} 秒），已停止。",
@@ -1955,6 +2051,9 @@ async fn run_model_step(
         let content = outcome.content;
         let reasoning_content = outcome.reasoning_content;
         let normalized = normalize_tool_calls(&outcome.tool_calls);
+        if !tools_enabled && !normalized.is_empty() {
+            return Err("模型接口未接受工具调用，但回复中仍包含工具调用，已停止本次任务。".into());
+        }
 
         let conn = lock_db(state)?;
         let ts = now();
@@ -2895,6 +2994,101 @@ mod tests {
         assert!(
             !has_repeated_tool_loop(&conn, &task.id, different.as_array().unwrap(), 3).unwrap()
         );
+    }
+
+    #[test]
+    fn tool_unsupported_errors_are_classified_and_flagged() {
+        assert!(looks_like_tool_unsupported(
+            r#"{"error":{"message":"tools are not supported for this model"}}"#
+        ));
+        assert!(looks_like_tool_unsupported("该模型不支持工具调用"));
+        assert!(!looks_like_tool_unsupported(
+            r#"{"error":{"message":"invalid api key"}}"#
+        ));
+
+        let conn = Connection::open_in_memory().unwrap();
+        init_schema(&conn).unwrap();
+        let config = ModelConfig {
+            base_url: "https://example.test/v1".into(),
+            chat_model: "test-chat".into(),
+            ..Default::default()
+        };
+        assert!(!model_tools_unsupported(&conn, &config));
+        mark_model_tools_unsupported(&conn, &config).unwrap();
+        assert!(model_tools_unsupported(&conn, &config));
+        let other = ModelConfig {
+            chat_model: "another-model".into(),
+            ..config.clone()
+        };
+        assert!(!model_tools_unsupported(&conn, &other));
+        crate::settings::save_config_row(&conn, &config).unwrap();
+        assert!(!model_tools_unsupported(&conn, &config));
+    }
+
+    #[test]
+    fn tool_unsupported_provider_error_sets_marker() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = Vec::new();
+            let mut tmp = [0u8; 4096];
+            let mut header_end: Option<usize> = None;
+            let mut content_length = 0usize;
+            loop {
+                let n = stream.read(&mut tmp).unwrap();
+                if n == 0 {
+                    break;
+                }
+                buf.extend_from_slice(&tmp[..n]);
+                if header_end.is_none()
+                    && let Some(position) = buf.windows(4).position(|window| window == b"\r\n\r\n")
+                {
+                    header_end = Some(position + 4);
+                    let headers = String::from_utf8_lossy(&buf[..position]).to_lowercase();
+                    for line in headers.lines() {
+                        if let Some(value) = line.strip_prefix("content-length:") {
+                            content_length = value.trim().parse().unwrap_or(0);
+                        }
+                    }
+                }
+                if let Some(end) = header_end
+                    && buf.len() >= end + content_length
+                {
+                    break;
+                }
+            }
+            let body = r#"{"error":{"message":"tools are not supported for this model"}}"#;
+            let response = format!(
+                "HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            stream.write_all(response.as_bytes()).unwrap();
+        });
+        let config = ModelConfig {
+            base_url: format!("http://127.0.0.1:{port}/v1"),
+            chat_model: "test-chat".into(),
+            ..Default::default()
+        };
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let cancel = AtomicBool::new(false);
+        let error = runtime
+            .block_on(call_chat_completion_stream(
+                &config,
+                "test-key",
+                &[json!({"role": "user", "content": "hi"})],
+                &tools_json(),
+                &cancel,
+                |_, _| {},
+            ))
+            .unwrap_err();
+        server.join().unwrap();
+        assert!(error.starts_with(TOOL_UNSUPPORTED_PREFIX));
+        assert!(error.contains("tools are not supported"));
     }
 
     #[test]

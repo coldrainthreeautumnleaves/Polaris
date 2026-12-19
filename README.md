@@ -75,6 +75,11 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
   long-term memories and knowledge hits are injected as clearly-labelled
   reference data. A 12-step tool limit, a 300-second per-run time budget and
   repeated-identical-tool-call detection (3 by default) stop runaway loops.
+- **Model tool-support fallback**: when an OpenAI-compatible endpoint rejects
+  `tools` / function calling as unsupported, the request is retried once
+  without tool definitions, and that provider+model pair is remembered as
+  text-only in `settings` so later turns do not enter the tool loop. Saving
+  the provider configuration again clears these flags and lets the probe retry.
 - **Streaming replies with visible thinking**: `/chat/completions` is called
   with `stream: true`; SSE `content` and `reasoning_content` deltas are emitted
   as Tauri `agent-stream` events and rendered live in the chat bubble. Finished
