@@ -710,4 +710,36 @@ async function open(mocks) {
   await browser.close();
 }
 
+// 12) A local text file can be read into the knowledge import form.
+{
+  const { browser, page, errors } = await open(makeMocks());
+  await page.waitForTimeout(250);
+  await page.locator(".sidebar-settings-button").click();
+  await page.locator(".settings-tab").filter({ hasText: "知识库" }).click();
+  await page.waitForTimeout(150);
+  await page.locator(".file-import-input").setInputFiles({
+    name: "本地资料.md",
+    mimeType: "text/markdown",
+    buffer: Buffer.from("# 本地资料\n\n这是从本地文件读取的知识库测试内容。"),
+  });
+  const loadedTitle = await page.locator(".settings-modal .field input").first().inputValue();
+  const loadedBody = await page.locator(".settings-modal .field textarea").inputValue();
+  await page.screenshot({ path: path.join(outDir, "ui-16-knowledge-file-import.png") });
+  await page.getByRole("button", { name: "导入知识库" }).click();
+  await page.waitForTimeout(250);
+  const afterTitle = await page.locator(".settings-modal .field input").first().inputValue();
+  const afterBody = await page.locator(".settings-modal .field textarea").inputValue();
+  console.log(
+    "knowledge-file-import: title",
+    JSON.stringify(loadedTitle),
+    "bodyLoaded",
+    loadedBody.includes("本地文件读取"),
+    "cleared",
+    afterTitle === "" && afterBody === "",
+    "errors:",
+    errors,
+  );
+  await browser.close();
+}
+
 console.log("done");

@@ -23,7 +23,9 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
   benchmark and selection rationale are in `docs/fts-tokenizer-benchmark.md`.
 - **Knowledge base** in local SQLite:
   paste text → chunk → FTS5 `trigram` search → show source document; delete
-  cascades to chunks and index.
+  cascades to chunks and index. The import form can also read a local
+  `.txt` / `.md` / `.json` / `.csv` / `.log` file up to 512 KB into the title and
+  body fields, using its filename (without extension) as the default title.
 - **Task checkpoints**: tasks and state snapshots stored in SQLite. The model can
   call `save_task_checkpoint` to persist a structured state (goal, plan,
   progress, decisions, files, unresolved questions); the latest checkpoint is

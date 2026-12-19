@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { FormEvent, KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
+import type { ChangeEvent, FormEvent, KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -26,6 +26,7 @@ import {
   Sparkles,
   Square,
   SquareTerminal,
+  Upload,
   X,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
@@ -1381,6 +1382,28 @@ function KnowledgePage({ refreshOverview }: { refreshOverview: () => Promise<voi
     }
   };
 
+  const importFile = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    if (file.size > 512 * 1024) {
+      setError("文本文件过大（最多 512 KB），请拆分后再导入。");
+      return;
+    }
+    try {
+      const text = await file.text();
+      if (!text.trim()) {
+        setError("文件没有可导入的文本内容。");
+        return;
+      }
+      setBody(text);
+      if (!title.trim()) setTitle(file.name.replace(/\.[^.]+$/, ""));
+      setError(null);
+    } catch (err) {
+      setError(errorText(err));
+    }
+  };
+
   const remove = async (document: DocumentSummary) => {
     if (!window.confirm(`删除知识库文档「${document.title}」？切块与索引会一并移除。`)) return;
     try {
@@ -1433,6 +1456,16 @@ function KnowledgePage({ refreshOverview }: { refreshOverview: () => Promise<voi
           </label>
           <div className="form-actions span-2">
             <span className="small muted">纯文本 · 本地保存 · 可删除</span>
+            <label className="button button-ghost file-import-button">
+              <Upload size={14} />
+              读取文本文件
+              <input
+                className="file-import-input"
+                type="file"
+                accept=".txt,.md,.markdown,.json,.csv,.log"
+                onChange={(event) => void importFile(event)}
+              />
+            </label>
             <button className="button button-primary" type="submit" disabled={busy || !body.trim()}>
               {busy ? "导入中……" : "导入知识库"}
             </button>

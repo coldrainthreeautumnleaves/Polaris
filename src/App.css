@@ -4391,3 +4391,22 @@ body {
     animation: none !important;
   }
 }
+
+/* Knowledge import: file picker button with a keyboard-focusable hidden input. */
+.file-import-button {
+  position: relative;
+  cursor: pointer;
+}
+
+.file-import-button:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.file-import-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  opacity: 0;
+}
