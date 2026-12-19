@@ -161,6 +161,7 @@ async function open(mocks) {
         }
       }
     };
+    let cancelFlag = false;
     window.__TAURI_INTERNALS__ = {
       metadata: { currentWindow: { label: "main" } },
       transformCallback: (callback) => {
@@ -187,20 +188,53 @@ async function open(mocks) {
           const nowIso = new Date().toISOString();
           const reasoning = "先确认用户想要流式输出，再把思考过程单独显示在回复上方。\n";
           const answer = "这是流式输出的正文，正在逐字显示。";
+          const cancelledView = () => ({
+            taskId,
+            status: "cancelled",
+            messages: [
+              { id: 101, role: "user", content: args.content, reasoningContent: "", toolCalls: [], toolCallId: null, name: null, createdAt: nowIso },
+            ],
+            pending: [],
+            memoryReferences: [],
+            knowledgeReferences: [],
+          });
+          cancelFlag = false;
           emitTauri("agent-stream", { taskId, streamId, kind: "start", delta: "" });
           await new Promise((resolve) => setTimeout(resolve, 120));
+          if (cancelFlag) return cancelledView();
           emitTauri("agent-stream", { taskId, streamId, kind: "reasoning_delta", delta: reasoning });
           await new Promise((resolve) => setTimeout(resolve, 120));
+          if (cancelFlag) return cancelledView();
           emitTauri("agent-stream", { taskId, streamId, kind: "content_delta", delta: "这是流式输出的正文，" });
           await new Promise((resolve) => setTimeout(resolve, 500));
+          if (cancelFlag) return cancelledView();
           emitTauri("agent-stream", { taskId, streamId, kind: "content_delta", delta: "正在逐字显示。" });
           await new Promise((resolve) => setTimeout(resolve, 250));
+          if (cancelFlag) return cancelledView();
           return {
             taskId,
             status: "completed",
             messages: [
               { id: 101, role: "user", content: args.content, reasoningContent: "", toolCalls: [], toolCallId: null, name: null, createdAt: nowIso },
               { id: 102, role: "assistant", content: answer, reasoningContent: reasoning, toolCalls: [], toolCallId: null, name: null, createdAt: nowIso },
+            ],
+            pending: [],
+            memoryReferences: [],
+            knowledgeReferences: [],
+          };
+        }
+        if (cmd === "agent_cancel") {
+          cancelFlag = true;
+          return true;
+        }
+        if (cmd === "agent_retry") {
+          const nowIso = new Date().toISOString();
+          return {
+            taskId: args.taskId,
+            status: "completed",
+            messages: [
+              { id: 301, role: "user", content: "测试取消", reasoningContent: "", toolCalls: [], toolCallId: null, name: null, createdAt: nowIso },
+              { id: 302, role: "assistant", content: "重试成功", reasoningContent: "", toolCalls: [], toolCallId: null, name: null, createdAt: nowIso },
             ],
             pending: [],
             memoryReferences: [],
@@ -523,6 +557,43 @@ async function open(mocks) {
     errors,
   );
   await page.screenshot({ path: path.join(outDir, "ui-12-theme-persisted-ink.png") });
+  await browser.close();
+}
+
+// 9) Stop a live model response and retry the last user message.
+{
+  const { browser, page, errors } = await open(makeMocks());
+  await page.waitForTimeout(250);
+  await page.locator(".composer textarea").fill("测试取消");
+  await page.locator(".composer button[type=submit]").click();
+  await page.waitForTimeout(160);
+  const stopCount = await page.locator(".composer-stop").count();
+  if (stopCount > 0) await page.locator(".composer-stop").click();
+  await page.waitForTimeout(450);
+  const cancelledLabel = (await page.locator(".chat-title .eyebrow").innerText()).trim();
+  const retryCount = await page.getByRole("button", { name: "重试" }).count();
+  await page.screenshot({ path: path.join(outDir, "ui-13-chat-cancelled.png") });
+  if (retryCount > 0) {
+    await page.getByRole("button", { name: "重试" }).click();
+  }
+  await page.waitForTimeout(300);
+  const retriedLabel = (await page.locator(".chat-title .eyebrow").innerText()).trim();
+  const retriedRows = await page.locator(".bubble-row").count();
+  console.log(
+    "cancel-retry: stop",
+    stopCount,
+    "cancelled",
+    cancelledLabel,
+    "retry",
+    retryCount,
+    "afterRetry",
+    retriedLabel,
+    "rows",
+    retriedRows,
+    "errors:",
+    errors,
+  );
+  await page.screenshot({ path: path.join(outDir, "ui-14-chat-retried.png") });
   await browser.close();
 }
 

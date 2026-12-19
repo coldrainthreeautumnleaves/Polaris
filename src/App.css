@@ -4349,3 +4349,29 @@ body {
 .window-chrome {
   z-index: 1;
 }
+
+/* Composer run controls (stop / retry) */
+.composer-actions {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 8px;
+}
+
+.chat-panel .composer-actions .button {
+  min-height: 34px;
+  padding: 7px 13px;
+  border-radius: 11px;
+}
+
+.chat-panel .composer-actions .composer-stop {
+  color: #4c5874;
+  background: #f5f6fa;
+  border-color: #dde3ef;
+}
+
+.chat-panel .composer-actions .composer-stop:hover:not(:disabled) {
+  color: #1f2942;
+  background: #eceff7;
+  border-color: #cdd5e5;
+}

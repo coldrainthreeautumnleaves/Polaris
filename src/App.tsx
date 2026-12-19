@@ -240,7 +240,7 @@ type PendingCall = {
 
 type AgentView = {
   taskId: string;
-  status: "idle" | "completed" | "awaiting_approval";
+  status: "idle" | "completed" | "awaiting_approval" | "cancelled";
   messages: AgentMessage[];
   pending: PendingCall[];
   memoryReferences: Memory[];
@@ -329,6 +329,7 @@ function ChatPage({
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
   const [deciding, setDeciding] = useState<string | null>(null);
+  const [cancelling, setCancelling] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loadingHistory, setLoadingHistory] = useState(true);
   const [modelReady, setModelReady] = useState<boolean | null>(null);
@@ -544,6 +545,38 @@ function ChatPage({
     }
   };
 
+  const cancelRun = async () => {
+    const taskId = live?.taskId ?? view?.taskId;
+    if (!taskId || cancelling) return;
+    setCancelling(true);
+    try {
+      await invoke<boolean>("agent_cancel", { taskId });
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setCancelling(false);
+    }
+  };
+
+  const retryRun = async () => {
+    if (!view?.taskId || sending || deciding) return;
+    setSending(true);
+    setLive(null);
+    setError(null);
+    stickToBottomRef.current = true;
+    try {
+      const next = await invoke<AgentView>("agent_retry", { taskId: view.taskId });
+      setView(next);
+      setLive(null);
+      await Promise.all([refreshOverview(), refreshTasks()]);
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setSending(false);
+      setLive(null);
+    }
+  };
+
   const handleComposerKeyDown = (event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key !== "Enter") return;
     if (event.nativeEvent.isComposing) return;
@@ -597,6 +630,14 @@ function ChatPage({
   const messages = view?.messages ?? [];
   const hasConversation =
     messages.length > 0 || pendingCount > 0 || live !== null || pendingUserText !== null;
+  const activeRunTaskId = live?.taskId ?? view?.taskId ?? null;
+  const canRetry =
+    Boolean(view?.taskId) &&
+    !sending &&
+    deciding === null &&
+    pendingCount === 0 &&
+    modelReady !== false &&
+    (view?.status === "cancelled" || error !== null);
   const suggestions = [
     "帮我记住：周报每周五下午提交。",
     "帮我看看当前目录里有什么。",
@@ -642,7 +683,7 @@ function ChatPage({
                   <span className="session-copy">
                     <strong>{task.title || "未命名对话"}</strong>
                     <small>
-                      {task.status === "done" ? "已完成" : "进行中"} · {formatDate(task.updatedAt)}
+                      {task.status === "done" ? "已完成" : task.status === "cancelled" ? "已取消" : "进行中"} · {formatDate(task.updatedAt)}
                     </small>
                   </span>
                 </button>
@@ -660,7 +701,7 @@ function ChatPage({
         <header className="chat-header">
           <div className="chat-title">
             <span className={`eyebrow ${view?.status === "awaiting_approval" ? "eyebrow-warn" : ""}`}>
-              {view?.status === "awaiting_approval" ? "等待你的批准" : "对话"}
+              {view?.status === "awaiting_approval" ? "等待你的批准" : view?.status === "cancelled" ? "已取消" : "对话"}
             </span>
             <h1>{activeTask ? activeTask.title : "新对话"}</h1>
           </div>
@@ -963,15 +1004,39 @@ function ChatPage({
             />
             <div className="composer-row">
               <span className="small muted">回车发送 · 长按回车换行 · 本机执行须你批准</span>
-              <button
-                className="button button-primary"
-                type="submit"
-                disabled={sending || pendingCount > 0 || modelReady === false || draft.trim().length === 0}
-                aria-busy={sending}
-              >
-                {sending ? <RefreshCw size={15} className="spin" /> : <Send size={15} />}
-                发送
-              </button>
+              <div className="composer-actions">
+                {live !== null ? (
+                  <button
+                    className="button button-small composer-stop"
+                    type="button"
+                    disabled={cancelling || !activeRunTaskId}
+                    onClick={() => void cancelRun()}
+                  >
+                    <Square size={11} />
+                    {cancelling ? "正在停止……" : "停止"}
+                  </button>
+                ) : null}
+                {canRetry ? (
+                  <button
+                    className="button button-small"
+                    type="button"
+                    disabled={sending || deciding !== null}
+                    onClick={() => void retryRun()}
+                  >
+                    <RotateCcw size={13} />
+                    重试
+                  </button>
+                ) : null}
+                <button
+                  className="button button-primary"
+                  type="submit"
+                  disabled={sending || pendingCount > 0 || modelReady === false || draft.trim().length === 0}
+                  aria-busy={sending}
+                >
+                  {sending ? <RefreshCw size={15} className="spin" /> : <Send size={15} />}
+                  发送
+                </button>
+              </div>
             </div>
           </form>
         </section>

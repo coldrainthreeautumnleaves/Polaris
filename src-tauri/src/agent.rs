@@ -10,6 +10,8 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use tauri::Emitter;
 use uuid::Uuid;
@@ -160,15 +162,15 @@ fn pending_calls(conn: &Connection, task_id: &str) -> Result<Vec<PendingCallView
 }
 
 fn load_agent_view(conn: &Connection, task_id: &str) -> Result<AgentStateView, String> {
-    let exists: Option<i64> = conn
+    let task_status: Option<String> = conn
         .query_row(
-            "SELECT 1 FROM tasks WHERE id = ?1",
+            "SELECT status FROM tasks WHERE id = ?1",
             params![task_id],
             |row| row.get(0),
         )
         .optional()
         .map_err(|e| e.to_string())?;
-    if exists.is_none() {
+    if task_status.is_none() {
         return Err("任务不存在".into());
     }
 
@@ -200,6 +202,8 @@ fn load_agent_view(conn: &Connection, task_id: &str) -> Result<AgentStateView, S
     let has_assistant = messages.iter().any(|message| message.role == "assistant");
     let status = if !pending.is_empty() {
         "awaiting_approval"
+    } else if task_status.as_deref() == Some("cancelled") {
+        "cancelled"
     } else if has_assistant {
         "completed"
     } else {
@@ -1339,11 +1343,15 @@ async fn call_chat_completion_stream<F>(
     api_key: &str,
     messages: &[Value],
     tools: &Value,
+    cancel: &AtomicBool,
     mut on_delta: F,
 ) -> Result<StreamOutcome, String>
 where
     F: FnMut(&str, &str),
 {
+    if cancel.load(Ordering::Relaxed) {
+        return Err("已取消".into());
+    }
     let url = format!("{}/chat/completions", config.base_url.trim_end_matches('/'));
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(300))
@@ -1375,6 +1383,9 @@ where
             text.chars().take(600).collect::<String>()
         ));
     }
+    if cancel.load(Ordering::Relaxed) {
+        return Err("已取消".into());
+    }
 
     let mut outcome = StreamOutcome::default();
     let mut calls: BTreeMap<usize, StreamToolCall> = BTreeMap::new();
@@ -1389,6 +1400,9 @@ where
         let Some(chunk) = chunk else {
             break;
         };
+        if cancel.load(Ordering::Relaxed) {
+            return Err("已取消".into());
+        }
         raw_body.extend_from_slice(&chunk);
         buffer.extend_from_slice(&chunk);
         while let Some(newline) = buffer.iter().position(|byte| *byte == b'\n') {
@@ -1479,6 +1493,61 @@ where
     Ok(outcome)
 }
 
+fn begin_cancel(state: &tauri::State<'_, AppState>, task_id: &str) -> Arc<AtomicBool> {
+    let flag = Arc::new(AtomicBool::new(false));
+    if let Ok(mut map) = state.cancellations.lock() {
+        map.insert(task_id.to_string(), flag.clone());
+    }
+    flag
+}
+
+fn finish_cancel(state: &tauri::State<'_, AppState>, task_id: &str, flag: &Arc<AtomicBool>) {
+    if let Ok(mut map) = state.cancellations.lock()
+        && map
+            .get(task_id)
+            .is_some_and(|current| Arc::ptr_eq(current, flag))
+    {
+        map.remove(task_id);
+    }
+}
+
+fn mark_task_cancelled(
+    state: &tauri::State<'_, AppState>,
+    task_id: &str,
+) -> Result<AgentStateView, String> {
+    let conn = lock_db(state)?;
+    let ts = now();
+    conn.execute(
+        "UPDATE tasks SET status = 'cancelled', updated_at = ?1 WHERE id = ?2",
+        params![ts, task_id],
+    )
+    .map_err(|e| e.to_string())?;
+    let _ = crate::audit::append_audit(
+        &conn,
+        Some(task_id),
+        "system",
+        "agent.cancelled",
+        None,
+        Some("cancelled"),
+        None,
+    );
+    load_agent_view(&conn, task_id)
+}
+
+async fn run_agent_task(
+    state: &tauri::State<'_, AppState>,
+    app: &tauri::AppHandle,
+    task_id: &str,
+) -> Result<AgentStateView, String> {
+    let cancel = begin_cancel(state, task_id);
+    let result = run_model_step(state, app, task_id, &cancel).await;
+    finish_cancel(state, task_id, &cancel);
+    if cancel.load(Ordering::SeqCst) && result.is_err() {
+        return mark_task_cancelled(state, task_id);
+    }
+    result
+}
+
 fn require_model_config(
     state: &tauri::State<'_, AppState>,
 ) -> Result<(ModelConfig, String), String> {
@@ -1503,8 +1572,12 @@ async fn run_model_step(
     state: &tauri::State<'_, AppState>,
     app: &tauri::AppHandle,
     task_id: &str,
+    cancel: &AtomicBool,
 ) -> Result<AgentStateView, String> {
     loop {
+        if cancel.load(Ordering::Relaxed) {
+            return Err("已取消".into());
+        }
         let (config, key) = require_model_config(state)?;
         let context = {
             let conn = lock_db(state)?;
@@ -1534,6 +1607,7 @@ async fn run_model_step(
             &key,
             &context.messages,
             &tools_json(),
+            cancel,
             |kind, delta| emit_agent_stream(app, task_id, &stream_id, kind, delta),
         )
         .await?;
@@ -1753,7 +1827,7 @@ pub async fn agent_send(
         .map_err(|e| e.to_string())?;
         id
     };
-    run_model_step(&state, &app, &task_id).await
+    run_agent_task(&state, &app, &task_id).await
 }
 
 #[tauri::command]
@@ -1915,7 +1989,82 @@ pub async fn agent_decide_tool(
         let conn = lock_db(&state)?;
         return load_agent_view(&conn, &task_id);
     }
-    run_model_step(&state, &app, &task_id).await
+    run_agent_task(&state, &app, &task_id).await
+}
+
+#[tauri::command]
+pub fn agent_cancel(state: tauri::State<'_, AppState>, task_id: String) -> Result<bool, String> {
+    let flag = state
+        .cancellations
+        .lock()
+        .map_err(|_| "取消状态已损坏".to_string())?
+        .get(&task_id)
+        .cloned();
+    let Some(flag) = flag else {
+        return Ok(false);
+    };
+    flag.store(true, Ordering::SeqCst);
+    if let Ok(conn) = state.db.lock() {
+        let _ = crate::audit::append_audit(
+            &conn,
+            Some(&task_id),
+            "user",
+            "agent.cancel",
+            None,
+            Some("requested"),
+            None,
+        );
+    }
+    Ok(true)
+}
+
+#[tauri::command]
+pub async fn agent_retry(
+    state: tauri::State<'_, AppState>,
+    app: tauri::AppHandle,
+    task_id: String,
+) -> Result<AgentStateView, String> {
+    let _ = require_model_config(&state)?;
+    {
+        let conn = lock_db(&state)?;
+        let last_user_id: Option<i64> = conn
+            .query_row(
+                "SELECT id FROM agent_messages WHERE task_id = ?1 AND role = 'user' ORDER BY id DESC LIMIT 1",
+                params![task_id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?;
+        let Some(last_user_id) = last_user_id else {
+            return Err("没有可重试的用户消息".into());
+        };
+        conn.execute(
+            "DELETE FROM agent_messages WHERE task_id = ?1 AND id > ?2",
+            params![task_id, last_user_id],
+        )
+        .map_err(|e| e.to_string())?;
+        conn.execute(
+            "DELETE FROM pending_tool_calls WHERE task_id = ?1",
+            params![task_id],
+        )
+        .map_err(|e| e.to_string())?;
+        let ts = now();
+        conn.execute(
+            "UPDATE tasks SET status = 'active', updated_at = ?1 WHERE id = ?2",
+            params![ts, task_id],
+        )
+        .map_err(|e| e.to_string())?;
+        let _ = crate::audit::append_audit(
+            &conn,
+            Some(&task_id),
+            "user",
+            "agent.retry",
+            None,
+            Some("requested"),
+            None,
+        );
+    }
+    run_agent_task(&state, &app, &task_id).await
 }
 
 #[tauri::command]
@@ -2034,12 +2183,14 @@ mod tests {
             .build()
             .unwrap();
         let mut deltas: Vec<(String, String)> = Vec::new();
+        let cancel = AtomicBool::new(false);
         let outcome = runtime
             .block_on(call_chat_completion_stream(
                 &config,
                 "test-key",
                 &[json!({"role": "user", "content": "hi"})],
                 &tools_json(),
+                &cancel,
                 |kind, delta| deltas.push((kind.to_string(), delta.to_string())),
             ))
             .unwrap();
@@ -2301,5 +2452,28 @@ mod tests {
         .unwrap();
         assert!(denied_read["error"].is_string());
         fs::remove_dir_all(&workspace).unwrap();
+    }
+
+    #[test]
+    fn cancelled_stream_returns_immediately() {
+        let config = ModelConfig {
+            base_url: "http://127.0.0.1:1/v1".into(),
+            chat_model: "test-chat".into(),
+            ..Default::default()
+        };
+        let cancel = AtomicBool::new(true);
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let outcome = runtime.block_on(call_chat_completion_stream(
+            &config,
+            "test-key",
+            &[],
+            &json!([]),
+            &cancel,
+            |_, _| {},
+        ));
+        assert_eq!(outcome.unwrap_err(), "已取消");
     }
 }

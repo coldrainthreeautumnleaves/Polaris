@@ -2,6 +2,8 @@ const APP_COMMANDS: &[&str] = &[
     "get_overview",
     "agent_send",
     "agent_decide_tool",
+    "agent_cancel",
+    "agent_retry",
     "agent_get_state",
     "list_capabilities",
     "update_capability",

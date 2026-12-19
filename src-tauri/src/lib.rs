@@ -12,13 +12,17 @@ mod terminal;
 
 use rusqlite::Connection;
 use serde::Serialize;
+use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::Mutex;
+use std::sync::atomic::AtomicBool;
 use tauri::{Manager, State};
 
 pub struct AppState {
     pub db: Mutex<Connection>,
     pub db_path: PathBuf,
+    pub cancellations: Mutex<HashMap<String, Arc<AtomicBool>>>,
 }
 
 #[derive(Debug, Serialize)]
@@ -66,6 +70,7 @@ pub fn run() {
             app.manage(AppState {
                 db: Mutex::new(conn),
                 db_path,
+                cancellations: Mutex::new(HashMap::new()),
             });
             Ok(())
         })
@@ -73,6 +78,8 @@ pub fn run() {
             get_overview,
             agent::agent_send,
             agent::agent_decide_tool,
+            agent::agent_cancel,
+            agent::agent_retry,
             agent::agent_get_state,
             capabilities::list_capabilities,
             capabilities::update_capability,
