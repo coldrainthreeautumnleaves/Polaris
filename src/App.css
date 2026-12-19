@@ -4344,3 +4344,8 @@ body {
     );
   }
 }
+
+/* The settings backdrop must dim the seamless window bar as well. */
+.window-chrome {
+  z-index: 1;
+}
