@@ -257,8 +257,45 @@ pub fn run_command_sync(request: TerminalRequest) -> Result<TerminalResult, Stri
 }
 
 #[tauri::command]
-pub fn run_terminal_command(request: TerminalRequest) -> Result<TerminalResult, String> {
-    run_command_sync(request)
+pub fn run_terminal_command(
+    state: tauri::State<'_, crate::AppState>,
+    request: TerminalRequest,
+) -> Result<TerminalResult, String> {
+    let enabled = {
+        let conn = state
+            .db
+            .lock()
+            .map_err(|_| "数据库状态已损坏（锁被污染）".to_string())?;
+        crate::capabilities::capability_enabled(&conn, "terminal.exec")?
+    };
+    if !enabled {
+        return Err("终端执行能力已在能力中心停用".into());
+    }
+    let mut detail = serde_json::json!({
+        "command": request.command.chars().take(2000).collect::<String>(),
+        "shell": request.shell.clone().unwrap_or_else(|| "powershell".into()),
+        "cwd": request.cwd.clone()
+    });
+    let result = run_command_sync(request)?;
+    detail["exitCode"] = serde_json::json!(result.exit_code);
+    detail["timedOut"] = serde_json::json!(result.timed_out);
+    detail["durationMs"] = serde_json::json!(result.duration_ms);
+    {
+        let conn = state
+            .db
+            .lock()
+            .map_err(|_| "数据库状态已损坏（锁被污染）".to_string())?;
+        crate::audit::append_audit(
+            &conn,
+            None,
+            "user",
+            "terminal.exec",
+            Some("L2"),
+            Some("allowed"),
+            Some(&detail),
+        )?;
+    }
+    Ok(result)
 }
 
 #[cfg(test)]

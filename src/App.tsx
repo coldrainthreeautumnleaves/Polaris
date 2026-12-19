@@ -50,9 +50,28 @@ type Capability = {
   name: string;
   description: string;
   kind: string;
+  source: string;
   risk: string;
   permissions: string[];
-  available: boolean;
+  inputSchema: unknown;
+  config: Record<string, unknown>;
+  enabled: boolean;
+  builtin: boolean;
+  runtimeAvailable: boolean;
+  health: string;
+  createdAt: string;
+  updatedAt: string;
+};
+
+type AuditEntry = {
+  id: number;
+  ts: string;
+  taskId: string | null;
+  actor: string;
+  action: string;
+  risk: string | null;
+  decision: string | null;
+  detail: unknown;
 };
 
 type TerminalResult = {
@@ -1041,32 +1060,285 @@ function TerminalPage({ defaultCwd }: { defaultCwd: string }) {
 function CapabilitiesPage() {
   const [items, setItems] = useState<Capability[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [name, setName] = useState("");
+  const [description, setDescription] = useState("");
+  const [risk, setRisk] = useState("L1");
+  const [permissions, setPermissions] = useState("");
+  const [configText, setConfigText] = useState("{}");
+  const [enabled, setEnabled] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [adding, setAdding] = useState(false);
+  const [newId, setNewId] = useState("");
+  const [newName, setNewName] = useState("");
+  const [newDescription, setNewDescription] = useState("");
+  const [newRisk, setNewRisk] = useState("L1");
+  const [newPermissions, setNewPermissions] = useState("");
+  const [newConfigText, setNewConfigText] = useState("{}");
+  const [newEnabled, setNewEnabled] = useState(true);
+
+  const load = useCallback(async () => {
+    try {
+      setItems(await invoke<Capability[]>("list_capabilities"));
+      setError(null);
+    } catch (err) {
+      setError(errorText(err));
+    }
+  }, []);
 
   useEffect(() => {
-    void invoke<Capability[]>("list_capabilities")
-      .then(setItems)
-      .catch((err) => setError(errorText(err)));
-  }, []);
+    void load();
+  }, [load]);
+
+  const splitPermissions = (text: string) =>
+    text
+      .split(/[,\n]/)
+      .map((value) => value.trim())
+      .filter(Boolean);
+
+  const parseConfig = (text: string): Record<string, unknown> => {
+    const parsed: unknown = JSON.parse(text);
+    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+      throw new Error("参数必须是一个 JSON 对象，例如 {\"timeoutMs\": 120000}");
+    }
+    return parsed as Record<string, unknown>;
+  };
+
+  const startEdit = (item: Capability) => {
+    setEditingId(item.id);
+    setName(item.name);
+    setDescription(item.description);
+    setRisk(item.risk);
+    setPermissions(item.permissions.join(", "));
+    setConfigText(JSON.stringify(item.config ?? {}, null, 2));
+    setEnabled(item.enabled);
+    setAdding(false);
+    setError(null);
+  };
+
+  const saveEdit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!editingId || saving) return;
+    setSaving(true);
+    setError(null);
+    try {
+      const config = parseConfig(configText);
+      await invoke<Capability>("update_capability", {
+        id: editingId,
+        patch: {
+          name,
+          description,
+          risk,
+          permissions: splitPermissions(permissions),
+          config,
+          enabled,
+        },
+      });
+      setEditingId(null);
+      await load();
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const createItem = async (event: FormEvent) => {
+    event.preventDefault();
+    if (saving) return;
+    setSaving(true);
+    setError(null);
+    try {
+      const config = parseConfig(newConfigText);
+      await invoke<Capability>("create_capability", {
+        input: {
+          id: newId,
+          name: newName,
+          description: newDescription,
+          risk: newRisk,
+          permissions: splitPermissions(newPermissions),
+          config,
+          enabled: newEnabled,
+        },
+      });
+      setAdding(false);
+      setNewId("");
+      setNewName("");
+      setNewDescription("");
+      setNewPermissions("");
+      setNewConfigText("{}");
+      await load();
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const remove = async (item: Capability) => {
+    if (!window.confirm(`删除能力条目「${item.name}」（${item.id}）？内置能力不能删除，只能停用。`)) return;
+    try {
+      await invoke("delete_capability", { id: item.id });
+      await load();
+    } catch (err) {
+      setError(errorText(err));
+    }
+  };
+
+  const healthLabel = (item: Capability): string => {
+    if (!item.enabled) return "已停用";
+    if (item.runtimeAvailable && item.health === "ok") return "运行中";
+    switch (item.health) {
+      case "unconfigured":
+        return "未配置模型";
+      case "not_wired":
+        return "仅登记 · 未接线";
+      case "no_shell":
+        return "找不到终端";
+      case "disabled":
+        return "已停用";
+      default:
+        return item.health || "未知";
+    }
+  };
+
+  const healthTone = (item: Capability): "ok" | "warn" | "neutral" => {
+    if (item.enabled && item.runtimeAvailable && item.health === "ok") return "ok";
+    if (item.enabled) return "warn";
+    return "neutral";
+  };
 
   return (
     <div className="page-stack">
       <section className="hero-card hero-card-small">
         <div>
-          <span className="eyebrow">运行时事实</span>
+          <span className="eyebrow">能力注册表 v1</span>
           <h2>能力中心</h2>
-          <p>这里只展示当前真正有后端入口的能力。未接通的能力不出现，也不写进承诺。</p>
+          <p>
+            同一份注册表驱动能力清单、工具和权限。可修改名称、风险、权限、参数与开关；新增条目只登记元数据，未接线的不会显示为运行中。
+          </p>
+        </div>
+        <div className="hero-actions">
+          <button
+            className="button"
+            type="button"
+            onClick={() => {
+              setAdding((value) => !value);
+              setEditingId(null);
+              setError(null);
+            }}
+          >
+            {adding ? "收起添加表单" : "添加能力条目"}
+          </button>
+          <button className="button button-ghost" type="button" onClick={() => void load()}>
+            刷新
+          </button>
         </div>
       </section>
       {error ? <Notice tone="error">{error}</Notice> : null}
+
+      {adding ? (
+        <section className="panel capability-editor">
+          <div className="panel-header">
+            <div>
+              <h3>添加能力条目</h3>
+              <p className="muted">只登记到能力注册表；没有对应后端实现的新条目会标明“仅登记 · 未接线”。</p>
+            </div>
+          </div>
+          <form className="form-grid" onSubmit={createItem}>
+            <label className="field">
+              <span>能力 id</span>
+              <input value={newId} onChange={(event) => setNewId(event.target.value)} placeholder="custom.example" spellCheck={false} />
+            </label>
+            <label className="field">
+              <span>名称</span>
+              <input value={newName} onChange={(event) => setNewName(event.target.value)} placeholder="能力名称" />
+            </label>
+            <label className="field span-2">
+              <span>说明</span>
+              <input value={newDescription} onChange={(event) => setNewDescription(event.target.value)} placeholder="这个能力做什么（仅登记时不会真正执行）" />
+            </label>
+            <label className="field">
+              <span>风险等级</span>
+              <select value={newRisk} onChange={(event) => setNewRisk(event.target.value)}>
+                {["L0", "L1", "L2", "L3", "L4"].map((value) => <option key={value}>{value}</option>)}
+              </select>
+            </label>
+            <label className="field">
+              <span>权限（逗号分隔）</span>
+              <input value={newPermissions} onChange={(event) => setNewPermissions(event.target.value)} placeholder="demo.read, demo.write" spellCheck={false} />
+            </label>
+            <label className="field span-2">
+              <span>参数（JSON 对象）</span>
+              <textarea className="mono" rows={3} value={newConfigText} onChange={(event) => setNewConfigText(event.target.value)} spellCheck={false} />
+            </label>
+            <label className="check-field">
+              <input type="checkbox" checked={newEnabled} onChange={(event) => setNewEnabled(event.target.checked)} />
+              启用这个条目
+            </label>
+            <div className="form-actions">
+              <button className="button button-primary" type="submit" disabled={saving || !newId.trim() || !newName.trim()}>
+                {saving ? "添加中……" : "添加"}
+              </button>
+            </div>
+          </form>
+        </section>
+      ) : null}
+
+      {editingId ? (
+        <section className="panel capability-editor">
+          <div className="panel-header">
+            <div>
+              <h3>编辑能力 · <span className="mono">{editingId}</span></h3>
+              <p className="muted">修改会立即写入注册表并记入审计。保存后工具权限和运行时参数随之生效。</p>
+            </div>
+          </div>
+          <form className="form-grid" onSubmit={saveEdit}>
+            <label className="field">
+              <span>名称</span>
+              <input value={name} onChange={(event) => setName(event.target.value)} />
+            </label>
+            <label className="field">
+              <span>风险等级</span>
+              <select value={risk} onChange={(event) => setRisk(event.target.value)}>
+                {["L0", "L1", "L2", "L3", "L4"].map((value) => <option key={value}>{value}</option>)}
+              </select>
+            </label>
+            <label className="field span-2">
+              <span>说明</span>
+              <input value={description} onChange={(event) => setDescription(event.target.value)} />
+            </label>
+            <label className="field span-2">
+              <span>权限（逗号分隔）</span>
+              <input value={permissions} onChange={(event) => setPermissions(event.target.value)} spellCheck={false} />
+            </label>
+            <label className="field span-2">
+              <span>参数（JSON 对象）</span>
+              <textarea className="mono" rows={4} value={configText} onChange={(event) => setConfigText(event.target.value)} spellCheck={false} />
+            </label>
+            <label className="check-field">
+              <input type="checkbox" checked={enabled} onChange={(event) => setEnabled(event.target.checked)} />
+              启用这个能力
+            </label>
+            <div className="form-actions">
+              <button className="button button-ghost" type="button" onClick={() => setEditingId(null)}>取消</button>
+              <button className="button button-primary" type="submit" disabled={saving}>
+                {saving ? "保存中……" : "保存能力"}
+              </button>
+            </div>
+          </form>
+        </section>
+      ) : null}
+
       <div className="capability-grid">
         {items.map((item) => (
-          <article className="capability-card" key={item.id}>
+          <article className={`capability-card ${!item.enabled ? "capability-disabled" : ""}`} key={item.id}>
             <div className="capability-head">
               <div>
-                <span className="eyebrow">{item.kind} · {item.risk}</span>
+                <span className="eyebrow">{item.kind} · {item.source} · {item.risk}</span>
                 <h3>{item.name}</h3>
               </div>
-              <Tag tone={item.available ? "ok" : "warn"}>{item.available ? "已接通" : "不可用"}</Tag>
+              <Tag tone={healthTone(item)}>{healthLabel(item)}</Tag>
             </div>
             <p>{item.description}</p>
             <div className="permission-list">
@@ -1074,7 +1346,22 @@ function CapabilitiesPage() {
                 <code key={permission}>{permission}</code>
               ))}
             </div>
-            <span className="small muted mono">{item.id}</span>
+            <div className="capability-meta">
+              <span className="small muted mono">{item.id}</span>
+              {Object.keys(item.config ?? {}).length > 0 ? (
+                <span className="small muted capability-config">
+                  {Object.entries(item.config)
+                    .map(([key, value]) => `${key}=${typeof value === "object" ? JSON.stringify(value) : String(value)}`)
+                    .join(" · ")}
+                </span>
+              ) : null}
+            </div>
+            <div className="card-actions capability-actions">
+              <button className="button button-ghost button-small" type="button" onClick={() => startEdit(item)}>编辑</button>
+              {!item.builtin ? (
+                <button className="button button-danger button-small" type="button" onClick={() => void remove(item)}>删除</button>
+              ) : null}
+            </div>
           </article>
         ))}
       </div>
@@ -1097,15 +1384,18 @@ function SettingsPage({ overview, refreshOverview }: { overview: Overview | null
   const [building, setBuilding] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [report, setReport] = useState<string | null>(null);
+  const [audit, setAudit] = useState<AuditEntry[]>([]);
 
   const loadSettings = useCallback(async () => {
     try {
-      const [config, status] = await Promise.all([
+      const [config, status, auditEntries] = await Promise.all([
         invoke<ModelConfigView>("get_model_config"),
         invoke<EmbeddingStatus>("embedding_status"),
+        invoke<AuditEntry[]>("list_audit_log", { limit: 30 }),
       ]);
       setModel(config);
       setEmbedding(status);
+      setAudit(auditEntries);
       setBaseUrl(config.baseUrl);
       setChatModel(config.chatModel);
       setEmbeddingModel(config.embeddingModel);
@@ -1325,11 +1615,45 @@ function SettingsPage({ overview, refreshOverview }: { overview: Overview | null
           <li className="done">长期记忆：新增 / 编辑 / 删除 / 搜索</li>
           <li className="done">知识库：文本导入 / 切块 / 检索</li>
           <li className="done">系统级 ConPTY 终端：PowerShell / PowerShell 7 / cmd</li>
-          <li className="done">能力注册表 v1（当前已接通能力清单）</li>
+          <li className="done">能力注册表 v1：可编辑权限 / 参数 / 开关 + 审计日志</li>
           <li className="done">向量检索：embedding 索引 + 混合检索（配置后启用）</li>
-          <li>模型对话 + Agent 工具循环</li>
-          <li>上下文预算 / compaction / 自动记忆提炼</li>
+          <li className="done">模型对话 + Agent 工具循环（逐次审批）</li>
+          <li>上下文预算 / compaction</li>
         </ul>
+      </section>
+
+      <section className="panel">
+        <div className="panel-header">
+          <div>
+            <h3>最近审计</h3>
+            <p className="muted">append-only 记录 · 工具请求 / 批准 / 结果 / 能力变更</p>
+          </div>
+          <button className="button button-ghost button-small" type="button" onClick={() => void loadSettings()}>
+            刷新
+          </button>
+        </div>
+        {audit.length === 0 ? (
+          <Empty title="还没有审计记录">执行终端命令、批准工具调用或修改能力后，这里会出现记录。</Empty>
+        ) : (
+          <div className="audit-list">
+            {audit.map((entry) => (
+              <details className="audit-row" key={entry.id}>
+                <summary>
+                  <span className="audit-main">
+                    <Tag tone={entry.decision === "denied" ? "warn" : "neutral"}>{entry.action}</Tag>
+                    <span className="small muted">
+                      {entry.actor}
+                      {entry.risk ? ` · ${entry.risk}` : ""}
+                      {entry.decision ? ` · ${entry.decision}` : ""}
+                    </span>
+                  </span>
+                  <span className="small muted">{formatDate(entry.ts)}</span>
+                </summary>
+                {entry.detail ? <pre className="audit-detail">{JSON.stringify(entry.detail, null, 2)}</pre> : null}
+              </details>
+            ))}
+          </div>
+        )}
       </section>
     </div>
   );

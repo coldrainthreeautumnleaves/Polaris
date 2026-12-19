@@ -1,4 +1,5 @@
 mod agent;
+mod audit;
 mod capabilities;
 mod db;
 mod embeddings;
@@ -58,6 +59,9 @@ pub fn run() {
             let data_dir = app.path().app_data_dir()?;
             let db_path = data_dir.join("agent.db");
             let conn = db::open_database(&db_path)?;
+            if let Err(error) = capabilities::ensure_registry(&conn) {
+                return Err(std::io::Error::other(error).into());
+            }
             app.manage(AppState {
                 db: Mutex::new(conn),
                 db_path,
@@ -70,6 +74,10 @@ pub fn run() {
             agent::agent_decide_tool,
             agent::agent_get_state,
             capabilities::list_capabilities,
+            capabilities::update_capability,
+            capabilities::create_capability,
+            capabilities::delete_capability,
+            audit::list_audit_log,
             memory::list_memories,
             memory::create_memory,
             memory::update_memory,

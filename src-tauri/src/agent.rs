@@ -410,6 +410,9 @@ fn require_model_config(
 ) -> Result<(ModelConfig, String), String> {
     let config = {
         let conn = lock_db(state)?;
+        if !crate::capabilities::capability_enabled(&conn, "model.chat")? {
+            return Err("模型对话能力已在能力中心停用，请先启用。".into());
+        }
         get_config_row(&conn)?
     };
     if config.base_url.trim().is_empty() {
@@ -461,8 +464,14 @@ async fn run_model_step(
                 |row| row.get(0),
             )
             .map_err(|e| e.to_string())?;
-        if existing_steps >= MAX_TOOL_STEPS {
-            return Err("工具调用步数超过上限（12 步），已停止本次任务。".into());
+        let max_steps = crate::capabilities::capability_config(&conn, "model.chat", "maxToolSteps")
+            .and_then(|value| value.as_u64())
+            .unwrap_or(MAX_TOOL_STEPS as u64) as i64;
+        let max_steps = max_steps.max(1);
+        if existing_steps >= max_steps {
+            return Err(format!(
+                "工具调用步数超过上限（{max_steps} 步），已停止本次任务。"
+            ));
         }
         let calls_json = Value::Array(normalized.clone()).to_string();
         conn.execute(
@@ -481,6 +490,19 @@ async fn run_model_step(
                 params![task_id, id, name, arguments, ts],
             )
             .map_err(|e| e.to_string())?;
+            crate::audit::append_audit(
+                &conn,
+                Some(task_id),
+                "model",
+                "tool.requested",
+                crate::capabilities::capability_risk(&conn, "terminal.exec").as_deref(),
+                Some("pending"),
+                Some(&json!({
+                    "callId": id,
+                    "name": name,
+                    "arguments": parse_arguments(arguments)
+                })),
+            )?;
         }
         conn.execute(
             "UPDATE tasks SET status = 'active', updated_at = ?1 WHERE id = ?2",
@@ -557,7 +579,7 @@ pub async fn agent_decide_tool(
         name: String,
         arguments: String,
     }
-    let pending: Pending = {
+    let (pending, timeout_ms, max_output_chars): (Pending, u64, usize) = {
         let conn = lock_db(&state)?;
         let row = conn
             .query_row(
@@ -575,12 +597,41 @@ pub async fn agent_decide_tool(
         let Some(pending) = row else {
             return Err("没有找到待审批的工具调用".into());
         };
+        if approve
+            && pending.name == "run_terminal"
+            && !crate::capabilities::capability_enabled(&conn, "terminal.exec")?
+        {
+            return Err("终端执行能力已在能力中心停用，请先启用。".into());
+        }
+        let timeout_ms =
+            crate::capabilities::capability_config(&conn, "terminal.exec", "timeoutMs")
+                .and_then(|value| value.as_u64())
+                .unwrap_or(120_000)
+                .clamp(1_000, 600_000);
+        let max_output_chars =
+            crate::capabilities::capability_config(&conn, "terminal.exec", "maxOutputChars")
+                .and_then(|value| value.as_u64())
+                .unwrap_or(12_000)
+                .clamp(500, 100_000) as usize;
+        crate::audit::append_audit(
+            &conn,
+            Some(&task_id),
+            "user",
+            "tool.decision",
+            crate::capabilities::capability_risk(&conn, "terminal.exec").as_deref(),
+            Some(if approve { "approved" } else { "denied" }),
+            Some(&json!({
+                "callId": call_id,
+                "name": pending.name,
+                "arguments": parse_arguments(&pending.arguments)
+            })),
+        )?;
         conn.execute(
             "DELETE FROM pending_tool_calls WHERE task_id = ?1 AND call_id = ?2",
             params![task_id, call_id],
         )
         .map_err(|e| e.to_string())?;
-        pending
+        (pending, timeout_ms, max_output_chars)
     };
 
     let tool_content = if approve {
@@ -605,14 +656,14 @@ pub async fn agent_decide_tool(
                         .get("cwd")
                         .and_then(|value| value.as_str())
                         .map(|value| value.to_string()),
-                    timeout_ms: Some(120_000),
+                    timeout_ms: Some(timeout_ms),
                 };
                 match run_command_sync(request) {
                     Ok(result) => json!({
                         "exitCode": result.exit_code,
                         "timedOut": result.timed_out,
                         "durationMs": result.duration_ms,
-                        "output": truncate_chars(&result.output, 12_000)
+                        "output": truncate_chars(&result.output, max_output_chars)
                     })
                     .to_string(),
                     Err(error) => json!({"error": error}).to_string(),
@@ -627,6 +678,19 @@ pub async fn agent_decide_tool(
 
     {
         let conn = lock_db(&state)?;
+        crate::audit::append_audit(
+            &conn,
+            Some(&task_id),
+            "system",
+            "tool.result",
+            None,
+            Some(if approve { "executed" } else { "denied" }),
+            Some(&json!({
+                "callId": call_id,
+                "name": pending.name,
+                "resultPreview": tool_content.chars().take(300).collect::<String>()
+            })),
+        )?;
         conn.execute(
             "INSERT INTO agent_messages(task_id, role, content, tool_call_id, name, created_at)
              VALUES (?1, 'tool', ?2, ?3, ?4, ?5)",

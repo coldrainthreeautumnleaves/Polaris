@@ -25,6 +25,14 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
 - **Task checkpoints** (basic): tasks and state snapshots stored in SQLite.
 - **Capability center v1**: shows only capabilities with a working backend
   entry point.
+- **Capability registry + audit**: capabilities are stored in SQLite with
+  id/name/description/kind/source/risk/permissions/input schema/config/enabled/
+  runtime health. The Capability Center can edit permissions, config JSON
+  (as an object) and the enabled switch, register custom entries (clearly
+  marked “仅登记 · 未接线” until a backend exists), and disable/enable the
+  terminal or model chat capability. Terminal runs, model tool requests,
+  approve/deny decisions, tool results and capability edits append to the
+  `audit_log`; recent entries are shown in Settings.
 - **Vector retrieval (v1.0 main feature)**: save an OpenAI-compatible Base URL,
   chat model, embedding model, and API key in Settings; the key is stored in
   Windows Credential Manager (never returned to the frontend). “重建向量索引”
