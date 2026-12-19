@@ -151,6 +151,20 @@ async function open(mocks) {
     window.__TAURI_INTERNALS__ = {
       metadata: { currentWindow: { label: "main" } },
       invoke: async (cmd, args = {}) => {
+        if (cmd === "save_model_config") {
+          const input = args.input ?? {};
+          const current = mockData.get_model_config ?? {};
+          mockData.get_model_config = {
+            ...current,
+            baseUrl: input.baseUrl,
+            embeddingBaseUrl: input.embeddingBaseUrl,
+            chatModel: input.chatModel,
+            embeddingModel: input.embeddingModel,
+            hasApiKey: Boolean(current.hasApiKey || input.apiKey),
+            hasEmbeddingApiKey: Boolean(current.hasEmbeddingApiKey || input.embeddingApiKey),
+          };
+          return mockData.get_model_config;
+        }
         if (cmd === "list_tasks" && Array.isArray(mockData.list_tasks) && mockData.list_tasks.length === 0 && mockData.agent_get_state) {
           return [];
         }
@@ -251,6 +265,53 @@ async function open(mocks) {
   await page.waitForTimeout(300);
   await page.screenshot({ path: path.join(outDir, "ui-05-chat-memory-approval.png") });
   console.log("chat-memory-approval errors:", errors);
+  await browser.close();
+}
+
+// 4) Save the provider while chat is already mounted; model readiness must refresh.
+{
+  const mocks = makeMocks();
+  mocks.get_model_config = {
+    ...mocks.get_model_config,
+    baseUrl: "",
+    embeddingBaseUrl: "",
+    chatModel: "",
+    embeddingModel: "",
+    hasApiKey: false,
+    hasEmbeddingApiKey: false,
+  };
+  mocks.embedding_status = {
+    ...mocks.embedding_status,
+    configured: false,
+    hasApiKey: false,
+    embeddingModel: "",
+  };
+  const { browser, page, errors } = await open(mocks);
+  await page.waitForTimeout(250);
+  const beforeNotice = await page.locator(".chat-main > .notice").count();
+  await page.locator(".sidebar-settings-button").click();
+  const chatBlock = page.locator(".api-config-block").nth(0);
+  await chatBlock.locator("input").nth(0).fill("http://127.0.0.1:3425/v1");
+  await chatBlock.locator("input").nth(1).fill("test-chat");
+  await chatBlock.locator("input").nth(2).fill("sk-test");
+  await page.getByRole("button", { name: /保存服务商配置/ }).click();
+  await page.waitForTimeout(200);
+  await page.locator(".settings-close-button").click();
+  await page.waitForTimeout(300);
+  const afterNotice = await page.locator(".chat-main > .notice").count();
+  await page.locator(".suggestion").first().click();
+  const sendEnabled = await page.getByRole("button", { name: "发送" }).isEnabled();
+  console.log(
+    "provider-saved notice:",
+    beforeNotice,
+    "->",
+    afterNotice,
+    "sendEnabled:",
+    sendEnabled,
+    "errors:",
+    errors,
+  );
+  await page.screenshot({ path: path.join(outDir, "ui-06-chat-provider-saved.png") });
   await browser.close();
 }
 

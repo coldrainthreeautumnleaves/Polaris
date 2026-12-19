@@ -268,9 +268,11 @@ function prettyToolContent(value: string): string {
 function ChatPage({
   onOpenSettings,
   refreshOverview,
+  settingsEpoch,
 }: {
   onOpenSettings: (tab?: SettingsTab) => void;
   refreshOverview: () => Promise<void>;
+  settingsEpoch: number;
 }) {
   const [view, setView] = useState<AgentView | null>(null);
   const [draft, setDraft] = useState("");
@@ -293,16 +295,6 @@ function ChatPage({
     let alive = true;
     void (async () => {
       try {
-        const config = await invoke<ModelConfigView>("get_model_config");
-        if (alive) {
-          setModelReady(
-            config.hasApiKey && config.baseUrl.trim().length > 0 && config.chatModel.trim().length > 0,
-          );
-        }
-      } catch {
-        if (alive) setModelReady(false);
-      }
-      try {
         const list = await invoke<TaskSummary[]>("list_tasks", { limit: 30 });
         if (!alive) return;
         setTasks(list);
@@ -319,6 +311,27 @@ function ChatPage({
       alive = false;
     };
   }, []);
+
+  useEffect(() => {
+    let alive = true;
+    void invoke<ModelConfigView>("get_model_config")
+      .then((config) => {
+        if (alive) {
+          setModelReady(
+            config.hasApiKey && config.baseUrl.trim().length > 0 && config.chatModel.trim().length > 0,
+          );
+        }
+      })
+      .catch(() => {
+        if (alive) setModelReady(false);
+      });
+    if (settingsEpoch > 0) {
+      void refreshTasks();
+    }
+    return () => {
+      alive = false;
+    };
+  }, [settingsEpoch, refreshTasks]);
 
   const pendingCount = view?.pending.length ?? 0;
 
@@ -2255,6 +2268,7 @@ function WindowChrome() {
 export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("provider");
+  const [settingsEpoch, setSettingsEpoch] = useState(0);
   const [overview, setOverview] = useState<Overview | null>(null);
   const [bootError, setBootError] = useState<string | null>(null);
 
@@ -2272,7 +2286,10 @@ export default function App() {
     void refreshOverview();
   }, [refreshOverview]);
 
-  const closeSettings = useCallback(() => setSettingsOpen(false), []);
+  const closeSettings = useCallback(() => {
+    setSettingsOpen(false);
+    setSettingsEpoch((value) => value + 1);
+  }, []);
 
   const openSettings = (tab?: SettingsTab) => {
     if (tab) setSettingsTab(tab);
@@ -2291,7 +2308,11 @@ export default function App() {
       ) : null}
 
       <main className="app-main">
-        <ChatPage onOpenSettings={openSettings} refreshOverview={refreshOverview} />
+        <ChatPage
+          onOpenSettings={openSettings}
+          refreshOverview={refreshOverview}
+          settingsEpoch={settingsEpoch}
+        />
       </main>
 
       {settingsOpen ? (
