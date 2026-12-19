@@ -490,22 +490,47 @@ function ChatPage({
 
             {view?.pending.map((call) => {
               const args = (call.arguments ?? {}) as Record<string, unknown>;
+              const isTerminal = call.name === "run_terminal";
+              const isMemory = call.name === "remember_memory";
               const command = typeof args.command === "string" ? args.command : "";
               const shell = typeof args.shell === "string" ? args.shell : "powershell";
               const cwd = typeof args.cwd === "string" ? args.cwd : "";
+              const memoryContent = typeof args.content === "string" ? args.content : "";
+              const memoryKind = typeof args.kind === "string" ? args.kind : "fact";
+              const memoryScope = typeof args.scope === "string" ? args.scope : "global";
+              const approvalSummary = isTerminal
+                ? "模型请求通过系统级终端执行以下命令。它不会自动运行，需要你确认。"
+                : isMemory
+                  ? "模型请求把下面这条内容写入长期记忆。请确认内容准确，且不含密码、密钥等敏感信息。"
+                  : `模型请求调用工具 ${call.name}。请确认参数后决定是否允许。`;
               return (
                 <article className="approval-card" key={call.callId}>
                   <div className="approval-head">
                     <Tag tone="warn">等待批准</Tag>
                     <strong>{call.name}</strong>
                   </div>
-                  <p className="approval-text">
-                    模型请求通过系统级终端执行以下命令。它不会自动运行，需要你确认。
-                  </p>
-                  {command ? <pre className="approval-command">{command}</pre> : null}
+                  <p className="approval-text">{approvalSummary}</p>
+                  {isTerminal ? (
+                    command ? <pre className="approval-command">{command}</pre> : null
+                  ) : isMemory ? (
+                    memoryContent ? <pre className="approval-command">{memoryContent}</pre> : null
+                  ) : (
+                    <pre className="approval-command">{prettyToolContent(JSON.stringify(args))}</pre>
+                  )}
                   <div className="approval-meta">
-                    <Tag>{shell}</Tag>
-                    {cwd ? <span className="small muted mono">{cwd}</span> : null}
+                    {isTerminal ? (
+                      <>
+                        <Tag>{shell}</Tag>
+                        {cwd ? <span className="small muted mono">{cwd}</span> : null}
+                      </>
+                    ) : isMemory ? (
+                      <>
+                        <Tag tone="accent">{KIND_LABEL[memoryKind] ?? memoryKind}</Tag>
+                        <Tag>{memoryScope}</Tag>
+                      </>
+                    ) : (
+                      <Tag>{call.name}</Tag>
+                    )}
                   </div>
                   <details className="approval-detail">
                     <summary>完整参数</summary>

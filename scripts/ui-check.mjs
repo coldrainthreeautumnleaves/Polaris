@@ -206,4 +206,45 @@ async function open(mocks) {
   await browser.close();
 }
 
+// 3) A memory write pending approval.
+{
+  const taskId = "22222222-2222-4222-8222-222222222222";
+  const agentView = {
+    taskId,
+    status: "awaiting_approval",
+    messages: [
+      { id: 1, role: "user", content: "帮我记住：周报每周五下午提交。", toolCalls: [], toolCallId: null, name: null, createdAt: now },
+      {
+        id: 2,
+        role: "assistant",
+        content: "",
+        toolCalls: [{ id: "call_2", name: "remember_memory", arguments: { content: "周报每周五下午提交。", kind: "fact", scope: "work" } }],
+        toolCallId: null,
+        name: null,
+        createdAt: now,
+      },
+    ],
+    pending: [
+      {
+        callId: "call_2",
+        name: "remember_memory",
+        arguments: { content: "周报每周五下午提交。", kind: "fact", scope: "work", importance: 0.7 },
+        createdAt: now,
+      },
+    ],
+    memoryReferences: [],
+    knowledgeReferences: [],
+  };
+  const { browser, page, errors } = await open(
+    makeMocks({
+      list_tasks: [{ id: taskId, title: "帮我记住：周报每周五下午提交", status: "active", workingDir: null, createdAt: now, updatedAt: now }],
+      agent_get_state: agentView,
+    }),
+  );
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: path.join(outDir, "ui-05-chat-memory-approval.png") });
+  console.log("chat-memory-approval errors:", errors);
+  await browser.close();
+}
+
 console.log("done");

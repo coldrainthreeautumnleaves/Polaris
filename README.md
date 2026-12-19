@@ -61,6 +61,12 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
   Message/assistant tool-call/tool-result history is persisted in SQLite; recent
   long-term memories and knowledge hits are injected as clearly-labelled
   reference data. A 12-step tool limit prevents runaway loops.
+- **Memory & knowledge tools for the agent**: `remember_memory` writes a
+  long-term memory only after explicit user approval (web UI shows the content,
+  kind and scope); read-only `search_memory` and `search_knowledge` run
+  automatically inside the bounded tool loop and feed results back to the
+  model. `run_terminal` still pauses for approval. Unknown/disabled
+  capabilities return an error tool result instead of executing.
 - **Context citations + compaction baseline**:
   injected memory references carry `id / kind / scope / source / updated_at /
   importance / confidence`; the chat shows “本轮参考资料” with the memory ids
