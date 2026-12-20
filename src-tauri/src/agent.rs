@@ -245,7 +245,7 @@ fn last_user_message(conn: &Connection, task_id: &str) -> Result<String, String>
 
 fn build_system_prompt(conn: &Connection, query: &str) -> String {
     let mut prompt = String::from(
-        "你是 Polaris Agent（北极星）的本地 Agent（v1.0 开发中），在用户的 Windows 电脑上工作。\n\
+        "你是 Polaris（北极星）的本地 Agent（v1.0 开发中），在用户的 Windows 电脑上工作。\n\
          可用工具：\n\
          - run_terminal：通过系统级 ConPTY 执行 PowerShell / cmd 命令（需用户批准）。\n\
          - remember_memory：用户明确要求长期记住某件事时，写入长期记忆（需用户批准）。\n\
@@ -3524,7 +3524,7 @@ mod tests {
         let messages = vec![
             json!({
                 "role": "system",
-                "content": "你是 Polaris Agent 的回归测试助手。用户要求调用工具时必须实际调用，不要直接回答。"
+                "content": "你是 Polaris 的回归测试助手。用户要求调用工具时必须实际调用，不要直接回答。"
             }),
             json!({
                 "role": "user",

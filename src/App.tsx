@@ -680,7 +680,7 @@ function ChatPage({
             <Sparkles size={18} strokeWidth={2} />
           </span>
           <div>
-            <strong>Polaris Agent</strong>
+            <strong>Polaris</strong>
             <small>北极星 · v1.0 本地优先</small>
           </div>
         </div>
@@ -2771,7 +2771,7 @@ function WindowChrome() {
   };
 
   return (
-    <header className="window-chrome" data-tauri-drag-region aria-label="Polaris Agent 窗口标题栏">
+    <header className="window-chrome" data-tauri-drag-region aria-label="Polaris 窗口标题栏">
       <div className="window-chrome-drag" data-tauri-drag-region />
       <div className="window-controls">
         <button

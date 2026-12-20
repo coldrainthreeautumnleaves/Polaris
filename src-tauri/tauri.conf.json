@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Polaris Agent",
+  "productName": "Polaris",
   "version": "0.1.0",
   "identifier": "com.desktopagent.platform",
   "build": {
@@ -12,7 +12,7 @@
   "app": {
     "windows": [
       {
-        "title": "Polaris Agent",
+        "title": "Polaris",
         "width": 1280,
         "height": 820,
         "minWidth": 960,

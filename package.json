@@ -1,6 +1,6 @@
 {
   "name": "desktop-agent-platform",
-  "description": "Polaris Agent（北极星）— v1.0 开发中",
+  "description": "Polaris（北极星）— v1.0 开发中",
   "private": true,
   "version": "0.1.0",
   "type": "module",
