@@ -14,6 +14,7 @@
 > `0.1.12` 做了无障碍一轮：视觉层中性小字/图标颜色提升到 AA（自动 Playwright 对比度审计在聊天 + 7 个设置标签均为 0 失败），焦点描边改实色 accent；移除 `body min-width: 960px` 后 640×410 CSS 视口（1280×820 窗口的 200% 缩放等价）在聊天与全部设置标签无横向溢出，弹窗在视口内。Narrator 冒烟、目标尺寸全量审计、i18n 仍待做。
 > `0.1.13` 补上运行可观测性第一版：schema 6 的 `agent_runs` 记录每次模型运行的 trace id、模型、起止时间、状态、消息数、工具名、估算 token 与脱敏错误摘要；设置 → 数据与审计 → 运行诊断可查看并导出 `polaris/diagnostics-v1` JSON（不含消息正文、工具参数、API 密钥或审计明细）。真实 token billing 仍未接入；审计日志导出仍未做。
 > `0.1.14` 补上审计日志导出：设置 → 数据与审计 → 最近审计 → “导出审计”按 id 升序写出全部 append-only 审计，格式 `polaris/audit-export-v1`；detail 字符串若命中疑似凭据检测器则替换为脱敏标记并报告条数；导出后再追加 `audit.export` 事件。真实计费 usage 仍未接入；i18n 未动。
+> `0.1.15` 把前端用户文案外置：`src/App.tsx` 的 365 条字符串 / 模板 / JSX 文本改为 `t(key, params)`，`zhCN` 字典在 `src/i18n.ts`；新增 `pnpm i18n:check`（AST 检查 0 条硬编码中文文案，注释除外）。仅 zh-CN 字典；Rust 侧 agent prompt 与工具错误字符串仍未外置。
 
 ## 一、结论
 
@@ -29,7 +30,7 @@ v1.0 的“记忆与知识库”主链已经跑通：长期记忆、知识库、
 | P1（0.1.9 取消 / 0.1.10 后台任务已修） | 命令执行不能从 UI 即时取消；也没有后台任务 | 终端只支持超时；计划中的“取消、后台任务”不完整；两项均已补上；后台任务为当前会话内存态，不跨重启 |
 | P1（0.1.8 已修） | `write_file` 直接覆盖，无备份、无撤销；不是回收站 / 隔离 | 计划要求危险操作可撤销、文件操作保留原路径与备份；目前只有审批，没有失败后的恢复手段 |
 | P1 | 长期记忆的 `expires_at`、`superseded` 只有字段，没有写入入口、过期过滤和替代链 UI | v1.0 的“过期 / 被替代”仅停在 schema；`04` 的小版本池也列了冲突 / 过期 / 合并，可与下一项一起排期 |
-| P1 | i18n 未外置：`App.tsx` 约 338 行含硬编码中文，`agent.rs` 约 208 行 | 计划明确 v1.0 起 zh-CN 字符串外置；当前换语言/提取文案困难 |
+| P1（0.1.15 前端已外置；Rust 侧仍缺） | i18n 未外置：`App.tsx` 曾约 338 行含硬编码中文，`agent.rs` 约 208 行 | 计划明确 v1.0 起 zh-CN 字符串外置；0.1.15 起 `App.tsx` 0 条硬编码中文文案（365 条在 `src/i18n.ts`），但只有 zh-CN 字典，`agent.rs` 的 prompt / 工具错误仍未外置 |
 | P1（0.1.12 已修对比度 / 640×410 重排；Narrator 等仍待做） | WCAG 2.2 AA 未达标：对比度粗算见下；`body { min-width: 960px }` 阻止窄屏 reflow | 计划把全键盘、对比度、200% 缩放、减少动画列为验收目标；当前只有焦点陷阱、状态 role 和减少动画 |
 | P1（0.1.13 运行 trace + 估算 token + 脱敏诊断包；0.1.14 审计日志导出已补；真实计费 usage 仍缺） | 无 trace id / 真实 token usage 落库 / 脱敏诊断包；审计日志没有导出入口 | `02 §4.10` 要求可观测性；目前只能看最近审计，不能导出或按任务汇总用量 |
 | P1 | 无模型调用自动重试退避 / 429 睡眠 | 计划要求限流与重试退避；目前只有手动“重试”按钮和工具不支持降级 |
@@ -48,7 +49,7 @@ v1.0 的“记忆与知识库”主链已经跑通：长期记忆、知识库、
 - 终端（0.1.9 取消，0.1.10 后台任务，0.1.11 路径白名单）：`run_command_cancellable` 每 25 ms 检查取消标志并杀进程树；`run_terminal_command` 用独立 `runId` 注册取消句柄，`cancel_terminal_command` 设置标志；聊天中 `agent_decide_tool` 为已批准终端命令临时注册任务取消标志，取消后 `mark_task_cancelled`。`run_terminal_command_background` 通过 `spawn_background_command` 在 worker 线程运行，`list_background_terminal_tasks` 返回内存快照，`cancel_background_terminal_task` 设置同一取消标志，`clear_finished_background_terminal_tasks` 清理已结束任务；任务不跨重启持久化。`extract_windows_absolute_paths` + `has_parent_path_traversal` + `terminal_command_outside_paths` 在模型请求与批准执行前检查工作区外字面量路径与上级路径；`allowedPaths` 为额外白名单。
 - 记忆生命周期：`memories.expires_at` / `supersedes_id` 列存在，但 `MemoryInput` / `MemoryPatch` 不写这两个字段，检索仅按 `status='active'`。
 - 无障碍（0.1.12 已修第一轮）：已移除 `body min-width: 960px` 的约束（visual-refresh 的 `min-width: 0` 覆盖）；`src/visual-refresh.css` 低对比中性色统一 `#666b78` 并覆盖遗留元素；自动对比度审计与 640×410 reflow 通过。Narrator / 200% 实机缩放 / 目标尺寸全量复核未做。
-- 字符串：`src/App.tsx` 与 `src-tauri/src/agent.rs` 直接含中文，仓库无 i18n / locale 资源。
+- 字符串（0.1.15 已补前端）：`src/App.tsx` 用户可见中文 365 条外置进 `src/i18n.ts`（`zhCN` + `t(key, params)`，`pnpm i18n:check` AST 验证 0 条硬编码），`index.html` lang 为 `zh-CN`。只有单一语言；`src-tauri/src/agent.rs` 的 prompt / 工具错误文案仍直接含中文，未抽到 Rust 资源。
 - 运行诊断（0.1.13 已补第一版）：`agent_runs` 表记录 trace / 模型 / 时间 / 状态 / 消息数 / 工具名 / 估算 token / 脱敏错误；`export_diagnostics` 写到 exports 下 `diagnostics-*.json`，有审计事件。token 是字符估算，不是服务商返回的计费 usage；审计日志本身还没有导出入口。
 - 审计导出（0.1.14 已补）：`export_audit_log` 把全部审计按 id 升序写入 `exports/audit-*.json`（`polaris/audit-export-v1`）；detail 字符串命中现有疑似凭据检测则整值替换为脱敏标记并统计 `redactedEntries`；导出后追加 `audit.export`。脱敏是启发式，不是可靠 DLP。
 
@@ -116,7 +117,7 @@ v1.0 的“记忆与知识库”主链已经跑通：长期记忆、知识库、
 
 观察：竞品继续把“多模型 / MCP / Skill / 知识库 / 记忆 / 用量管理”做成标准配置；Polaris Agent 还缺的是**把已有特色做扎实**——能力注册表真正驱动权限、可追溯的上下文与用量、稳健的本地执行安全与无障碍——而不是继续加新模块。
 
-## 四、后续优先级（更新到 0.1.14）
+## 四、后续优先级（更新到 0.1.15）
 
 0.1.6 已完成：向量召回按当前 `embedding_model` 过滤、旧向量状态提示、最小 CSP 与真实 WebView 验证。  
 0.1.7 已完成：能力权限门禁 + 风险等级驱动审批。
@@ -127,8 +128,9 @@ v1.0 的“记忆与知识库”主链已经跑通：长期记忆、知识库、
 0.1.12 已完成：中性文字/图标对比度修复、solid focus accent、640×410 窄视口重排检查；i18n 未动。
 0.1.13 已完成：`agent_runs` 运行 trace、估算 token、工具清单、脱敏错误摘要、诊断包导出。
 0.1.14 已完成：审计日志导出、疑似凭据详情脱敏、导出条数/脱敏计数。
+0.1.15 已完成：前端 365 条文案外置到 zh-CN 字典、`i18n:check` AST 门禁、`ui:check` 全量通过。
 
-1. **下一项（P1）**：i18n 外置、Narrator / 目标尺寸复核、真实 UI 全链 E2E、`cargo audit` / SBOM。
+1. **下一项（P1）**：Rust 侧 agent prompt / 工具错误文案外置、Narrator / 目标尺寸复核、真实 UI 全链 E2E、`cargo audit` / SBOM。
 2. **再补 P1**：提升浅灰文字对比度到 AA，补 200% 缩放与目标尺寸检查；拆出 i18n 资源；增 trace / usage 记录与审计导出；补自动重试退避。
 3. **真实 E2E**：用现有服务商做一次完整“记住 → 新会话召回 → 来源展示 → 修改/删除 → 不再召回 → 重启恢复”的 Tauri UI 实测，并把结果写入验收文档。
 4. **v2.0 暂不提前开工**：MCP / Skill 相关资料已收集；等 v1.0 的 P0 清完、用户确认后再进入外部能力接入。

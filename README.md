@@ -121,7 +121,7 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
   downloads and installs with the Windows `passive` mode. The password-protected
   private signing key and its password are stored by the user in the GitHub
   Actions repository secrets `TAURI_SIGNING_PRIVATE_KEY` and
-  `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`; the public v0.1.14 release contains the
+  `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`; the public v0.1.15 release contains the
   installer, its `.sig`, and `latest.json`. Verified end-to-end on 2026-12-20:
   a 0.1.0 install updated through 0.1.1 to 0.1.2 via the real UI; later
   versions were installed from their signed NSIS builds.
@@ -243,6 +243,13 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
   accent color, and the removed `body min-width: 960px` lets a 640×410 CSS
   viewport — equivalent to 200% zoom on the 1280×820 window — reflow without
   horizontal page overflow in chat or any settings tab.
+- **zh-CN string catalog (v1.0)**: all user-facing frontend strings in
+  `src/App.tsx` are externalized to the `zhCN` message catalog in
+  `src/i18n.ts` (365 messages; `t(key, params)` with `{p0}` placeholders).
+  `pnpm i18n:check` parses `App.tsx` with the TypeScript AST and fails if any
+  string literal, template literal or JSX text still contains CJK outside
+  comments. Only the zh-CN catalog is shipped for now; Rust-side provider
+  prompts and tool error messages are still zh-CN literals.
 - **Frameless window chrome**: the Tauri window runs with
   `decorations: false`; the app draws its own slim title bar (drag region via
   `data-tauri-drag-region`) with self-drawn **minimize / maximize-restore /
