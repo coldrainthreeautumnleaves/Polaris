@@ -122,6 +122,9 @@ function makeMocks(overrides = {}) {
       memoryEmbedded: memories.length,
       chunkTotal: 1,
       chunkEmbedded: 1,
+      indexStale: false,
+      staleMemoryEmbeddings: 0,
+      staleChunkEmbeddings: 0,
     },
     list_audit_log: [],
     list_backups: [
@@ -445,6 +448,9 @@ async function open(mocks) {
     configured: false,
     hasApiKey: false,
     embeddingModel: "",
+    indexStale: false,
+    staleMemoryEmbeddings: 0,
+    staleChunkEmbeddings: 0,
   };
   const { browser, page, errors } = await open(mocks);
   await page.waitForTimeout(250);
@@ -885,6 +891,34 @@ async function open(mocks) {
     remaining.includes("保留对话") && !remaining.includes("待删除对话"),
     "welcome:",
     welcome,
+    "errors:",
+    errors,
+  );
+  await browser.close();
+}
+
+// 15) A changed embedding model marks the old index as stale.
+{
+  const mocks = makeMocks();
+  mocks.embedding_status = {
+    ...mocks.embedding_status,
+    indexStale: true,
+    memoryEmbedded: 0,
+    chunkEmbedded: 0,
+    staleMemoryEmbeddings: 1,
+    staleChunkEmbeddings: 1,
+  };
+  const { browser, page, errors } = await open(mocks);
+  await page.waitForTimeout(250);
+  await page.locator(".sidebar-settings-button").click();
+  await page.waitForTimeout(250);
+  const panelText = (await page.locator(".settings-content").innerText()).replace(/\s+/g, " ");
+  const rebuildButton = page.getByRole("button", { name: "重建向量索引" });
+  console.log(
+    "embedding-stale:",
+    panelText.includes("旧 embedding 模型向量"),
+    "rebuildEnabled:",
+    await rebuildButton.isEnabled(),
     "errors:",
     errors,
   );

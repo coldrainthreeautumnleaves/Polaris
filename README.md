@@ -56,6 +56,9 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
 - **Tauri command allowlist**: `build.rs` declares `AppManifest::commands` for
   every application command, and the main-window capability lists only the
   generated `allow-*` permissions it needs (verified in sync with the handler).
+  The WebView also runs under a minimal Content Security Policy (`default-src
+  'self'`, `script-src 'self'`, `connect-src 'self' ipc: http://ipc.localhost`)
+  instead of the previous `csp: null`.
 - **Backup & restore**: Settings → 数据与审计 → 备份与恢复. “立即备份” uses
   SQLite's online backup API to write an independent `agent-*.db` under the app
   data `backups/` folder; “恢复此备份” validates integrity and core tables,
@@ -69,9 +72,11 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
   separately from the chat API: its own Base URL, embedding service identifier
   (`model`) and API key. Both API keys are stored separately in Windows
   Credential Manager (never returned to the frontend). “重建向量索引” embeds
-  memories and knowledge chunks; memory/knowledge search merges keyword hits
-  with cosine-ranked vector hits. Without embedding config, keyword search
-  remains the fallback.
+   memories and knowledge chunks; memory/knowledge search merges keyword hits
+   with cosine-ranked vector hits. Without embedding config, keyword search
+   remains the fallback. Vector hits are filtered to the current embedding
+   `model` and dimension; if the configured model changes, old vectors are
+   excluded and the index panel shows “索引需要重建” until “重建向量索引” is run.
 - **Signed auto-update**: Settings → 数据与审计 → 应用更新. The UI calls the
   Tauri Updater plugin against
   `https://github.com/coldrainthreeautumnleaves/Polaris/releases/latest/download/latest.json`,

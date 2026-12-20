@@ -18,6 +18,9 @@ pub struct EmbeddingStatus {
     pub memory_embedded: i64,
     pub chunk_total: i64,
     pub chunk_embedded: i64,
+    pub index_stale: bool,
+    pub stale_memory_embeddings: i64,
+    pub stale_chunk_embeddings: i64,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -154,7 +157,10 @@ async fn call_embeddings(
         .collect()
 }
 
-async fn query_embedding(state: &tauri::State<'_, AppState>, query: &str) -> Option<Vec<f32>> {
+async fn query_embedding(
+    state: &tauri::State<'_, AppState>,
+    query: &str,
+) -> Option<(String, Vec<f32>)> {
     let config = {
         let conn = lock_db(state).ok()?;
         get_config_row(&conn).ok()?
@@ -172,10 +178,12 @@ async fn query_embedding(state: &tauri::State<'_, AppState>, query: &str) -> Opt
     .await
     .ok()
     .and_then(|mut vectors| vectors.pop())
+    .map(|vector| (config.embedding_model, vector))
 }
 
 pub fn vector_memory_hits(
     conn: &Connection,
+    model: &str,
     query: &[f32],
     limit: i64,
 ) -> Result<Vec<Memory>, String> {
@@ -183,11 +191,11 @@ pub fn vector_memory_hits(
         .prepare(
             "SELECT e.memory_id, e.vector FROM memory_embeddings e
              JOIN memories m ON m.id = e.memory_id
-             WHERE m.status = 'active'",
+             WHERE m.status = 'active' AND e.model = ?1 AND e.dim = ?2",
         )
         .map_err(|e| e.to_string())?;
     let rows = stmt
-        .query_map([], |row| {
+        .query_map(params![model, query.len() as i64], |row| {
             Ok((row.get::<_, String>(0)?, row.get::<_, Vec<u8>>(1)?))
         })
         .map_err(|e| e.to_string())?;
@@ -230,14 +238,15 @@ fn get_knowledge_hit(conn: &Connection, chunk_id: &str) -> Result<Option<Knowled
 
 pub fn vector_knowledge_hits(
     conn: &Connection,
+    model: &str,
     query: &[f32],
     limit: i64,
 ) -> Result<Vec<KnowledgeHit>, String> {
     let mut stmt = conn
-        .prepare("SELECT chunk_id, vector FROM doc_chunk_embeddings")
+        .prepare("SELECT chunk_id, vector FROM doc_chunk_embeddings WHERE model = ?1 AND dim = ?2")
         .map_err(|e| e.to_string())?;
     let rows = stmt
-        .query_map([], |row| {
+        .query_map(params![model, query.len() as i64], |row| {
             Ok((row.get::<_, String>(0)?, row.get::<_, Vec<u8>>(1)?))
         })
         .map_err(|e| e.to_string())?;
@@ -296,10 +305,39 @@ pub fn embedding_status(state: tauri::State<'_, AppState>) -> Result<EmbeddingSt
     let conn = lock_db(&state)?;
     let config = get_config_row(&conn)?;
     let key = get_embedding_api_key();
+    let has_embedding_model = !config.embedding_model.trim().is_empty();
     let count = |sql: &str| -> Result<i64, String> {
         conn.query_row(sql, [], |row| row.get(0))
             .map_err(|e| e.to_string())
     };
+    let memory_embedded = conn
+        .query_row(
+            "SELECT count(*) FROM memory_embeddings e JOIN memories m ON m.id = e.memory_id WHERE m.status = 'active' AND e.model = ?1",
+            params![&config.embedding_model],
+            |row| row.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    let chunk_embedded = conn
+        .query_row(
+            "SELECT count(*) FROM doc_chunk_embeddings WHERE model = ?1",
+            params![&config.embedding_model],
+            |row| row.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    let stale_memory_embeddings = conn
+        .query_row(
+            "SELECT count(*) FROM memory_embeddings e JOIN memories m ON m.id = e.memory_id WHERE m.status = 'active' AND e.model <> ?1",
+            params![&config.embedding_model],
+            |row| row.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    let stale_chunk_embeddings = conn
+        .query_row(
+            "SELECT count(*) FROM doc_chunk_embeddings WHERE model <> ?1",
+            params![&config.embedding_model],
+            |row| row.get(0),
+        )
+        .map_err(|e| e.to_string())?;
     Ok(EmbeddingStatus {
         configured: !config.embedding_base_url.trim().is_empty()
             && !config.embedding_model.trim().is_empty()
@@ -307,11 +345,13 @@ pub fn embedding_status(state: tauri::State<'_, AppState>) -> Result<EmbeddingSt
         embedding_model: config.embedding_model,
         has_api_key: key.is_some(),
         memory_total: count("SELECT count(*) FROM memories WHERE status = 'active'")?,
-        memory_embedded: count(
-            "SELECT count(*) FROM memory_embeddings e JOIN memories m ON m.id = e.memory_id WHERE m.status = 'active'",
-        )?,
+        memory_embedded,
         chunk_total: count("SELECT count(*) FROM doc_chunks")?,
-        chunk_embedded: count("SELECT count(*) FROM doc_chunk_embeddings")?,
+        chunk_embedded,
+        index_stale: has_embedding_model
+            && (stale_memory_embeddings > 0 || stale_chunk_embeddings > 0),
+        stale_memory_embeddings,
+        stale_chunk_embeddings,
     })
 }
 
@@ -457,9 +497,9 @@ pub async fn search_memories(
         search_memory_rows(&conn, &query, limit as i64)?
     };
     let plus = match query_embedding(&state, &query).await {
-        Some(query_vec) => {
+        Some((model, query_vec)) => {
             let conn = lock_db(&state)?;
-            vector_memory_hits(&conn, &query_vec, limit as i64)?
+            vector_memory_hits(&conn, &model, &query_vec, limit as i64)?
         }
         None => Vec::new(),
     };
@@ -478,9 +518,9 @@ pub async fn search_knowledge(
         search_knowledge_rows(&conn, &query, limit as i64)?
     };
     let plus = match query_embedding(&state, &query).await {
-        Some(query_vec) => {
+        Some((model, query_vec)) => {
             let conn = lock_db(&state)?;
-            vector_knowledge_hits(&conn, &query_vec, limit as i64)?
+            vector_knowledge_hits(&conn, &model, &query_vec, limit as i64)?
         }
         None => Vec::new(),
     };
@@ -541,12 +581,18 @@ mod tests {
         )
         .unwrap();
         conn.execute(
-            "INSERT INTO memory_embeddings(memory_id, model, dim, vector, created_at) VALUES (?1, 'm', 2, ?2, ?3)",
+            "INSERT INTO memory_embeddings(memory_id, model, dim, vector, created_at) VALUES (?1, 'legacy-model', 2, ?2, ?3)",
             params![beta.id, encode_vector(&[0.0f32, 1.0]), ts],
         )
         .unwrap();
-        let hits = vector_memory_hits(&conn, &[1.0f32, 0.0], 10).unwrap();
-        assert_eq!(hits.len(), 2);
+        let hits = vector_memory_hits(&conn, "m", &[1.0f32, 0.0], 10).unwrap();
+        assert_eq!(
+            hits.len(),
+            1,
+            "vectors from another embedding model must be ignored"
+        );
         assert_eq!(hits[0].id, alpha.id);
+        let previous = vector_memory_hits(&conn, "legacy-model", &[1.0f32, 0.0], 10).unwrap();
+        assert_eq!(previous[0].id, beta.id);
     }
 }

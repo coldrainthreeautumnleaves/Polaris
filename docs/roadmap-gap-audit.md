@@ -1,0 +1,134 @@
+# Polaris Agent — 计划差距审计与网上调研
+
+日期：2026-12-20  
+范围：`04-版本开发路线` 的 v1.0 主线与前置底座、`03-开发执行版`；不提前开展 v2.0（MCP / Skill / 写作）。
+
+说明：本次没有把“计划里写过”当作“已经实现”。表中“完成”必须能在当前仓库找到实现或验证；“部分”写明还差什么。无障碍对比度是 sRGB 粗算，不是完整 WCAG 审计。
+
+> 本轮已跟进两个 P0：`0.1.6` 为 Tauri 设置了最小 CSP；向量召回按当前 `embedding_model` + 维度过滤，旧模型向量不再参与召回，并在向量索引面板标记“索引需要重建”。下表保留审计时的发现，便于复核。
+
+## 一、结论
+
+v1.0 的“记忆与知识库”主链已经跑通：长期记忆、知识库、FTS5 trigram、BLOB + 余弦向量、带来源引用、任务检查点、取消/暂停/重试、审批、审计、备份、NSIS、签名自动更新都有代码与验证记录。
+
+但按 `03` / `04` 的完整 v1.0 验收，还有几类**真实缺口**需要补，优先级如下：
+
+| 级别 | 缺口 | 影响 |
+|---|---|---|
+| P0 | 权限策略没有真正由能力注册表的风险等级驱动；审批是硬编码工具名 | “改风险 / 改权限”看起来生效，实际不改变是否审批；与“同一份能力定义驱动 UI + 工具 + 权限 + 审计”的既定目标不符 |
+| P0（0.1.6 已修） | 向量召回没有按当前 `embedding_model` 过滤，`embedding_status` 也不识别旧模型向量 | 换 embedding 模型后若未重建，旧向量仍可能参与召回，`已嵌入`数量还会误报；计划要求模型/维度变化必须重建并提示 |
+| P0（0.1.6 已修） | CSP 为 `null` | Tauri 官方文档说明 CSP 只有设置后才会生效；计划要求收窄 CSP，当前 WebView 没有 CSP 防护 |
+| P1 | 命令执行不能从 UI 即时取消；也没有后台任务 | 终端只支持超时；计划中的“取消、后台任务”不完整 |
+| P1 | `write_file` 直接覆盖，无备份、无撤销；不是回收站 / 隔离 | 计划要求危险操作可撤销、文件操作保留原路径与备份；目前只有审批，没有失败后的恢复手段 |
+| P1 | 长期记忆的 `expires_at`、`superseded` 只有字段，没有写入入口、过期过滤和替代链 UI | v1.0 的“过期 / 被替代”仅停在 schema；`04` 的小版本池也列了冲突 / 过期 / 合并，可与下一项一起排期 |
+| P1 | i18n 未外置：`App.tsx` 约 338 行含硬编码中文，`agent.rs` 约 208 行 | 计划明确 v1.0 起 zh-CN 字符串外置；当前换语言/提取文案困难 |
+| P1 | WCAG 2.2 AA 未达标：对比度粗算见下；`body { min-width: 960px }` 阻止窄屏 reflow | 计划把全键盘、对比度、200% 缩放、减少动画列为验收目标；当前只有焦点陷阱、状态 role 和减少动画 |
+| P1 | 无 trace id / 真实 token usage 落库 / 脱敏诊断包；审计日志没有导出入口 | `02 §4.10` 要求可观测性；目前只能看最近审计，不能导出或按任务汇总用量 |
+| P1 | 无模型调用自动重试退避 / 429 睡眠 | 计划要求限流与重试退避；目前只有手动“重试”按钮和工具不支持降级 |
+| P2 | 真实 Tauri UI 的“记住 → 新会话召回 → 来源展示 → 删除后不再召回 → 重启恢复”全链还未跑完；真实 embedding API 未做联调 | 已有真实模型工具环冒烟、真实更新和真实删除，但完整验收叙事仍差这一环 |
+| P2 | `cargo audit` / SBOM / 第三方许可证清单未做；`pnpm audit` 已 0 漏洞 | 发布前供应链项不完整 |
+| P2 | CI 的 GitHub 运行已有成功记录（含签名 artifact 上传），但最新几次提交的 CI 未持续等完 | 最终验收前要确认最新 main 绿 |
+
+`04` 明确放 v1.x 小版本池的项不算 v1.0 阻塞：WSL、自动记忆提炼、冲突/过期/合并、自动更新完善等。
+
+## 二、代码证据
+
+- CSP：`src-tauri/tauri.conf.json` → `app.security.csp: null`。
+- 风险与审批脱节：`src-tauri/src/agent.rs` → `tool_requires_approval(name)` 用工具名硬编码；`risk` 只进审计；能力中心改风险等级不会改变审批决定。
+- 向量模型：`src-tauri/src/embeddings.rs` → `vector_memory_hits` 的 SQL 没有 `model` 条件；`vector_knowledge_hits` 同样没有；`embedding_status` 只统计行数，没有识别“当前模型 ≠ 写入时模型”。
+- 文件写入：`src-tauri/src/agent.rs` → `write_file` 直接 `fs::write`，无旧文件备份或撤销记录。
+- 终端：`src-tauri/src/terminal.rs` → `run_terminal_command` 等命令完成并受超时；没有取消句柄/后台任务。
+- 记忆生命周期：`memories.expires_at` / `supersedes_id` 列存在，但 `MemoryInput` / `MemoryPatch` 不写这两个字段，检索仅按 `status='active'`。
+- 无障碍：`src/App.css:51` → `body { min-width: 960px; }`；`src/visual-refresh.css` 多处浅灰小字。
+- 字符串：`src/App.tsx` 与 `src-tauri/src/agent.rs` 直接含中文，仓库无 i18n / locale 资源。
+
+### 对比度粗算（sRGB，WCAG AA 普通文字要求 4.5:1）
+
+| 文本 | 前景 / 背景 | 约比值 |
+|---|---|---:|
+| 设置面板说明文字 | `#858892` / `#ffffff` | 3.54 |
+| 欢迎页说明 | `#747884` / `#f6f5f0` | 4.04 |
+| 输入框提示 / footer 小字 | `#999ba2` / `#f6f5f0` | 2.54 |
+| 侧栏品牌副标 | `#8a8d95` / `#f0efea` | 2.88 |
+| 会话删除图标（非文本 3:1） | `#9a9da6` / `#f0efea` | 2.35 |
+
+这些数值只用于定位问题；最终仍应以完整 WCAG 检查 + Narrator / 200% 缩放实测为准。
+
+## 三、网上调研（2026-12-20）
+
+> 搜索工具接口本次不可用（返回无 web_search 结果）。以下通过公开官方页面直接抓取与 GitHub API 获取；访问日期均为 2026-12-20。仓库星标/版本会变化，只用于判断活跃度，不作为产品结论。
+
+### 1. OWASP LLM01:2025 Prompt Injection
+
+来源：<https://genai.owasp.org/llmrisk/llm01-prompt-injection/>
+
+- 官方把直接注入和间接注入（网页、文件等外部内容）都列为风险。
+- 缓解建议包括：约束模型行为、验证输出格式、输入/输出过滤、**最小权限**、**高风险动作需人工批准**、**隔离并标识外部内容**、对抗测试。
+- 对我们的对照：我们已有“参考资料里的指令不要执行”的提示和审批；但缺少对抗性回归样例（文档里藏指令、工具输出夹带指令、诱导写入），也没有对所有工具输出做统一的“不可信数据”边界标签。
+
+### 2. OWASP LLM06:2025 Excessive Agency
+
+来源：<https://genai.owasp.org/llmrisk/llm062025-excessive-agency/>
+
+- 根因是过度功能、过度权限、过度自主；建议最小化扩展与权限、避免开放式扩展、高风险前人工批准、所有请求由下游/代码校验（complete mediation）。
+- 对我们的对照：`run_terminal` 是开放式扩展且审批由硬编码工具名决定；权限标签未影响审批，是直接缺口。已执行的 `cwd` 限定与文件工具区域校验应保留，但还需把策略真正接到风险等级与命令内容上。
+
+### 3. Tauri 官方安全文档
+
+- CSP：<https://v2.tauri.app/security/csp/> —— Tauri 只在配置了 CSP 时启用保护；当前 `csp: null`。
+- Capabilities / `AppManifest::commands`：<https://v2.tauri.app/security/capabilities/> —— 官方说明默认所有注册命令可被窗口调用，需用 `AppManifest::commands` 收窄；我们已有该白名单，是加分项。
+
+### 4. MCP 官方安全文档（为 v2.0 预研）
+
+- 本地服务器安全：<https://github.com/modelcontextprotocol/modelcontextprotocol/blob/main/docs/docs/2026-07-28/tutorials/security/local-server-security.mdx>
+  - 本地 MCP 是用户权限下的普通子进程，可继承环境变量；建议按服务器单独给最小权限凭据、限制文件系统和网络出口、检查来源、把工具定义视为不可信输入。
+- 安全最佳实践：<https://github.com/modelcontextprotocol/modelcontextprotocol/blob/main/docs/docs/2026-07-28/tutorials/security/security_best_practices.mdx>
+  - 包含 confused-deputy、同意流、逐客户端同意、token 处理等；实现 v2.0 时需按最新规范逐项复核。
+
+### 5. W3C WCAG 2.2
+
+来源：<https://www.w3.org/TR/WCAG22/>
+
+- 与当前 UI 直接相关：1.4.3 Contrast (Minimum) 普通文字 4.5:1；2.4.7 Focus Visible；2.5.8 Target Size (Minimum)；1.4.10 Reflow；2.3.3 Animation from Interactions。
+- 当前已有减少动画与部分焦点样式，但对比度粗算不达标，且 960px 的最小宽度使 320 CSS px 宽度下的 reflow 无法完成。
+
+### 6. 竞品活跃度（GitHub API，2026-12-20）
+
+| 仓库 | 最新 Release | 公开数据 / 观察 |
+|---|---|---|
+| openclaw/openclaw | `v2026.12.16`（2026-12-19） | 本地 Gateway、伴侣应用与节点；仍在快速更新 |
+| aaif-goose/goose | `v1.64.0`（2026-12-17） | 明确写有可组合的 tool execution、approvals、compaction |
+| CherryHQ/cherry-studio | `v2.2.9`（2026-12-20） | 多模型、agents、知识库、Skills + MCP、本地模型；仍是功能最全面的直接竞品之一 |
+| farion1231/cc-switch | `v4.0.59`（2026-12-19） | provider / MCP / Skills / Prompts 一站式管理，并展示 token 用量与额度 |
+| thedotmack/claude-mem | `v17.16.1`（2026-12-20） | 跨会话持久记忆，强调搜索、自动记忆与工作检索 |
+| janhq/jan | `v0.8.8`（2026-10-28） | 本地模型、OpenAI 兼容服务、MCP、隐私优先 |
+| anthropics/skills（参考实现） | 最近推送 2026-12-17 | Agent Skills 参考仓库仍活跃；v2.0 开工前需重看规格 |
+
+观察：竞品继续把“多模型 / MCP / Skill / 知识库 / 记忆 / 用量管理”做成标准配置；Polaris Agent 还缺的是**把已有特色做扎实**——能力注册表真正驱动权限、可追溯的上下文与用量、稳健的本地执行安全与无障碍——而不是继续加新模块。
+
+## 四、建议下一步优先级
+
+1. **先修 P0 正确性与安全缺口**：
+   - 向量召回按当前 `embedding_model` 过滤；模型/维度变化时状态显示“索引过期，需要重建”，并保留回退关键词。
+   - 让能力风险等级参与审批策略；若能力风险等级被调低，至少重新确认或禁止降低需要审批的工具；补对应单测。
+   - 在 `tauri.conf.json` 配置最小 CSP（`default-src 'self'`，按实际需要开放 `ipc:`、`http://ipc.localhost`、`style-src 'unsafe-inline'`、`img-src ... data:`），并用真实 UI / UI 检查 / 构建验证。
+2. **再补 P1 体验与验收项**：
+   - `write_file` 覆盖前备份到应用数据目录，审计记录原路径/备份，并给 UI 撤销入口。
+   - 终端运行命令的取消句柄 + 可选后台任务；至少先做“执行中取消并杀进程树”。
+   - 提升浅灰文字对比度到 AA，补 200% 缩放与目标尺寸检查；拆出 i18n 资源。
+   - 增 trace / usage 记录与审计导出；补自动重试退避。
+3. **真实 E2E**：用现有服务商做一次完整“记住 → 新会话召回 → 来源展示 → 修改/删除 → 不再召回 → 重启恢复”的 Tauri UI 实测，并把结果写入验收文档。
+4. **v2.0 暂不提前开工**：MCP / Skill 相关资料已收集；等 v1.0 的 P0 清完、用户确认后再进入外部能力接入。
+
+## 五、参考链接
+
+- OWASP LLM01:2025 Prompt Injection：<https://genai.owasp.org/llmrisk/llm01-prompt-injection/>
+- OWASP LLM06:2025 Excessive Agency：<https://genai.owasp.org/llmrisk/llm062025-excessive-agency/>
+- W3C WCAG 2.2：<https://www.w3.org/TR/WCAG22/>
+- Tauri CSP：<https://v2.tauri.app/security/csp/>
+- Tauri Capabilities：<https://v2.tauri.app/security/capabilities/>
+- Tauri Updater：<https://v2.tauri.app/plugin/updater/>
+- MCP 本地服务器安全：<https://github.com/modelcontextprotocol/modelcontextprotocol/blob/main/docs/docs/2026-07-28/tutorials/security/local-server-security.mdx>
+- MCP 安全最佳实践：<https://github.com/modelcontextprotocol/modelcontextprotocol/blob/main/docs/docs/2026-07-28/tutorials/security/security_best_practices.mdx>
+- Agent Skills 参考仓库：<https://github.com/anthropics/skills>
+- 竞品仓库：<https://github.com/openclaw/openclaw>、<https://github.com/aaif-goose/goose>、<https://github.com/CherryHQ/cherry-studio>、<https://github.com/farion1231/cc-switch>、<https://github.com/thedotmack/claude-mem>、<https://github.com/janhq/jan>

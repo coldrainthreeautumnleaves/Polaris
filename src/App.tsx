@@ -193,6 +193,9 @@ type EmbeddingStatus = {
   memoryEmbedded: number;
   chunkTotal: number;
   chunkEmbedded: number;
+  indexStale: boolean;
+  staleMemoryEmbeddings: number;
+  staleChunkEmbeddings: number;
 };
 
 type EmbeddingBuildReport = {
@@ -2374,10 +2377,22 @@ function ProviderSettingsPage() {
             <h3>向量索引</h3>
             <p className="muted">记忆和知识块向量化后参与混合检索；向量接口或维度变化后在这里重建。</p>
           </div>
-          <Tag tone={embedding?.configured ? "ok" : "warn"}>
-            {embedding?.configured ? "已就绪" : "未就绪"}
+          <Tag tone={embedding?.indexStale ? "warn" : embedding?.configured ? "ok" : "warn"}>
+            {embedding?.indexStale
+              ? "索引需要重建"
+              : embedding?.configured
+                ? "已就绪"
+                : "未就绪"}
           </Tag>
         </div>
+        {embedding?.indexStale ? (
+          <div className="embedding-report">
+            <Notice tone="info">
+              索引中有 {embedding.staleMemoryEmbeddings + embedding.staleChunkEmbeddings}{" "}
+              条旧 embedding 模型向量，已被排除在向量检索之外；请重新生成索引。
+            </Notice>
+          </div>
+        ) : null}
         <div className="embedding-box">
           <div className="embedding-counts">
             <div>
