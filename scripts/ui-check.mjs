@@ -130,6 +130,7 @@ function makeMocks(overrides = {}) {
     list_backups: [
       { fileName: "agent-20261219-163000-123.db", createdAt: now, sizeBytes: 122880 },
     ],
+    list_file_backups: [],
     list_tasks: [],
     list_memories: memories,
     list_documents: [],
@@ -253,6 +254,17 @@ async function open(mocks) {
           mockData.list_tasks = list.filter((task) => task.id !== args.id);
           if (mockData.agent_get_state?.taskId === args.id) mockData.agent_get_state = null;
           return true;
+        }
+        if (cmd === "restore_file_backup") {
+          const list = Array.isArray(mockData.list_file_backups) ? mockData.list_file_backups : [];
+          const row = list.find((item) => item.id === args.id);
+          if (!row) throw new Error("文件备份不存在");
+          row.restoredAt = new Date().toISOString();
+          return {
+            backupId: args.id,
+            path: row.path,
+            restoredExistingFile: row.previousExisted,
+          };
         }
         if (cmd === "agent_retry") {
           const nowIso = new Date().toISOString();
@@ -922,6 +934,52 @@ async function open(mocks) {
     "errors:",
     errors,
   );
+  await browser.close();
+}
+
+// 16) Undo a file overwrite from Data & Audit.
+{
+  const mocks = makeMocks();
+  mocks.list_file_backups = [
+    {
+      id: 77,
+      taskId: null,
+      path: "notes/readme.txt",
+      previousExisted: true,
+      sizeBytes: 6,
+      createdAt: now,
+      restoredAt: null,
+    },
+  ];
+  const { browser, page, errors } = await open(mocks);
+  await page.waitForTimeout(250);
+  await page.locator(".sidebar-settings-button").click();
+  await page.locator(".settings-tab").filter({ hasText: "数据与审计" }).click();
+  await page.waitForTimeout(300);
+  const panel = page.locator(".settings-content");
+  const visible = (await panel.innerText()).includes("文件覆盖备份");
+  const undoButton = page.getByRole("button", { name: "撤销覆盖" });
+  const enabledBefore = await undoButton.isEnabled();
+  page.once("dialog", async (dialog) => {
+    console.log("file-backup-dialog:", dialog.message().split("\n")[0]);
+    await dialog.accept();
+  });
+  await undoButton.click();
+  await page.waitForTimeout(350);
+  const afterText = (await panel.innerText()).replace(/\s+/g, " ");
+  console.log(
+    "file-backup-undo:",
+    visible,
+    "enabledBefore:",
+    enabledBefore,
+    "notice:",
+    afterText.includes("已恢复「notes/readme.txt」的写入前内容。"),
+    "restoredDisabled:",
+    await page.getByRole("button", { name: "已撤销" }).isDisabled(),
+    "errors:",
+    errors,
+  );
+  await page.screenshot({ path: path.join(outDir, "ui-19-file-backup-restored.png") });
   await browser.close();
 }
 

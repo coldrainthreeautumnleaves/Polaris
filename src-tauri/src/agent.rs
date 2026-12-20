@@ -7,6 +7,7 @@ use chrono::Utc;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -23,6 +24,7 @@ const DEFAULT_TIME_LIMIT_MS: u64 = 300_000;
 const DEFAULT_TOOL_REPEAT_LIMIT: u64 = 3;
 const DEFAULT_RUN_TOKEN_BUDGET: usize = 80_000;
 const TOOL_UNSUPPORTED_PREFIX: &str = "__DAP_TOOL_UNSUPPORTED__:";
+const MAX_FILE_BACKUP_BYTES: usize = 5 * 1024 * 1024;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -67,6 +69,26 @@ pub struct AgentStateView {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct FileBackupInfo {
+    pub id: i64,
+    pub task_id: Option<String>,
+    pub path: String,
+    pub previous_existed: bool,
+    pub size_bytes: i64,
+    pub created_at: String,
+    pub restored_at: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileBackupRestoreResult {
+    pub backup_id: i64,
+    pub path: String,
+    pub restored_existing_file: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 struct AgentStreamEvent {
     task_id: String,
     stream_id: String,
@@ -99,6 +121,135 @@ fn lock_db<'a>(
 
 fn now() -> String {
     Utc::now().to_rfc3339()
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(bytes);
+    hasher
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+fn file_backup_info_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<FileBackupInfo> {
+    Ok(FileBackupInfo {
+        id: row.get(0)?,
+        task_id: row.get(1)?,
+        path: row.get(2)?,
+        previous_existed: row.get(3)?,
+        size_bytes: row.get(4)?,
+        created_at: row.get(5)?,
+        restored_at: row.get(6)?,
+    })
+}
+
+fn list_file_backup_rows(conn: &Connection, limit: i64) -> Result<Vec<FileBackupInfo>, String> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT id, task_id, relative_path, previous_existed, previous_size, created_at, restored_at
+             FROM file_backups ORDER BY id DESC LIMIT ?1",
+        )
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map(params![limit.clamp(1, 100)], file_backup_info_from_row)
+        .map_err(|e| e.to_string())?;
+    rows.collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(|e| e.to_string())
+}
+
+fn restore_file_backup_row(conn: &Connection, id: i64) -> Result<FileBackupRestoreResult, String> {
+    struct Backup {
+        task_id: Option<String>,
+        workspace_dir: String,
+        relative_path: String,
+        previous_existed: bool,
+        previous_content: Option<Vec<u8>>,
+        written_sha256: String,
+        restored_at: Option<String>,
+    }
+    let backup = conn
+        .query_row(
+            "SELECT task_id, workspace_dir, relative_path, previous_existed, previous_content,
+                    written_sha256, restored_at
+             FROM file_backups WHERE id = ?1",
+            params![id],
+            |row| {
+                Ok(Backup {
+                    task_id: row.get(0)?,
+                    workspace_dir: row.get(1)?,
+                    relative_path: row.get(2)?,
+                    previous_existed: row.get::<_, i64>(3)? != 0,
+                    previous_content: row.get(4)?,
+                    written_sha256: row.get(5)?,
+                    restored_at: row.get(6)?,
+                })
+            },
+        )
+        .optional()
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "文件备份不存在".to_string())?;
+    if backup.restored_at.is_some() {
+        return Err("这次文件备份已经恢复过".into());
+    }
+    let workspace = PathBuf::from(&backup.workspace_dir);
+    let path = resolve_workspace_path(&workspace, &backup.relative_path)?;
+    let current = fs::read(&path).map_err(|e| format!("读取当前文件失败，已取消撤销：{e}"))?;
+    if sha256_hex(&current) != backup.written_sha256 {
+        return Err("文件在写入后已发生变化，已取消自动撤销；请手动处理当前文件。".into());
+    }
+    if backup.previous_existed {
+        let previous = backup
+            .previous_content
+            .as_deref()
+            .ok_or_else(|| "备份中的原文件内容缺失，无法恢复".to_string())?;
+        fs::write(&path, previous).map_err(|e| format!("恢复原文件失败：{e}"))?;
+    } else {
+        fs::remove_file(&path).map_err(|e| format!("删除新建文件失败：{e}"))?;
+    }
+    let ts = now();
+    conn.execute(
+        "UPDATE file_backups SET restored_at = ?1 WHERE id = ?2",
+        params![ts, id],
+    )
+    .map_err(|e| e.to_string())?;
+    let _ = crate::audit::append_audit(
+        conn,
+        backup.task_id.as_deref(),
+        "user",
+        "file.backup.restore",
+        Some("L1"),
+        Some("allowed"),
+        Some(&json!({
+            "backupId": id,
+            "path": backup.relative_path,
+            "restoredExistingFile": backup.previous_existed
+        })),
+    );
+    Ok(FileBackupRestoreResult {
+        backup_id: id,
+        path: backup.relative_path,
+        restored_existing_file: backup.previous_existed,
+    })
+}
+
+#[tauri::command]
+pub fn list_file_backups(
+    state: tauri::State<'_, AppState>,
+    limit: Option<i64>,
+) -> Result<Vec<FileBackupInfo>, String> {
+    let conn = lock_db(&state)?;
+    list_file_backup_rows(&conn, limit.unwrap_or(20))
+}
+
+#[tauri::command]
+pub fn restore_file_backup(
+    state: tauri::State<'_, AppState>,
+    id: i64,
+) -> Result<FileBackupRestoreResult, String> {
+    let conn = lock_db(&state)?;
+    restore_file_backup_row(&conn, id)
 }
 
 fn truncate_chars(value: &str, max: usize) -> String {
@@ -1399,44 +1550,6 @@ fn execute_file_tool(workspace: &Path, name: &str, arguments: &Value) -> Option<
                 .to_string(),
             )
         }
-        "write_file" => {
-            let raw = text_arg("path");
-            if raw.is_empty() {
-                return error("缺少 path 参数".into());
-            }
-            let content = arguments
-                .get("content")
-                .and_then(|value| value.as_str())
-                .unwrap_or_default()
-                .to_string();
-            if content.chars().count() > 500_000 {
-                return error("文件内容过长（最多 500000 字）".into());
-            }
-            let path = match resolve_workspace_path(workspace, &raw) {
-                Ok(path) => path,
-                Err(message) => return error(message),
-            };
-            if path.is_dir() {
-                return error("目标路径是目录".into());
-            }
-            let Some(parent) = path.parent() else {
-                return error("路径无效".into());
-            };
-            if !parent.is_dir() {
-                return error("父目录不存在".into());
-            }
-            match fs::write(&path, content.as_bytes()) {
-                Ok(()) => Some(
-                    json!({
-                        "written": true,
-                        "path": relative_workspace_path(workspace, &path),
-                        "bytes": content.len()
-                    })
-                    .to_string(),
-                ),
-                Err(err) => error(format!("写入文件失败：{err}")),
-            }
-        }
         _ => None,
     }
 }
@@ -1468,12 +1581,114 @@ fn collect_search_files(dir: &Path, out: &mut Vec<PathBuf>, limit: usize) {
     }
 }
 
+fn execute_write_file_with_backup(
+    conn: &Connection,
+    task_id: Option<&str>,
+    workspace: &Path,
+    arguments: &Value,
+) -> String {
+    let error = |message: String| json!({"error": message}).to_string();
+    let raw = arguments
+        .get("path")
+        .and_then(|value| value.as_str())
+        .unwrap_or_default()
+        .trim()
+        .to_string();
+    if raw.is_empty() {
+        return error("缺少 path 参数".into());
+    }
+    let content = arguments
+        .get("content")
+        .and_then(|value| value.as_str())
+        .unwrap_or_default()
+        .to_string();
+    if content.chars().count() > 500_000 {
+        return error("文件内容过长（最多 500000 字）".into());
+    }
+    let path = match resolve_workspace_path(workspace, &raw) {
+        Ok(path) => path,
+        Err(message) => return error(message),
+    };
+    if path.is_dir() {
+        return error("目标路径是目录".into());
+    }
+    let previous_existed = path.is_file();
+    if path.exists() && !previous_existed {
+        return error("目标路径不是普通文件".into());
+    }
+    let previous_content = if previous_existed {
+        match fs::read(&path) {
+            Ok(bytes) => {
+                if bytes.len() > MAX_FILE_BACKUP_BYTES {
+                    return error(format!(
+                        "原文件超过 {} MB 的备份上限，已拒绝覆盖，避免留下无法撤销的写入。",
+                        MAX_FILE_BACKUP_BYTES / (1024 * 1024)
+                    ));
+                }
+                Some(bytes)
+            }
+            Err(err) => return error(format!("读取原文件失败，已取消写入：{err}")),
+        }
+    } else {
+        None
+    };
+    let previous_size = previous_content
+        .as_ref()
+        .map_or(0, |bytes| bytes.len() as i64);
+    let relative = relative_workspace_path(workspace, &path);
+    let written_sha256 = sha256_hex(content.as_bytes());
+    let ts = now();
+    // Persist the backup before the file is touched. If this insert fails, the
+    // write is cancelled so a user-visible overwrite always has an undo record.
+    if let Err(err) = conn.execute(
+        "INSERT INTO file_backups
+         (task_id, workspace_dir, relative_path, previous_existed, previous_content,
+          previous_size, written_sha256, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        params![
+            task_id,
+            workspace.to_string_lossy(),
+            relative,
+            if previous_existed { 1i64 } else { 0i64 },
+            previous_content,
+            previous_size,
+            written_sha256,
+            ts
+        ],
+    ) {
+        return error(format!("写入已取消：无法保存覆盖前备份（{err}）"));
+    }
+    let backup_id = conn.last_insert_rowid();
+    match fs::write(&path, content.as_bytes()) {
+        Ok(()) => json!({
+            "written": true,
+            "path": relative,
+            "bytes": content.len(),
+            "backupId": backup_id,
+            "backedUpPrevious": previous_existed,
+            "undoAvailable": true
+        })
+        .to_string(),
+        Err(err) => {
+            // Keep the pre-write backup for investigation; it is marked restored
+            // only after a verified restore. The next write will create a new row.
+            error(format!(
+                "写入文件失败（覆盖前备份 #{backup_id} 已保留）：{err}"
+            ))
+        }
+    }
+}
+
 fn execute_local_tool_in_workspace(
     conn: &Connection,
+    task_id: Option<&str>,
     workspace: &Path,
     name: &str,
     arguments: &Value,
 ) -> String {
+    if name == "write_file" {
+        return execute_write_file_with_backup(conn, task_id, workspace, arguments);
+    }
     match execute_file_tool(workspace, name, arguments) {
         Some(result) => result,
         None => execute_local_tool(conn, name, arguments),
@@ -2408,9 +2623,13 @@ async fn run_model_step(
                     execute_task_checkpoint_tool(&conn, task_id, &arguments)
                 } else if is_file_tool(name) {
                     match task_workspace_dir(&conn, task_id) {
-                        Ok(workspace) => {
-                            execute_local_tool_in_workspace(&conn, &workspace, name, &arguments)
-                        }
+                        Ok(workspace) => execute_local_tool_in_workspace(
+                            &conn,
+                            Some(task_id),
+                            &workspace,
+                            name,
+                            &arguments,
+                        ),
                         Err(error) => json!({"error": error}).to_string(),
                     }
                 } else {
@@ -2678,7 +2897,13 @@ pub async fn agent_decide_tool(
                 let conn = lock_db(&state)?;
                 let arguments = parse_arguments(&pending.arguments);
                 let workspace = task_workspace_dir(&conn, &task_id)?;
-                execute_local_tool_in_workspace(&conn, &workspace, &pending.name, &arguments)
+                execute_local_tool_in_workspace(
+                    &conn,
+                    Some(&task_id),
+                    &workspace,
+                    &pending.name,
+                    &arguments,
+                )
             }
             "save_task_checkpoint" => {
                 let conn = lock_db(&state)?;
@@ -3260,32 +3485,32 @@ mod tests {
         assert_eq!(search["count"], 1);
         assert_eq!(search["hits"][0]["line"], 2);
 
-        let written: Value = serde_json::from_str(
-            &execute_file_tool(
-                &workspace,
-                "write_file",
-                &json!({"path": "notes/new.txt", "content": "inside workspace"}),
-            )
-            .unwrap(),
-        )
+        let written: Value = serde_json::from_str(&execute_local_tool_in_workspace(
+            &conn,
+            None,
+            &workspace,
+            "write_file",
+            &json!({"path": "notes/new.txt", "content": "inside workspace"}),
+        ))
         .unwrap();
         assert_eq!(written["written"], true);
+        assert_eq!(written["backedUpPrevious"], false);
         assert!(workspace.join("notes").join("new.txt").is_file());
 
-        let denied: Value = serde_json::from_str(
-            &execute_file_tool(
-                &workspace,
-                "write_file",
-                &json!({"path": "../outside.txt", "content": "should not exist"}),
-            )
-            .unwrap(),
-        )
+        let denied: Value = serde_json::from_str(&execute_local_tool_in_workspace(
+            &conn,
+            None,
+            &workspace,
+            "write_file",
+            &json!({"path": "../outside.txt", "content": "should not exist"}),
+        ))
         .unwrap();
         assert!(denied["error"].is_string());
         assert!(!workspace.parent().unwrap().join("outside.txt").exists());
 
         let denied_read: Value = serde_json::from_str(&execute_local_tool_in_workspace(
             &conn,
+            None,
             &workspace,
             "read_file",
             &json!({"path": "../outside.txt"}),
@@ -3293,6 +3518,78 @@ mod tests {
         .unwrap();
         assert!(denied_read["error"].is_string());
         fs::remove_dir_all(&workspace).unwrap();
+    }
+
+    #[test]
+    fn file_write_backs_up_previous_content_and_can_restore() {
+        let conn = Connection::open_in_memory().unwrap();
+        init_schema(&conn).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = fs::canonicalize(dir.path()).unwrap();
+        fs::create_dir_all(workspace.join("notes")).unwrap();
+        let file = workspace.join("notes").join("readme.txt");
+        fs::write(&file, "before").unwrap();
+
+        let written: Value = serde_json::from_str(&execute_local_tool_in_workspace(
+            &conn,
+            Some("task-test"),
+            &workspace,
+            "write_file",
+            &json!({"path": "notes/readme.txt", "content": "after"}),
+        ))
+        .unwrap();
+        assert_eq!(written["written"], true);
+        assert_eq!(written["backedUpPrevious"], true);
+        assert_eq!(written["undoAvailable"], true);
+        let backup_id = written["backupId"].as_i64().unwrap();
+        assert_eq!(fs::read_to_string(&file).unwrap(), "after");
+
+        let backups = list_file_backup_rows(&conn, 10).unwrap();
+        assert_eq!(backups.len(), 1);
+        assert_eq!(backups[0].path, "notes/readme.txt");
+        assert!(backups[0].previous_existed);
+        assert_eq!(backups[0].size_bytes, 6);
+        assert!(backups[0].restored_at.is_none());
+
+        let restored = restore_file_backup_row(&conn, backup_id).unwrap();
+        assert!(restored.restored_existing_file);
+        assert_eq!(fs::read_to_string(&file).unwrap(), "before");
+        assert!(
+            list_file_backup_rows(&conn, 10).unwrap()[0]
+                .restored_at
+                .is_some()
+        );
+        assert!(restore_file_backup_row(&conn, backup_id).is_err());
+
+        // Undoing a newly created file removes it again.
+        let created: Value = serde_json::from_str(&execute_local_tool_in_workspace(
+            &conn,
+            None,
+            &workspace,
+            "write_file",
+            &json!({"path": "notes/new.txt", "content": "new file"}),
+        ))
+        .unwrap();
+        assert_eq!(created["backedUpPrevious"], false);
+        let created_id = created["backupId"].as_i64().unwrap();
+        assert!(workspace.join("notes").join("new.txt").is_file());
+        restore_file_backup_row(&conn, created_id).unwrap();
+        assert!(!workspace.join("notes").join("new.txt").exists());
+
+        // A file edited by the user after the agent write must not be clobbered.
+        let second: Value = serde_json::from_str(&execute_local_tool_in_workspace(
+            &conn,
+            None,
+            &workspace,
+            "write_file",
+            &json!({"path": "notes/readme.txt", "content": "second"}),
+        ))
+        .unwrap();
+        let second_id = second["backupId"].as_i64().unwrap();
+        fs::write(&file, "manual intervention").unwrap();
+        let error = restore_file_backup_row(&conn, second_id).unwrap_err();
+        assert!(error.contains("已发生变化"));
+        assert_eq!(fs::read_to_string(&file).unwrap(), "manual intervention");
     }
 
     #[test]

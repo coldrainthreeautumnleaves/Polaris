@@ -216,6 +216,22 @@ type RestoreReport = {
   safetyBackup: string;
 };
 
+type FileBackupInfo = {
+  id: number;
+  taskId: string | null;
+  path: string;
+  previousExisted: boolean;
+  sizeBytes: number;
+  createdAt: string;
+  restoredAt: string | null;
+};
+
+type FileBackupRestoreResult = {
+  backupId: number;
+  path: string;
+  restoredExistingFile: boolean;
+};
+
 type AgentToolCall = {
   id: string;
   name: string;
@@ -2614,6 +2630,9 @@ function DataSettingsPage({
   const [backupBusy, setBackupBusy] = useState(false);
   const [restoreBusy, setRestoreBusy] = useState<string | null>(null);
   const [backupNotice, setBackupNotice] = useState<string | null>(null);
+  const [fileBackups, setFileBackups] = useState<FileBackupInfo[]>([]);
+  const [fileRestoreBusy, setFileRestoreBusy] = useState<number | null>(null);
+  const [fileRestoreNotice, setFileRestoreNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [updateState, setUpdateState] = useState<
     "idle" | "checking" | "latest" | "available" | "installing" | "installed" | "error"
@@ -2630,12 +2649,14 @@ function DataSettingsPage({
 
   const loadData = useCallback(async () => {
     try {
-      const [auditEntries, backupEntries] = await Promise.all([
+      const [auditEntries, backupEntries, fileBackupEntries] = await Promise.all([
         invoke<AuditEntry[]>("list_audit_log", { limit: 40 }),
         invoke<BackupInfo[]>("list_backups"),
+        invoke<FileBackupInfo[]>("list_file_backups", { limit: 20 }),
       ]);
       setAudit(auditEntries);
       setBackups(backupEntries);
+      setFileBackups(fileBackupEntries);
       setError(null);
     } catch (err) {
       setError(errorText(err));
@@ -2678,6 +2699,34 @@ function DataSettingsPage({
       setError(errorText(err));
     } finally {
       setRestoreBusy(null);
+    }
+  };
+
+  const restoreFileBackup = async (backup: FileBackupInfo) => {
+    if (fileRestoreBusy !== null) return;
+    const prompt = backup.previousExisted
+      ? `撤销这次对「${backup.path}」的写入，恢复覆盖前内容？`
+      : `撤销这次写入并删除新建的文件「${backup.path}」？`;
+    if (!window.confirm(`${prompt}\n只有文件仍保持写入后的内容时才会自动恢复。`)) {
+      return;
+    }
+    setFileRestoreBusy(backup.id);
+    setError(null);
+    setFileRestoreNotice(null);
+    try {
+      const result = await invoke<FileBackupRestoreResult>("restore_file_backup", {
+        id: backup.id,
+      });
+      setFileRestoreNotice(
+        result.restoredExistingFile
+          ? `已恢复「${result.path}」的写入前内容。`
+          : `已删除新建文件「${result.path}」。`,
+      );
+      await loadData();
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setFileRestoreBusy(null);
     }
   };
 
@@ -2842,6 +2891,55 @@ function DataSettingsPage({
                 >
                   <RotateCcw size={13} />
                   {restoreBusy === backup.fileName ? "恢复中……" : "恢复此备份"}
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+
+      <section className="panel">
+        <div className="panel-header">
+          <div>
+            <h3>文件覆盖备份</h3>
+            <p className="muted">
+              每次 write_file 覆盖前自动保存原内容；只有文件仍保持写入后的内容时才能一键撤销。
+            </p>
+          </div>
+        </div>
+        {fileRestoreNotice ? (
+          <div className="export-notice">
+            <Notice tone="ok">{fileRestoreNotice}</Notice>
+          </div>
+        ) : null}
+        {fileBackups.length === 0 ? (
+          <Empty title="还没有文件覆盖备份">向任务工作区写入或覆盖文件后，这里会出现可撤销的备份。</Empty>
+        ) : (
+          <div className="backup-list">
+            {fileBackups.map((backup) => (
+              <div className="backup-row" key={backup.id}>
+                <div className="backup-copy">
+                  <strong className="mono">{backup.path}</strong>
+                  <span className="small muted">
+                    {formatDate(backup.createdAt)} ·{" "}
+                    {backup.previousExisted
+                      ? `${Math.max(1, Math.round(backup.sizeBytes / 1024))} KB 原内容`
+                      : "新建文件"}
+                    {backup.restoredAt ? ` · 已撤销 ${formatDate(backup.restoredAt)}` : ""}
+                  </span>
+                </div>
+                <button
+                  className="button button-small"
+                  type="button"
+                  disabled={fileRestoreBusy !== null || backup.restoredAt !== null}
+                  onClick={() => void restoreFileBackup(backup)}
+                >
+                  <RotateCcw size={13} />
+                  {backup.restoredAt
+                    ? "已撤销"
+                    : fileRestoreBusy === backup.id
+                      ? "撤销中……"
+                      : "撤销覆盖"}
                 </button>
               </div>
             ))}

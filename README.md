@@ -55,6 +55,14 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
   a new conversation. Pending tool approvals stay with their task. Each sidebar
   row has a trash button; confirming deletes the task and cascades its messages,
   tool calls and checkpoints (the append-only audit entry remains).
+- **File overwrite backups + undo**: every `write_file` stores the previous file
+  content, path, task, previous-existence flag and the SHA-256 of the written
+  content in the `file_backups` table before touching the file. Settings → 数据与审计
+  → 文件覆盖备份 can undo a write once: it restores the previous content (or
+  removes a newly created file) only when the current file still matches the
+  written hash; a file changed afterwards is refused instead of being clobbered.
+  Restores append a `file.backup.restore` audit entry. Overwrites above 5 MB of
+  prior content are refused so an undo record always exists.
 - **Memory export**: “导出记忆” writes a timestamped JSON export
   (`memories-*.json`, marked `desktop-agent-platform/memories-v1`) under the app
   data `exports/` directory and shows the path.
@@ -89,7 +97,7 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
   downloads and installs with the Windows `passive` mode. The password-protected
   private signing key and its password are stored by the user in the GitHub
   Actions repository secrets `TAURI_SIGNING_PRIVATE_KEY` and
-  `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`; the public v0.1.7 release contains the
+  `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`; the public v0.1.8 release contains the
   installer, its `.sig`, and `latest.json`. Verified end-to-end on 2026-12-20:
   a 0.1.0 install updated through 0.1.1 to 0.1.2 via the real UI; later
   versions were installed from their signed NSIS builds.

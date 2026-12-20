@@ -85,6 +85,8 @@ pub fn run() {
             agent::agent_pause,
             agent::agent_retry,
             agent::agent_get_state,
+            agent::list_file_backups,
+            agent::restore_file_backup,
             capabilities::list_capabilities,
             capabilities::update_capability,
             capabilities::create_capability,

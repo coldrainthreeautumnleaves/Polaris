@@ -6,6 +6,8 @@ const APP_COMMANDS: &[&str] = &[
     "agent_pause",
     "agent_retry",
     "agent_get_state",
+    "list_file_backups",
+    "restore_file_backup",
     "list_capabilities",
     "update_capability",
     "create_capability",

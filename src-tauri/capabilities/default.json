@@ -20,6 +20,8 @@
     "allow-agent-pause",
     "allow-agent-retry",
     "allow-agent-get-state",
+    "allow-list-file-backups",
+    "allow-restore-file-backup",
     "allow-list-capabilities",
     "allow-update-capability",
     "allow-create-capability",

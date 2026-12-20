@@ -1,6 +1,6 @@
 [package]
 name = "desktop-agent-platform"
-version = "0.1.7"
+version = "0.1.8"
 description = "Polaris（北极星）— v1.0 开发中"
 authors = ["The Project Contributors"]
 license = "MIT"
@@ -31,6 +31,7 @@ keyring = { version = "4.2.0", features = ["v1"] }
 reqwest = { version = "0.13.5", default-features = false, features = ["json", "rustls"] }
 tokio = { version = "1.54.2", features = ["time"] }
 tauri-plugin-updater = "2"
+sha2 = "0.11.3"
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
