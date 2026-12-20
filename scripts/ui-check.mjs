@@ -352,6 +352,14 @@ async function open(mocks) {
           task.durationMs = 100;
           return true;
         }
+        if (cmd === "clear_finished_background_terminal_tasks") {
+          const list = Array.isArray(mockData.list_background_terminal_tasks)
+            ? mockData.list_background_terminal_tasks
+            : [];
+          const remaining = list.filter((task) => task.status === "running");
+          mockData.list_background_terminal_tasks = remaining;
+          return list.length - remaining.length;
+        }
         if (cmd === "agent_retry") {
           const nowIso = new Date().toISOString();
           return {
@@ -1121,6 +1129,12 @@ async function open(mocks) {
   await cancelButton.click();
   await page.waitForTimeout(1000);
   const cancelledText = (await runningCard.innerText()).replace(/\s+/g, " ");
+  await page.screenshot({ path: path.join(outDir, "ui-21-terminal-background.png") });
+  const clearButton = page.getByRole("button", { name: "清理已结束" });
+  const clearVisible = await clearButton.isVisible();
+  await clearButton.click();
+  await page.waitForTimeout(1000);
+  const remainingCards = await page.locator(".background-task").count();
   console.log(
     "terminal-background:",
     "startedRunning:",
@@ -1131,10 +1145,13 @@ async function open(mocks) {
     cancelVisible,
     "cancelled:",
     cancelledText.includes("已取消"),
+    "clearVisible:",
+    clearVisible,
+    "remainingAfterClear:",
+    remainingCards,
     "errors:",
     errors,
   );
-  await page.screenshot({ path: path.join(outDir, "ui-21-terminal-background.png") });
   await browser.close();
 }
 

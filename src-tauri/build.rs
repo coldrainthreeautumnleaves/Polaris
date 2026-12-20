@@ -43,6 +43,7 @@ const APP_COMMANDS: &[&str] = &[
     "run_terminal_command_background",
     "list_background_terminal_tasks",
     "cancel_background_terminal_task",
+    "clear_finished_background_terminal_tasks",
 ];
 
 fn main() {

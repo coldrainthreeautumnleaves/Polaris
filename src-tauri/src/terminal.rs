@@ -595,6 +595,25 @@ pub fn cancel_background_terminal_task(
     Ok(true)
 }
 
+#[tauri::command]
+pub fn clear_finished_background_terminal_tasks(
+    state: tauri::State<'_, crate::AppState>,
+) -> Result<usize, String> {
+    let mut tasks = state
+        .background_terminals
+        .lock()
+        .map_err(|_| "后台任务状态已损坏".to_string())?;
+    let before = tasks.len();
+    tasks.retain(|_, handle| {
+        handle
+            .snapshot
+            .lock()
+            .map(|snapshot| snapshot.status == "running")
+            .unwrap_or(true)
+    });
+    Ok(before.saturating_sub(tasks.len()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

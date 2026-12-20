@@ -21,7 +21,14 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
   terminal page can also start a command in the background: tasks run on a
   worker thread, are listed with running/finished/cancelled status and captured
   output, can be cancelled (process tree killed), and time out after at most 10
-  minutes. Background tasks are in-memory for the current app session.
+  minutes. Background tasks are in-memory for the current app session and
+  finished entries can be cleared from the list.
+  Model-proposed `run_terminal` commands are blocked before approval when they
+  contain literal Windows absolute paths outside the task workspace or `..`
+  parent traversal. Extra directories can be allowed through the
+  `terminal.exec` capability config `allowedPaths` list (absolute directory
+  paths). This is a lexical guard, not a sandbox: computed/env-expanded paths
+  are still covered by the per-call user approval boundary.
 - **Long-term memory** in local SQLite:
   add / edit / delete / search; FTS5 `trigram` index for Chinese substring
   queries; LIKE fallback for queries shorter than 3 characters. The tokenizer
@@ -101,7 +108,7 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
   downloads and installs with the Windows `passive` mode. The password-protected
   private signing key and its password are stored by the user in the GitHub
   Actions repository secrets `TAURI_SIGNING_PRIVATE_KEY` and
-  `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`; the public v0.1.10 release contains the
+  `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`; the public v0.1.11 release contains the
   installer, its `.sig`, and `latest.json`. Verified end-to-end on 2026-12-20:
   a 0.1.0 install updated through 0.1.1 to 0.1.2 via the real UI; later
   versions were installed from their signed NSIS builds.

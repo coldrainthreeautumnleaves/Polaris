@@ -1341,6 +1341,149 @@ fn resolve_terminal_cwd(workspace: &Path, raw: Option<&str>) -> Result<PathBuf, 
     Ok(path)
 }
 
+/// Extract literal Windows absolute paths (drive-letter and UNC forms) from a
+/// command. This is a lexical guard for model-proposed commands, not a
+/// sandbox: computed paths or environment-variable expansion must still be
+/// treated as untrusted and remain covered by user approval.
+fn extract_windows_absolute_paths(command: &str) -> Vec<String> {
+    fn collect_from_segment(segment: &str, out: &mut Vec<String>) {
+        let chars: Vec<char> = segment.chars().collect();
+        let mut index = 0;
+        while index < chars.len() {
+            let drive = index + 2 < chars.len()
+                && chars[index].is_ascii_alphabetic()
+                && chars[index + 1] == ':'
+                && matches!(chars[index + 2], '\\' | '/')
+                && (index == 0 || !chars[index - 1].is_ascii_alphanumeric());
+            let unc = index + 2 < chars.len()
+                && chars[index] == '\\'
+                && chars[index + 1] == '\\'
+                && !matches!(chars[index + 2], '\\' | '?' | '.');
+            if drive || unc {
+                let start = index;
+                index += if drive { 3 } else { 2 };
+                while index < chars.len()
+                    && !matches!(
+                        chars[index],
+                        ';' | '|' | '&' | '<' | '>' | '"' | '\'' | '\n' | '\r' | '\t'
+                    )
+                {
+                    index += 1;
+                }
+                let mut candidate: String = chars[start..index].iter().collect();
+                while candidate
+                    .chars()
+                    .last()
+                    .is_some_and(|ch| matches!(ch, ' ' | ',' | ')' | ']' | '}'))
+                {
+                    candidate.pop();
+                }
+                let valid_unc = !unc || candidate.chars().skip(2).any(|ch| ch == '\\' || ch == '/');
+                if candidate.len() >= 3 && valid_unc {
+                    out.push(candidate);
+                }
+            } else {
+                index += 1;
+            }
+        }
+    }
+
+    let chars: Vec<char> = command.chars().collect();
+    let mut index = 0;
+    let mut paths = Vec::new();
+    while index < chars.len() {
+        let ch = chars[index];
+        if ch == '"' || ch == '\'' {
+            let quote = ch;
+            index += 1;
+            let mut segment = String::new();
+            while index < chars.len() && chars[index] != quote {
+                if chars[index] == '`' && index + 1 < chars.len() {
+                    segment.push(chars[index]);
+                    index += 1;
+                    segment.push(chars[index]);
+                    index += 1;
+                } else {
+                    segment.push(chars[index]);
+                    index += 1;
+                }
+            }
+            collect_from_segment(&segment, &mut paths);
+            if index < chars.len() {
+                index += 1;
+            }
+        } else if ch.is_whitespace() || matches!(ch, ';' | '|' | '&' | '(' | ')' | '<' | '>') {
+            index += 1;
+        } else {
+            let start = index;
+            while index < chars.len()
+                && !chars[index].is_whitespace()
+                && !matches!(
+                    chars[index],
+                    ';' | '|' | '&' | '(' | ')' | '<' | '>' | '"' | '\''
+                )
+            {
+                index += 1;
+            }
+            let segment: String = chars[start..index].iter().collect();
+            collect_from_segment(&segment, &mut paths);
+            if index == start {
+                index += 1;
+            }
+        }
+    }
+    paths.sort();
+    paths.dedup();
+    paths
+}
+
+fn has_parent_path_traversal(command: &str) -> bool {
+    let normalized = command.replace('\\', "/");
+    normalized
+        .split(|ch: char| {
+            ch.is_whitespace()
+                || matches!(
+                    ch,
+                    ';' | '|' | '&' | '(' | ')' | '<' | '>' | '"' | '\'' | ','
+                )
+        })
+        .any(|token| {
+            token == ".."
+                || token.starts_with("../")
+                || token.contains("/../")
+                || token.ends_with("/..")
+        })
+}
+
+fn terminal_command_outside_paths(
+    conn: &Connection,
+    workspace: &Path,
+    command: &str,
+) -> Vec<String> {
+    let allowed_roots: Vec<PathBuf> =
+        crate::capabilities::capability_config(conn, "terminal.exec", "allowedPaths")
+            .and_then(|value| value.as_array().cloned())
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|value| value.as_str().map(str::to_string))
+            .filter(|value| Path::new(value).is_absolute())
+            .filter_map(|value| fs::canonicalize(value).ok())
+            .collect();
+    let mut outside: Vec<String> = extract_windows_absolute_paths(command)
+        .into_iter()
+        .filter(|raw| {
+            !resolve_workspace_path(workspace, raw).is_ok()
+                && !allowed_roots
+                    .iter()
+                    .any(|root| resolve_workspace_path(root, raw).is_ok())
+        })
+        .collect();
+    if has_parent_path_traversal(command) {
+        outside.push("上级路径（..）".into());
+    }
+    outside
+}
+
 fn portable_path_display(path: &Path) -> String {
     let raw = path.to_string_lossy();
     raw.strip_prefix(r"\\?\").unwrap_or(&raw).to_string()
@@ -2609,6 +2752,43 @@ async fn run_model_step(
                 continue;
             }
 
+            if name == "run_terminal" {
+                let command = arguments
+                    .get("command")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                if !command.trim().is_empty()
+                    && let Ok(workspace) = task_workspace_dir(&conn, task_id)
+                {
+                    let outside = terminal_command_outside_paths(&conn, &workspace, command);
+                    if !outside.is_empty() {
+                        let result = json!({
+                            "error": format!(
+                                "命令包含任务工作区之外的路径：{}。已阻止执行；请改用工作区相对路径，或在「设置 → 能力 → 终端执行」参数 allowedPaths 中加入允许的目录。",
+                                outside.join("、")
+                            )
+                        })
+                        .to_string();
+                        insert_tool_message(&conn, task_id, id, name, &result, &ts)?;
+                        crate::audit::append_audit(
+                            &conn,
+                            Some(task_id),
+                            "system",
+                            "tool.decision",
+                            risk.as_deref(),
+                            Some("blocked"),
+                            Some(&json!({
+                                "callId": id,
+                                "name": name,
+                                "reason": "outside_workspace_path",
+                                "paths": outside
+                            })),
+                        )?;
+                        continue;
+                    }
+                }
+            }
+
             if tool_requires_approval(name, risk.as_deref().unwrap_or("L4")) {
                 conn.execute(
                     "INSERT OR REPLACE INTO pending_tool_calls(task_id, call_id, name, arguments, created_at)
@@ -2805,6 +2985,36 @@ pub async fn agent_decide_tool(
                 return Err(format!(
                     "能力 {capability} 缺少所需权限 {required_permission}，请到能力中心恢复后再批准。"
                 ));
+            }
+            if pending.name == "run_terminal" {
+                let command = parse_arguments(&pending.arguments)
+                    .get("command")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string();
+                let workspace = task_workspace_dir(&conn, &task_id)?;
+                let outside = terminal_command_outside_paths(&conn, &workspace, &command);
+                if !outside.is_empty() {
+                    let blocked_risk = crate::capabilities::capability_risk(&conn, capability);
+                    crate::audit::append_audit(
+                        &conn,
+                        Some(&task_id),
+                        "system",
+                        "tool.decision",
+                        blocked_risk.as_deref(),
+                        Some("blocked"),
+                        Some(&json!({
+                            "callId": call_id,
+                            "name": pending.name,
+                            "reason": "outside_workspace_path",
+                            "paths": outside
+                        })),
+                    )?;
+                    return Err(format!(
+                        "命令包含任务工作区之外的路径：{}。请在能力中心的 terminal.exec 参数 allowedPaths 中允许该目录后重新批准。",
+                        outside.join("、")
+                    ));
+                }
             }
         }
         let timeout_ms =
@@ -3663,6 +3873,91 @@ mod tests {
         assert!(resolve_terminal_cwd(&workspace, Some(" ")).is_ok());
         let displayed = portable_path_display(&sub);
         assert!(!displayed.starts_with(r"\\?\"));
+    }
+
+    #[test]
+    fn terminal_command_outside_paths_are_blocked_except_allowed_roots() {
+        let conn = Connection::open_in_memory().unwrap();
+        init_schema(&conn).unwrap();
+        crate::capabilities::ensure_registry(&conn).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = fs::canonicalize(dir.path()).unwrap();
+        let inside = workspace.join("note.txt");
+        fs::write(&inside, "inside").unwrap();
+        let inside_text = inside.to_string_lossy().to_string();
+        let allowed_dir = tempfile::tempdir().unwrap();
+        let allowed = fs::canonicalize(allowed_dir.path()).unwrap();
+        let extra_file = allowed.join("extra.txt");
+        fs::write(&extra_file, "extra").unwrap();
+        let extra_text = extra_file.to_string_lossy().to_string();
+        let extra_display = portable_path_display(&extra_file);
+
+        let absolute = extract_windows_absolute_paths(
+            r#"Get-Content "C:\Program Files\Demo\readme.txt"; Get-ChildItem D:\data; Get-Content "\\fileserver\share\a.txt""#,
+        );
+        assert_eq!(absolute.len(), 3);
+        assert!(
+            absolute
+                .iter()
+                .any(|path| path == r"C:\Program Files\Demo\readme.txt")
+        );
+        assert!(absolute.iter().any(|path| path == r"D:\data"));
+        assert!(
+            absolute
+                .iter()
+                .any(|path| path.starts_with(r"\\fileserver\share"))
+        );
+        assert!(
+            extract_windows_absolute_paths(
+                "Invoke-WebRequest https://example.com/a; Write-Output 'https://example.org'"
+            )
+            .is_empty()
+        );
+
+        assert!(
+            terminal_command_outside_paths(
+                &conn,
+                &workspace,
+                &format!("Get-Content \"{inside_text}\""),
+            )
+            .is_empty()
+        );
+        assert!(terminal_command_outside_paths(&conn, &workspace, "Get-ChildItem .").is_empty());
+        let blocked = terminal_command_outside_paths(
+            &conn,
+            &workspace,
+            r"Get-ChildItem C:\Windows; Get-ChildItem ..\secret",
+        );
+        assert!(blocked.iter().any(|path| path == r"C:\Windows"));
+        assert!(blocked.iter().any(|path| path == "上级路径（..）"));
+        assert!(
+            terminal_command_outside_paths(
+                &conn,
+                &workspace,
+                &format!("Get-Content \"{extra_text}\"")
+            )
+            .contains(&extra_display)
+        );
+
+        let config = json!({
+            "timeoutMs": 120000,
+            "maxOutputChars": 12000,
+            "allowedPaths": [allowed.to_string_lossy()]
+        })
+        .to_string();
+        conn.execute(
+            "UPDATE capabilities SET config_json = ?1 WHERE id = 'terminal.exec'",
+            params![config],
+        )
+        .unwrap();
+        assert!(
+            terminal_command_outside_paths(
+                &conn,
+                &workspace,
+                &format!("Get-Content \"{extra_text}\"")
+            )
+            .is_empty()
+        );
     }
 
     #[test]

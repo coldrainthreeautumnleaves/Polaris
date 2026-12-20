@@ -1246,3 +1246,9 @@ select:focus-visible {
   overflow: auto;
   margin: 0;
 }
+
+.background-terminal-tools {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}

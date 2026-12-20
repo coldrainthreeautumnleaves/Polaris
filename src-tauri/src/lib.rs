@@ -126,6 +126,7 @@ pub fn run() {
             terminal::run_terminal_command_background,
             terminal::list_background_terminal_tasks,
             terminal::cancel_background_terminal_task,
+            terminal::clear_finished_background_terminal_tasks,
         ])
         .run(tauri::generate_context!())
         .expect("error while running desk agent platform");

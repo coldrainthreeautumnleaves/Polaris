@@ -10,6 +10,7 @@
 > `0.1.8` 补上文件写入安全：`write_file` 覆盖前把旧内容写入 `file_backups` 并返回备份 id；设置 → 数据与审计 → 文件覆盖备份可一键撤销（新建文件则删除），仅当当前内容仍等于写入时内容才允许；之后被改过的文件会拒绝撤销。数据库 schema 到 5，旧库迁移前仍自动备份。
 > `0.1.9` 补上终端实时取消：终端设置页可用“取消运行”停止当前 ConPTY 命令；聊天里已批准的 `run_terminal` 执行期间显示“停止”，按任务取消标志中止并杀进程树，任务标记为已取消；终端结果带 `cancelled` 字段。后台任务仍未实现。
 > `0.1.10` 补上终端后台任务：终端设置页“后台运行”在 worker 线程执行，实时轮询内存任务列表（运行中 / 已完成 / 已取消 / 超时 / 失败、退出码、耗时、截尾 20,000 字输出），可取消并杀进程树；最长 10 分钟；任务只存活于当前应用会话。
+> `0.1.11` 补上模型终端命令的路径白名单：`run_terminal` 的命令文本中，字面量工作区外盘符/UNC 绝对路径及 `..` 上级路径在待审批与批准执行前被阻断；`terminal.exec.config.allowedPaths` 可配置额外允许目录；后台任务可“清理已结束”。这是词法检查，不是强沙箱。
 
 ## 一、结论
 
@@ -41,7 +42,7 @@ v1.0 的“记忆与知识库”主链已经跑通：长期记忆、知识库、
 - 风险与审批（0.1.7 已修）：`src-tauri/src/agent.rs` → `tool_permission(name)` 指向能力注册表的权限项；`capability_permits` 缺权即阻断；`tool_requires_approval(name, risk)` 由注册表风险等级计算。`agent_decide_tool` 在批准前再次核对启用状态与权限。
 - 向量模型：`src-tauri/src/embeddings.rs` → `vector_memory_hits` 的 SQL 没有 `model` 条件；`vector_knowledge_hits` 同样没有；`embedding_status` 只统计行数，没有识别“当前模型 ≠ 写入时模型”。
 - 文件写入（0.1.8 已修）：`write_file` 先写 `file_backups` 再覆盖；`restore_file_backup` 用写入内容的 SHA-256 验证“文件没被之后修改”，再恢复旧内容或删除新建文件；恢复前不改文件；单测覆盖覆盖恢复、新建撤销、后续修改拒绝撤销。
-- 终端（0.1.9 取消，0.1.10 后台任务）：`run_command_cancellable` 每 25 ms 检查取消标志并杀进程树；`run_terminal_command` 用独立 `runId` 注册取消句柄，`cancel_terminal_command` 设置标志；聊天中 `agent_decide_tool` 为已批准终端命令临时注册任务取消标志，取消后 `mark_task_cancelled`。`run_terminal_command_background` 通过 `spawn_background_command` 在 worker 线程运行，`list_background_terminal_tasks` 返回内存快照，`cancel_background_terminal_task` 设置同一取消标志；任务不跨重启持久化。
+- 终端（0.1.9 取消，0.1.10 后台任务，0.1.11 路径白名单）：`run_command_cancellable` 每 25 ms 检查取消标志并杀进程树；`run_terminal_command` 用独立 `runId` 注册取消句柄，`cancel_terminal_command` 设置标志；聊天中 `agent_decide_tool` 为已批准终端命令临时注册任务取消标志，取消后 `mark_task_cancelled`。`run_terminal_command_background` 通过 `spawn_background_command` 在 worker 线程运行，`list_background_terminal_tasks` 返回内存快照，`cancel_background_terminal_task` 设置同一取消标志，`clear_finished_background_terminal_tasks` 清理已结束任务；任务不跨重启持久化。`extract_windows_absolute_paths` + `has_parent_path_traversal` + `terminal_command_outside_paths` 在模型请求与批准执行前检查工作区外字面量路径与上级路径；`allowedPaths` 为额外白名单。
 - 记忆生命周期：`memories.expires_at` / `supersedes_id` 列存在，但 `MemoryInput` / `MemoryPatch` 不写这两个字段，检索仅按 `status='active'`。
 - 无障碍：`src/App.css:51` → `body { min-width: 960px; }`；`src/visual-refresh.css` 多处浅灰小字。
 - 字符串：`src/App.tsx` 与 `src-tauri/src/agent.rs` 直接含中文，仓库无 i18n / locale 资源。
@@ -110,15 +111,16 @@ v1.0 的“记忆与知识库”主链已经跑通：长期记忆、知识库、
 
 观察：竞品继续把“多模型 / MCP / Skill / 知识库 / 记忆 / 用量管理”做成标准配置；Polaris Agent 还缺的是**把已有特色做扎实**——能力注册表真正驱动权限、可追溯的上下文与用量、稳健的本地执行安全与无障碍——而不是继续加新模块。
 
-## 四、后续优先级（更新到 0.1.10）
+## 四、后续优先级（更新到 0.1.11）
 
 0.1.6 已完成：向量召回按当前 `embedding_model` 过滤、旧向量状态提示、最小 CSP 与真实 WebView 验证。  
 0.1.7 已完成：能力权限门禁 + 风险等级驱动审批。
 0.1.8 已完成：`write_file` 覆盖前备份 + 设置中的一键撤销（被后续修改则拒绝）。
 0.1.9 已完成：终端设置页与聊天中已批准终端命令的实时取消、杀进程树与已取消状态。
 0.1.10 已完成：终端设置页后台运行、状态/输出轮询与取消后台任务（当前会话内存）。
+0.1.11 已完成：`run_terminal` 字面量工作区外路径与上级路径阻断、`allowedPaths` 额外白名单、后台任务“清理已结束”。
 
-1. **下一项（P0/P1）**：命令内绝对路径白名单与状态清理；随后做无障碍对比度 / 200% 缩放、i18n 外置等。
+1. **下一项（P1）**：无障碍对比度 / 200% 缩放、i18n 外置、trace / usage、真实 UI 全链 E2E、`cargo audit` / SBOM。
 2. **再补 P1**：提升浅灰文字对比度到 AA，补 200% 缩放与目标尺寸检查；拆出 i18n 资源；增 trace / usage 记录与审计导出；补自动重试退避。
 3. **真实 E2E**：用现有服务商做一次完整“记住 → 新会话召回 → 来源展示 → 修改/删除 → 不再召回 → 重启恢复”的 Tauri UI 实测，并把结果写入验收文档。
 4. **v2.0 暂不提前开工**：MCP / Skill 相关资料已收集；等 v1.0 的 P0 清完、用户确认后再进入外部能力接入。

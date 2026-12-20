@@ -1766,6 +1766,20 @@ function TerminalPage({ defaultCwd }: { defaultCwd: string }) {
     }
   };
 
+  const clearFinishedBackgroundTasks = async () => {
+    if (backgroundBusy !== null) return;
+    setBackgroundBusy("clear");
+    setError(null);
+    try {
+      await invoke<number>("clear_finished_background_terminal_tasks");
+      await refreshBackgroundTasks();
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBackgroundBusy(null);
+    }
+  };
+
   const backgroundStatusLabel = (status: BackgroundTerminalTask["status"]) =>
     status === "running"
       ? "运行中"
@@ -1888,7 +1902,19 @@ function TerminalPage({ defaultCwd }: { defaultCwd: string }) {
           <div className="background-terminal">
             <div className="background-terminal-head">
               <h3>后台任务</h3>
-              <span className="small muted">自动刷新 · 最长运行 10 分钟</span>
+              <div className="background-terminal-tools">
+                <span className="small muted">自动刷新 · 最长运行 10 分钟</span>
+                {backgroundTasks.some((task) => task.status !== "running") ? (
+                  <button
+                    className="button button-ghost button-small"
+                    type="button"
+                    disabled={backgroundBusy !== null}
+                    onClick={() => void clearFinishedBackgroundTasks()}
+                  >
+                    清理已结束
+                  </button>
+                ) : null}
+              </div>
             </div>
             <div className="background-task-list">
               {backgroundTasks.map((task) => (

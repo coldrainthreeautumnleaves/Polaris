@@ -96,7 +96,7 @@ fn seeds() -> Vec<Seed> {
                 },
                 "required": ["command"]
             }),
-            config: json!({"timeoutMs": 120000, "maxOutputChars": 12000}),
+            config: json!({"timeoutMs": 120000, "maxOutputChars": 12000, "allowedPaths": []}),
         },
         Seed {
             id: "memory.manage",
