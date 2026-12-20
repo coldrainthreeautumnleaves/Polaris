@@ -226,7 +226,9 @@ cargo test
 
 GitHub Actions (`.github/workflows/ci.yml`) runs these checks on
 `windows-latest`, then builds the NSIS installer and uploads it as an artifact.
-The repository has no remote yet, so the workflow has not run on GitHub.
+CI run [50575663180](https://github.com/coldrainthreeautumnleaves/Polaris/actions/runs/50575663180)
+passed on 2026-12-20 (typecheck, build, fmt, clippy, tests, NSIS build and
+artifact upload); the artifact is named `desktop-agent-platform-nsis`.
 
 Optional real-provider smoke (reads the configured provider read-only; executes
 `remember_memory` only in a temporary in-memory database):
