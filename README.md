@@ -70,6 +70,16 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
   memories and knowledge chunks; memory/knowledge search merges keyword hits
   with cosine-ranked vector hits. Without embedding config, keyword search
   remains the fallback.
+- **Signed auto-update**: Settings → 数据与审计 → 应用更新. The UI calls the
+  Tauri Updater plugin against
+  `https://github.com/coldrainthreeautumnleaves/Polaris/releases/latest/download/latest.json`,
+  verifies the minisign signature with the public key in `tauri.conf.json`, then
+  downloads and installs with the Windows `passive` mode. The private signing
+  key is stored in the GitHub Actions repository secret
+  `TAURI_SIGNING_PRIVATE_KEY`; the v0.1.0 release contains the installer, its
+  `.sig`, and `latest.json`. The repository is currently private, so anonymous
+  access to the update endpoint returns 404 until it is made public or an
+  anonymously readable update source is configured.
 - **BYOK model chat + agent tool loop**: a conversation calls
   `/chat/completions`; the model can request terminal, memory, knowledge and
   workspace file tools. Write/process tools pause for explicit user approval;
