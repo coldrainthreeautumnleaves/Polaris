@@ -372,6 +372,7 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch, }: {
     const [pendingUserText, setPendingUserText] = useState<string | null>(null);
     const chatStreamRef = useRef<HTMLDivElement | null>(null);
     const stickToBottomRef = useRef(true);
+    const lastChatScrollTopRef = useRef(0);
     const composerRef = useRef<HTMLTextAreaElement | null>(null);
     const enterHoldTimerRef = useRef<number | null>(null);
     const enterHeldRef = useRef(false);
@@ -434,6 +435,26 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch, }: {
         pendingUserText,
         loadingHistory,
     ]);
+    useEffect(() => {
+        const node = chatStreamRef.current;
+        if (!node)
+            return;
+        let frame = 0;
+        const observer = new MutationObserver(() => {
+            if (!stickToBottomRef.current)
+                return;
+            window.cancelAnimationFrame(frame);
+            frame = window.requestAnimationFrame(() => {
+                if (stickToBottomRef.current)
+                    node.scrollTop = node.scrollHeight;
+            });
+        });
+        observer.observe(node, { childList: true, subtree: true, characterData: true });
+        return () => {
+            observer.disconnect();
+            window.cancelAnimationFrame(frame);
+        };
+    }, []);
     useEffect(() => () => {
         if (enterHoldTimerRef.current !== null) {
             window.clearTimeout(enterHoldTimerRef.current);
@@ -849,11 +870,17 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch, }: {
         {modelReady === false ? (<Notice tone="info">{t("ui_052")}<button className="link-button" onClick={() => onOpenSettings("provider")}>{t("ui_053")}</button>{t("ui_054")}</Notice>) : null}
 
         <section className="chat-panel">
-          <div className={`chat-stream ${hasConversation || loadingHistory ? "" : "chat-stream-empty"}`} aria-live="polite" ref={chatStreamRef} onScroll={(event) => {
-            const node = event.currentTarget;
-            stickToBottomRef.current =
-                node.scrollHeight - node.scrollTop - node.clientHeight < 80;
-        }}>
+            <div className={`chat-stream ${hasConversation || loadingHistory ? "" : "chat-stream-empty"}`} aria-live="polite" ref={chatStreamRef} onScroll={(event) => {
+                const node = event.currentTarget;
+                const top = node.scrollTop;
+                if (node.scrollHeight - top - node.clientHeight < 80) {
+                    stickToBottomRef.current = true;
+                }
+                else if (top < lastChatScrollTopRef.current - 1) {
+                    stickToBottomRef.current = false;
+                }
+                lastChatScrollTopRef.current = top;
+            }}>
             {loadingHistory ? (<div className="loading-line">{t("ui_055")}</div>) : messages.length === 0 && !live && pendingUserText === null ? (<div className="chat-welcome">
                 <div className="chat-welcome-mark" aria-hidden="true">
                   <Sparkles size={25} strokeWidth={1.9}/>

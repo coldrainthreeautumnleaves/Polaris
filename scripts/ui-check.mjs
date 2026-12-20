@@ -1431,4 +1431,56 @@ async function open(mocks, viewport = { width: 1280, height: 820 }) {
   await browser.close();
 }
 
+// 24) Chat stream auto-anchors at the bottom and uses the slim custom scrollbar.
+{
+  const mocks = makeMocks();
+  const taskId = "55555555-5555-4555-8555-555555555555";
+  const messages = Array.from({ length: 24 }, (_, index) => ({
+    id: index + 1,
+    role: index % 2 === 0 ? "user" : "assistant",
+    content: `滚动测试消息 ${index + 1}：` + "这是一段用来撑开聊天区域的内容。".repeat(3),
+    reasoningContent: "",
+    toolCalls: [],
+    toolCallId: null,
+    name: null,
+    createdAt: now,
+  }));
+  mocks.list_tasks = [{ id: taskId, title: "滚动条测试", status: "completed", workingDir: null, createdAt: now, updatedAt: now }];
+  mocks.agent_get_state = {
+    taskId,
+    status: "completed",
+    messages,
+    pending: [],
+    memoryReferences: [],
+    knowledgeReferences: [],
+  };
+  const { browser, page, errors } = await open(mocks);
+  await page.waitForTimeout(500);
+  const metrics = await page.evaluate(() => {
+    const stream = document.querySelector(".chat-stream");
+    const style = stream ? getComputedStyle(stream) : null;
+    return stream
+      ? {
+          top: Math.round(stream.scrollTop),
+          height: stream.clientHeight,
+          scrollHeight: stream.scrollHeight,
+          scrollbarWidth: style?.scrollbarWidth,
+        }
+      : null;
+  });
+  await page.screenshot({ path: path.join(outDir, "ui-28-chat-scrollbar.png") });
+  console.log(
+    "chat-scroll:",
+    "overflow:",
+    Boolean(metrics && metrics.scrollHeight > metrics.height),
+    "atBottom:",
+    Boolean(metrics && Math.abs(metrics.top + metrics.height - metrics.scrollHeight) <= 2),
+    "scrollbarWidth:",
+    metrics?.scrollbarWidth,
+    "errors:",
+    errors,
+  );
+  await browser.close();
+}
+
 console.log("done");

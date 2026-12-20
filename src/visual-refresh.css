@@ -1384,3 +1384,42 @@ select:focus-visible {
     height: 320px;
   }
 }
+
+/* Chat scrollbar: a slim rounded thumb with no native arrow buttons. */
+.chat-main .chat-stream {
+  scrollbar-width: auto;
+  scrollbar-color: auto;
+}
+
+.chat-main .chat-stream::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+.chat-main .chat-stream::-webkit-scrollbar-track {
+  margin: 14px 0 18px;
+  background: transparent;
+}
+
+.chat-main .chat-stream::-webkit-scrollbar-thumb {
+  min-height: 42px;
+  background: #7b859c;
+  background-clip: content-box;
+  border: 2px solid transparent;
+  border-radius: 999px;
+}
+
+.chat-main .chat-stream::-webkit-scrollbar-thumb:hover {
+  background: #647086;
+  background-clip: content-box;
+}
+
+.chat-main .chat-stream::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+.chat-main .chat-stream::-webkit-scrollbar-corner {
+  background: transparent;
+}
