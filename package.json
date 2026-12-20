@@ -2,13 +2,14 @@
   "name": "desktop-agent-platform",
   "description": "Polaris（北极星）— v1.0 开发中",
   "private": true,
-  "version": "0.1.15",
+  "version": "0.1.16",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
     "typecheck": "tsc --noEmit",
     "i18n:check": "node scripts/i18n-check.mjs",
+    "sbom:generate": "node scripts/generate-sbom.mjs",
     "ui:check": "node scripts/ui-check.mjs",
     "preview": "vite preview",
     "tauri": "tauri"
