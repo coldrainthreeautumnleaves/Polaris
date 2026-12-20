@@ -228,6 +228,14 @@ GitHub Actions (`.github/workflows/ci.yml`) runs these checks on
 `windows-latest`, then builds the NSIS installer and uploads it as an artifact.
 The repository has no remote yet, so the workflow has not run on GitHub.
 
+Optional real-provider smoke (reads the configured provider read-only; executes
+`remember_memory` only in a temporary in-memory database):
+
+```powershell
+cd src-tauri
+cargo test live_provider_tool_loop_smoke -- --ignored --nocapture
+```
+
 Optional visual smoke check (needs the Vite dev server running and local
 Microsoft Edge; writes ignored screenshots under `ui-shots/`):
 

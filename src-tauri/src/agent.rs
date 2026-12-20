@@ -3497,6 +3497,102 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "hits the configured live provider; run manually with --ignored --nocapture"]
+    fn live_provider_tool_loop_smoke() {
+        let appdata = std::env::var("APPDATA").unwrap_or_default();
+        let db_path = Path::new(&appdata)
+            .join("com.desktopagent.platform")
+            .join("agent.db");
+        if !db_path.is_file() {
+            eprintln!("live smoke skipped: app database not found at {db_path:?}");
+            return;
+        }
+        let conn =
+            Connection::open_with_flags(&db_path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+                .expect("open app db read-only");
+        let config = crate::settings::get_config_row(&conn).expect("read model config");
+        let api_key = crate::settings::get_api_key().expect("chat API key in Credential Manager");
+        assert!(!config.base_url.trim().is_empty());
+        assert!(!config.chat_model.trim().is_empty());
+
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let cancel = AtomicBool::new(false);
+        let paused = AtomicBool::new(false);
+        let messages = vec![
+            json!({
+                "role": "system",
+                "content": "你是桌面 Agent 平台的回归测试助手。用户要求调用工具时必须实际调用，不要直接回答。"
+            }),
+            json!({
+                "role": "user",
+                "content": "请必须调用 remember_memory 工具一次，把这条测试标记写入长期记忆：测试标记代号是蓝色文件夹。只调用这一个工具，不要询问确认。"
+            }),
+        ];
+        let outcome = runtime
+            .block_on(call_chat_completion_stream(
+                &config,
+                &api_key,
+                &messages,
+                &tools_json(),
+                &cancel,
+                &paused,
+                |_, _| {},
+            ))
+            .expect("first live model call");
+        let calls = normalize_tool_calls(&outcome.tool_calls);
+        assert!(
+            !calls.is_empty(),
+            "model returned no tool call; content={:?}",
+            outcome.content
+        );
+        let call = &calls[0];
+        let name = call["function"]["name"].as_str().unwrap_or_default();
+        assert_eq!(name, "remember_memory", "unexpected live tool: {name}");
+        let arguments = parse_arguments(call["function"]["arguments"].as_str().unwrap_or("{}"));
+
+        let temp_db = Connection::open_in_memory().unwrap();
+        init_schema(&temp_db).unwrap();
+        let tool_result = execute_local_tool(&temp_db, name, &arguments);
+        let saved: Value = serde_json::from_str(&tool_result).unwrap();
+        assert_eq!(saved["saved"], true, "tool failed: {tool_result}");
+
+        let mut continued = messages;
+        continued.push(json!({
+            "role": "assistant",
+            "content": outcome.content,
+            "tool_calls": outcome.tool_calls
+        }));
+        continued.push(json!({
+            "role": "tool",
+            "tool_call_id": call["id"],
+            "name": name,
+            "content": tool_result
+        }));
+        let final_outcome = runtime
+            .block_on(call_chat_completion_stream(
+                &config,
+                &api_key,
+                &continued,
+                &tools_json(),
+                &cancel,
+                &paused,
+                |_, _| {},
+            ))
+            .expect("second live model call");
+        assert!(
+            !final_outcome.content.trim().is_empty() || !final_outcome.tool_calls.is_empty(),
+            "model returned neither text nor a tool call after the tool result"
+        );
+        eprintln!(
+            "live provider tool loop ok: tool={name} saved=true final_chars={}",
+            final_outcome.content.chars().count()
+        );
+    }
+
+    #[test]
     fn cancelled_stream_returns_immediately() {
         let config = ModelConfig {
             base_url: "http://127.0.0.1:1/v1".into(),
