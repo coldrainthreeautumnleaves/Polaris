@@ -300,6 +300,19 @@ async function open(mocks) {
   await page.locator(".sidebar-settings-button").click();
   await page.waitForTimeout(300);
   await page.screenshot({ path: path.join(outDir, "ui-02-settings-provider.png") });
+  console.log(
+    "provider-list:",
+    await page.locator(".provider-list-item").count(),
+    JSON.stringify(await page.locator(".provider-list .provider-kind-badge").allTextContents()),
+  );
+  await page.locator(".provider-list-item").filter({ hasText: "向量服务商" }).click();
+  await page.waitForTimeout(150);
+  console.log(
+    "provider-embedding-edit:",
+    (await page.locator(".provider-fields").innerText()).includes("向量接口 Base URL"),
+  );
+  await page.screenshot({ path: path.join(outDir, "ui-02-settings-provider-embedding.png") });
+  await page.locator(".provider-list-item").filter({ hasText: "聊天服务商" }).click();
   for (const tab of ["data", "memory", "knowledge", "terminal", "capabilities", "appearance"]) {
     await page.locator(".settings-tab").filter({ hasText: { data: "数据与审计", memory: "记忆", knowledge: "知识库", terminal: "终端", capabilities: "能力", appearance: "外观" }[tab] }).click();
     await page.waitForTimeout(250);
@@ -401,12 +414,14 @@ async function open(mocks) {
   await page.waitForTimeout(250);
   const beforeNotice = await page.locator(".chat-main > .notice").count();
   await page.locator(".sidebar-settings-button").click();
-  const chatBlock = page.locator(".api-config-block").nth(0);
-  await chatBlock.locator("input").nth(0).fill("http://127.0.0.1:3425/v1");
-  await chatBlock.locator("input").nth(1).fill("test-chat");
-  await chatBlock.locator("input").nth(2).fill("sk-test");
+  const chatFields = page.locator(".provider-fields");
+  await chatFields.locator("input").nth(0).fill("http://127.0.0.1:3425/v1");
+  await chatFields.locator("input").nth(1).fill("test-chat");
+  await chatFields.locator("input").nth(2).fill("sk-test");
   await page.getByRole("button", { name: /保存服务商配置/ }).click();
   await page.waitForTimeout(200);
+  const providerRows = await page.locator(".provider-list-item").count();
+  const providerKinds = await page.locator(".provider-list .provider-kind-badge").allTextContents();
   await page.locator(".settings-close-button").click();
   await page.waitForTimeout(300);
   const afterNotice = await page.locator(".chat-main > .notice").count();
@@ -419,6 +434,9 @@ async function open(mocks) {
     afterNotice,
     "sendEnabled:",
     sendEnabled,
+    "providerRows:",
+    providerRows,
+    JSON.stringify(providerKinds),
     "errors:",
     errors,
   );

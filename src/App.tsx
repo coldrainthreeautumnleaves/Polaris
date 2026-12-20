@@ -2027,6 +2027,8 @@ function ProviderSettingsPage() {
   const [building, setBuilding] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [report, setReport] = useState<string | null>(null);
+  const [providerKind, setProviderKind] = useState<"chat" | "embedding">("chat");
+  const providerKindInitialized = useRef(false);
 
   const loadSettings = useCallback(async () => {
     try {
@@ -2041,6 +2043,14 @@ function ProviderSettingsPage() {
       setChatModel(config.chatModel);
       setEmbeddingModel(config.embeddingModel);
       setReasoningEffort(config.reasoningEffort ?? "high");
+      if (!providerKindInitialized.current) {
+        const hasChat = Boolean(config.baseUrl.trim() || config.chatModel.trim());
+        const hasEmbedding = Boolean(
+          config.embeddingBaseUrl.trim() || config.embeddingModel.trim(),
+        );
+        setProviderKind(!hasChat && hasEmbedding ? "embedding" : "chat");
+        providerKindInitialized.current = true;
+      }
       setError(null);
     } catch (err) {
       setError(errorText(err));
@@ -2070,6 +2080,11 @@ function ProviderSettingsPage() {
         },
       });
       setModel(next);
+      setBaseUrl(next.baseUrl);
+      setEmbeddingBaseUrl(next.embeddingBaseUrl);
+      setChatModel(next.chatModel);
+      setEmbeddingModel(next.embeddingModel);
+      setReasoningEffort(next.reasoningEffort ?? "high");
       setApiKey("");
       setEmbeddingApiKey("");
       setEmbedding(await invoke<EmbeddingStatus>("embedding_status"));
@@ -2104,6 +2119,53 @@ function ProviderSettingsPage() {
   const embeddingReady = Boolean(
     model && model.hasEmbeddingApiKey && model.embeddingBaseUrl.trim() && model.embeddingModel.trim(),
   );
+  const chatExists = Boolean(model && (model.baseUrl.trim() || model.chatModel.trim()));
+  const embeddingExists = Boolean(
+    model && (model.embeddingBaseUrl.trim() || model.embeddingModel.trim()),
+  );
+  const activeExists = providerKind === "chat" ? chatExists : embeddingExists;
+  const activeReady = providerKind === "chat" ? chatReady : embeddingReady;
+  const savedProviders: Array<{
+    kind: "chat" | "embedding";
+    label: string;
+    title: string;
+    baseUrl: string;
+    model: string;
+    ready: boolean;
+  }> = [];
+  if (model && chatExists) {
+    savedProviders.push({
+      kind: "chat",
+      label: "聊天",
+      title: "聊天服务商",
+      baseUrl: model.baseUrl,
+      model: model.chatModel,
+      ready: chatReady,
+    });
+  }
+  if (model && embeddingExists) {
+    savedProviders.push({
+      kind: "embedding",
+      label: "向量",
+      title: "向量服务商",
+      baseUrl: model.embeddingBaseUrl,
+      model: model.embeddingModel,
+      ready: embeddingReady,
+    });
+  }
+
+  const selectProviderKind = (kind: "chat" | "embedding") => {
+    if (kind === providerKind) return;
+    setProviderKind(kind);
+    setApiKey("");
+    setEmbeddingApiKey("");
+    if (!model) return;
+    setBaseUrl(model.baseUrl);
+    setEmbeddingBaseUrl(model.embeddingBaseUrl);
+    setChatModel(model.chatModel);
+    setEmbeddingModel(model.embeddingModel);
+    setReasoningEffort(model.reasoningEffort ?? "high");
+  };
 
   return (
     <div className="page-stack provider-settings">
@@ -2128,109 +2190,189 @@ function ProviderSettingsPage() {
 
       {error ? <Notice tone="error">{error}</Notice> : null}
 
+      <section className="panel provider-list-panel">
+        <div className="panel-header">
+          <div>
+            <h3>已添加的服务商</h3>
+            <p className="muted">聊天和向量放在同一个列表里，用“聊天 / 向量”标签区分用途。</p>
+          </div>
+          <Tag tone={savedProviders.length ? "ok" : "warn"}>
+            {savedProviders.length ? `${savedProviders.length} 个已添加` : "暂无"}
+          </Tag>
+        </div>
+        {savedProviders.length ? (
+          <div className="provider-list" role="list" aria-label="已添加的服务商">
+            {savedProviders.map((provider) => (
+              <button
+                key={provider.kind}
+                type="button"
+                className={`provider-list-item${providerKind === provider.kind ? " selected" : ""}`}
+                aria-pressed={providerKind === provider.kind}
+                onClick={() => selectProviderKind(provider.kind)}
+              >
+                <span className={`provider-kind-badge provider-kind-${provider.kind}`}>
+                  {provider.label}
+                </span>
+                <span className="provider-list-copy">
+                  <strong>{provider.title}</strong>
+                  <small>{provider.model || "未填写服务标识"}</small>
+                </span>
+                <span className="provider-list-url">{provider.baseUrl || "未填写 Base URL"}</span>
+                <Tag tone={provider.ready ? "ok" : "warn"}>
+                  {provider.ready ? "已就绪" : "未就绪"}
+                </Tag>
+                <span className="provider-list-edit">
+                  {providerKind === provider.kind ? "正在编辑" : "编辑"}
+                </span>
+              </button>
+            ))}
+          </div>
+        ) : (
+          <p className="small muted provider-list-empty">
+            还没有添加服务商。请在下方选择“聊天”或“向量”并填写接口信息。
+          </p>
+        )}
+        <div className="provider-list-add">
+          <span className="small muted">添加类型：</span>
+          <button
+            type="button"
+            className="button button-ghost"
+            onClick={() => selectProviderKind("chat")}
+          >
+            <Plus size={14} /> 聊天服务商
+          </button>
+          <button
+            type="button"
+            className="button button-ghost"
+            onClick={() => selectProviderKind("embedding")}
+          >
+            <Plus size={14} /> 向量服务商
+          </button>
+        </div>
+      </section>
+
       <form className="panel provider-form" onSubmit={saveModel}>
         <div className="panel-header">
           <div>
-            <h3>接口配置</h3>
-            <p className="muted">对话接口和向量接口分别独立配置，不共用地址与密钥。</p>
+            <h3>{activeExists ? "编辑服务商" : "添加服务商"}</h3>
+            <p className="muted">一次编辑一个类型；保存时不会覆盖另一种已配置类型的接口信息。</p>
           </div>
+          <Tag tone={activeReady ? "ok" : "warn"}>{activeReady ? "已就绪" : "未就绪"}</Tag>
         </div>
-        <div className="api-config-grid">
-          <section className="api-config-block">
-            <div className="api-config-head">
-              <div>
-                <span className="eyebrow">CHAT</span>
-                <h4>对话接口</h4>
-                <p className="api-config-desc">OpenAI 兼容 /chat/completions</p>
-              </div>
-              <Tag tone={chatReady ? "ok" : "warn"}>{chatReady ? "已就绪" : "未就绪"}</Tag>
-            </div>
-            <div className="form-grid api-form-fields">
-              <label className="field span-2">
-                <span>对话接口 Base URL</span>
-                <input
-                  value={baseUrl}
-                  onChange={(event) => setBaseUrl(event.target.value)}
-                  placeholder="https://api.example.com/v1"
-                  spellCheck={false}
-                  autoCapitalize="off"
-                />
-              </label>
-              <label className="field span-2">
-                <span>对话服务标识（接口的 model）</span>
-                <input
-                  value={chatModel}
-                  onChange={(event) => setChatModel(event.target.value)}
-                  placeholder="例如：deepseek-chat"
-                  spellCheck={false}
-                />
-              </label>
-              <label className="field span-2">
-                <span>对话接口 API Key</span>
-                <input
-                  type="password"
-                  value={apiKey}
-                  onChange={(event) => setApiKey(event.target.value)}
-                  placeholder={model?.hasApiKey ? "已保存；留空表示不修改" : "输入 API Key（存 Windows 凭据管理器）"}
-                  autoComplete="off"
-                  spellCheck={false}
-                />
-              </label>
-              <label className="field span-2">
-                <span>思考强度（reasoning_effort）</span>
-                <select value={reasoningEffort} onChange={(event) => setReasoningEffort(event.target.value)}>
-                  <option value="">不传（关闭思考过程）</option>
-                  <option value="low">low</option>
-                  <option value="high">high</option>
-                  <option value="max">max</option>
-                </select>
-              </label>
-            </div>
-          </section>
+        <div className="provider-kind-switch" role="tablist" aria-label="服务商类型">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={providerKind === "chat"}
+            className={`provider-kind-option${providerKind === "chat" ? " active" : ""}`}
+            onClick={() => selectProviderKind("chat")}
+          >
+            <span className="provider-kind-badge provider-kind-chat">聊天</span>
+            <span>
+              <strong>聊天接口</strong>
+              <small>OpenAI 兼容 /chat/completions</small>
+            </span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={providerKind === "embedding"}
+            className={`provider-kind-option${providerKind === "embedding" ? " active" : ""}`}
+            onClick={() => selectProviderKind("embedding")}
+          >
+            <span className="provider-kind-badge provider-kind-embedding">向量</span>
+            <span>
+              <strong>向量接口</strong>
+              <small>OpenAI 兼容 /embeddings</small>
+            </span>
+          </button>
+        </div>
 
-          <section className="api-config-block">
-            <div className="api-config-head">
-              <div>
-                <span className="eyebrow">EMBEDDING</span>
-                <h4>向量接口</h4>
-                <p className="api-config-desc">OpenAI 兼容 /embeddings</p>
-              </div>
-              <Tag tone={embeddingReady ? "ok" : "warn"}>{embeddingReady ? "已就绪" : "未就绪"}</Tag>
-            </div>
-            <div className="form-grid api-form-fields">
-              <label className="field span-2">
-                <span>向量接口 Base URL</span>
-                <input
-                  value={embeddingBaseUrl}
-                  onChange={(event) => setEmbeddingBaseUrl(event.target.value)}
-                  placeholder="https://embedding.example.com/v1"
-                  spellCheck={false}
-                  autoCapitalize="off"
-                />
-              </label>
-              <label className="field span-2">
-                <span>向量检索服务标识（接口的 model）</span>
-                <input
-                  value={embeddingModel}
-                  onChange={(event) => setEmbeddingModel(event.target.value)}
-                  placeholder="例如：text-embedding-3-small"
-                  spellCheck={false}
-                />
-              </label>
-              <label className="field span-2">
-                <span>向量接口 API Key</span>
-                <input
-                  type="password"
-                  value={embeddingApiKey}
-                  onChange={(event) => setEmbeddingApiKey(event.target.value)}
-                  placeholder={model?.hasEmbeddingApiKey ? "已保存；留空表示不修改" : "输入向量接口 API Key（单独保存）"}
-                  autoComplete="off"
-                  spellCheck={false}
-                />
-              </label>
-            </div>
-          </section>
-        </div>
+        {providerKind === "chat" ? (
+          <div className="form-grid api-form-fields provider-fields">
+            <label className="field span-2">
+              <span>对话接口 Base URL</span>
+              <input
+                value={baseUrl}
+                onChange={(event) => setBaseUrl(event.target.value)}
+                placeholder="https://api.example.com/v1"
+                spellCheck={false}
+                autoCapitalize="off"
+              />
+            </label>
+            <label className="field span-2">
+              <span>对话服务标识（接口的 model）</span>
+              <input
+                value={chatModel}
+                onChange={(event) => setChatModel(event.target.value)}
+                placeholder="例如：deepseek-chat"
+                spellCheck={false}
+              />
+            </label>
+            <label className="field span-2">
+              <span>对话接口 API Key</span>
+              <input
+                type="password"
+                value={apiKey}
+                onChange={(event) => setApiKey(event.target.value)}
+                placeholder={
+                  model?.hasApiKey ? "已保存；留空表示不修改" : "输入 API Key（存 Windows 凭据管理器）"
+                }
+                autoComplete="off"
+                spellCheck={false}
+              />
+            </label>
+            <label className="field span-2">
+              <span>思考强度（reasoning_effort）</span>
+              <select
+                value={reasoningEffort}
+                onChange={(event) => setReasoningEffort(event.target.value)}
+              >
+                <option value="">不传（关闭思考过程）</option>
+                <option value="low">low</option>
+                <option value="high">high</option>
+                <option value="max">max</option>
+              </select>
+            </label>
+          </div>
+        ) : (
+          <div className="form-grid api-form-fields provider-fields">
+            <label className="field span-2">
+              <span>向量接口 Base URL</span>
+              <input
+                value={embeddingBaseUrl}
+                onChange={(event) => setEmbeddingBaseUrl(event.target.value)}
+                placeholder="https://embedding.example.com/v1"
+                spellCheck={false}
+                autoCapitalize="off"
+              />
+            </label>
+            <label className="field span-2">
+              <span>向量检索服务标识（接口的 model）</span>
+              <input
+                value={embeddingModel}
+                onChange={(event) => setEmbeddingModel(event.target.value)}
+                placeholder="例如：text-embedding-3-small"
+                spellCheck={false}
+              />
+            </label>
+            <label className="field span-2">
+              <span>向量接口 API Key</span>
+              <input
+                type="password"
+                value={embeddingApiKey}
+                onChange={(event) => setEmbeddingApiKey(event.target.value)}
+                placeholder={
+                  model?.hasEmbeddingApiKey
+                    ? "已保存；留空表示不修改"
+                    : "输入向量接口 API Key（单独保存）"
+                }
+                autoComplete="off"
+                spellCheck={false}
+              />
+            </label>
+          </div>
+        )}
         <div className="form-actions provider-form-actions">
           <span className="small muted">
             {model && !model.keyringAvailable

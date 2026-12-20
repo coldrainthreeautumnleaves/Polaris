@@ -158,8 +158,10 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
 - **Mainstream chat layout**: left sidebar lists chat sessions and keeps the
   Settings button at the bottom-left; the right side is the conversation
   workspace (messages, approval cards, references, composer). Clicking Settings
-  opens a modal dialog with a dedicated **服务商** tab (independent chat and
-  embedding endpoints, service identifiers, API keys, vector index) plus tabs for 数据与审计, 记忆,
+  opens a modal dialog with a dedicated **服务商** tab: one combined "已添加的服务商"
+  list shows saved chat and embedding providers together with explicit 聊天 / 向量
+  badges, while a typed editor switches between the independent chat and
+  embedding endpoints, service identifiers, API keys and vector index; plus tabs for 数据与审计, 记忆,
   知识库, 终端 and 能力. Closing supports the close button, backdrop click, and
   Escape.
 - **Redesigned visual system**: a quiet neutral canvas instead of a nested
