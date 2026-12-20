@@ -39,6 +39,7 @@ const APP_COMMANDS: &[&str] = &[
     "list_task_checkpoints",
     "list_shells",
     "run_terminal_command",
+    "cancel_terminal_command",
 ];
 
 fn main() {

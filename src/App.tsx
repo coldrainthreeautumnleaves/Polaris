@@ -165,6 +165,7 @@ type TerminalResult = {
   output: string;
   exitCode: number | null;
   timedOut: boolean;
+  cancelled: boolean;
   durationMs: number;
 };
 
@@ -712,6 +713,9 @@ function ChatPage({
   const hasConversation =
     messages.length > 0 || pendingCount > 0 || live !== null || pendingUserText !== null;
   const activeRunTaskId = live?.taskId ?? view?.taskId ?? null;
+  const decidingTerminal =
+    deciding !== null &&
+    (view?.pending.some((call) => call.callId === deciding && call.name === "run_terminal") ?? false);
   const canRetry =
     Boolean(view?.taskId) &&
     !sending &&
@@ -1119,7 +1123,7 @@ function ChatPage({
                     {pausing ? "请稍候……" : paused ? "继续" : "暂停"}
                   </button>
                 ) : null}
-                {live !== null ? (
+                {live !== null || decidingTerminal ? (
                   <button
                     className="button button-small composer-stop"
                     type="button"
@@ -1621,8 +1625,10 @@ function TerminalPage({ defaultCwd }: { defaultCwd: string }) {
   const [command, setCommand] = useState("");
   const [result, setResult] = useState<TerminalResult | null>(null);
   const [running, setRunning] = useState(false);
+  const [stopRequested, setStopRequested] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const runIdRef = useRef<string | null>(null);
 
   useEffect(() => {
     if (!cwd && defaultCwd) setCwd(defaultCwd);
@@ -1651,8 +1657,11 @@ function TerminalPage({ defaultCwd }: { defaultCwd: string }) {
     event?.preventDefault();
     if (!command.trim() || running) return;
     setRunning(true);
+    setStopRequested(false);
     setError(null);
     setResult(null);
+    const runId = crypto.randomUUID();
+    runIdRef.current = runId;
     try {
       const response = await invoke<TerminalResult>("run_terminal_command", {
         request: {
@@ -1661,13 +1670,29 @@ function TerminalPage({ defaultCwd }: { defaultCwd: string }) {
           cwd: cwd.trim() || null,
           timeoutMs: 120_000,
         },
+        runId,
       });
       setResult(response);
     } catch (err) {
       setError(errorText(err));
     } finally {
+      if (runIdRef.current === runId) runIdRef.current = null;
       setRunning(false);
+      setStopRequested(false);
       inputRef.current?.focus();
+    }
+  };
+
+  const cancelRun = async () => {
+    const runId = runIdRef.current;
+    if (!runId || !running || stopRequested) return;
+    setStopRequested(true);
+    setError(null);
+    try {
+      await invoke<boolean>("cancel_terminal_command", { runId });
+    } catch (err) {
+      setStopRequested(false);
+      setError(errorText(err));
     }
   };
 
@@ -1730,6 +1755,17 @@ function TerminalPage({ defaultCwd }: { defaultCwd: string }) {
             <button className="button button-primary" type="submit" disabled={running || !command.trim()}>
               {running ? "执行中……" : "运行"}
             </button>
+            {running ? (
+              <button
+                className="button button-small composer-stop"
+                type="button"
+                disabled={stopRequested}
+                onClick={() => void cancelRun()}
+              >
+                <Square size={11} />
+                {stopRequested ? "正在取消……" : "取消运行"}
+              </button>
+            ) : null}
           </div>
         </form>
 
@@ -1738,12 +1774,14 @@ function TerminalPage({ defaultCwd }: { defaultCwd: string }) {
         {result ? (
           <div className="terminal-result">
             <div className="terminal-meta">
-              <Tag tone={result.timedOut ? "warn" : result.exitCode === 0 ? "ok" : "warn"}>
-                {result.timedOut
-                  ? "已超时"
-                  : result.exitCode === null
-                    ? "无退出码"
-                    : `退出码 ${result.exitCode}`}
+              <Tag tone={result.cancelled || result.timedOut ? "warn" : result.exitCode === 0 ? "ok" : "warn"}>
+                {result.cancelled
+                  ? "已取消"
+                  : result.timedOut
+                    ? "已超时"
+                    : result.exitCode === null
+                      ? "无退出码"
+                      : `退出码 ${result.exitCode}`}
               </Tag>
               <span className="small muted">{result.durationMs} ms</span>
             </div>

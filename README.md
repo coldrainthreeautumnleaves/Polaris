@@ -97,7 +97,7 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
   downloads and installs with the Windows `passive` mode. The password-protected
   private signing key and its password are stored by the user in the GitHub
   Actions repository secrets `TAURI_SIGNING_PRIVATE_KEY` and
-  `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`; the public v0.1.8 release contains the
+  `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`; the public v0.1.9 release contains the
   installer, its `.sig`, and `latest.json`. Verified end-to-end on 2026-12-20:
   a 0.1.0 install updated through 0.1.1 to 0.1.2 via the real UI; later
   versions were installed from their signed NSIS builds.
@@ -138,9 +138,12 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
   is marked `cancelled`, and the browser shows “已取消”. A “重试” button then calls
   `agent_retry`, which removes messages after the last user message and reruns
   that turn. Pause, resume, cancellation and retry requests are audited. The
-  run time budget keeps counting while paused. A terminal command already
-  running is still governed by its timeout; stopping it mid-process is not yet
-  supported.
+  run time budget keeps counting while paused. An approved terminal command is
+  cancellable while it runs: the composer shows “停止” during the approved
+  execution, and the Rust terminal loop kills the child process tree on the
+  per-task cancel flag. The Settings → 终端 page has its own “取消运行” button
+  using a per-run id; both paths return a result tagged “已取消” and append a
+  terminal cancellation audit entry.
 - **Memory & knowledge tools for the agent**: `remember_memory` writes a
   long-term memory only after explicit user approval (web UI shows the content,
   kind and scope); `remember_knowledge` writes a knowledge-base document

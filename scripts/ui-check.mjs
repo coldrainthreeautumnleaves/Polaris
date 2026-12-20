@@ -167,6 +167,7 @@ async function open(mocks) {
     };
     let cancelFlag = false;
     let pauseFlag = false;
+    let terminalCancelled = false;
     window.__TAURI_INTERNALS__ = {
       metadata: { currentWindow: { label: "main" } },
       transformCallback: (callback) => {
@@ -265,6 +266,35 @@ async function open(mocks) {
             path: row.path,
             restoredExistingFile: row.previousExisted,
           };
+        }
+        if (cmd === "run_terminal_command") {
+          terminalCancelled = false;
+          const command = args.request?.command ?? "";
+          if (command.includes("long task")) {
+            for (let i = 0; i < 100; i += 1) {
+              if (terminalCancelled) {
+                return {
+                  output: "partial output before cancel",
+                  exitCode: null,
+                  timedOut: false,
+                  cancelled: true,
+                  durationMs: (i + 1) * 50,
+                };
+              }
+              await new Promise((resolve) => setTimeout(resolve, 50));
+            }
+          }
+          return {
+            output: `mock output: ${command}`,
+            exitCode: 0,
+            timedOut: false,
+            cancelled: false,
+            durationMs: 10,
+          };
+        }
+        if (cmd === "cancel_terminal_command") {
+          terminalCancelled = true;
+          return true;
         }
         if (cmd === "agent_retry") {
           const nowIso = new Date().toISOString();
@@ -980,6 +1010,35 @@ async function open(mocks) {
     errors,
   );
   await page.screenshot({ path: path.join(outDir, "ui-19-file-backup-restored.png") });
+  await browser.close();
+}
+
+// 17) Cancel a running terminal command from the Settings terminal page.
+{
+  const { browser, page, errors } = await open(makeMocks());
+  await page.waitForTimeout(250);
+  await page.locator(".sidebar-settings-button").click();
+  await page.locator(".settings-tab").filter({ hasText: "终端" }).click();
+  await page.waitForTimeout(200);
+  await page.locator(".terminal-panel textarea").fill("long task");
+  await page.getByRole("button", { name: "运行" }).click();
+  await page.waitForTimeout(200);
+  const cancelVisible = await page.getByRole("button", { name: "取消运行" }).isVisible();
+  await page.getByRole("button", { name: "取消运行" }).click();
+  await page.waitForTimeout(500);
+  const panelText = (await page.locator(".settings-content").innerText()).replace(/\s+/g, " ");
+  console.log(
+    "terminal-cancel:",
+    "buttonVisible:",
+    cancelVisible,
+    "resultCancelled:",
+    panelText.includes("已取消"),
+    "runAgainEnabled:",
+    await page.getByRole("button", { name: "运行" }).isEnabled(),
+    "errors:",
+    errors,
+  );
+  await page.screenshot({ path: path.join(outDir, "ui-20-terminal-cancelled.png") });
   await browser.close();
 }
 

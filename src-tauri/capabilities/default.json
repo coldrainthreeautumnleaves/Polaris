@@ -52,6 +52,7 @@
     "allow-save-task-checkpoint",
     "allow-list-task-checkpoints",
     "allow-list-shells",
-    "allow-run-terminal-command"
+    "allow-run-terminal-command",
+    "allow-cancel-terminal-command"
   ]
 }

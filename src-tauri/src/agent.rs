@@ -2,7 +2,7 @@ use crate::AppState;
 use crate::knowledge::{KnowledgeHit, search_knowledge_rows};
 use crate::memory::{Memory, search_memory_rows};
 use crate::settings::{ModelConfig, get_api_key, get_config_row};
-use crate::terminal::{TerminalRequest, run_command_sync};
+use crate::terminal::TerminalRequest;
 use chrono::Utc;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
@@ -1723,6 +1723,7 @@ fn terminal_tool_result(
     json!({
         "exitCode": result.exit_code,
         "timedOut": result.timed_out,
+        "cancelled": result.cancelled,
         "durationMs": result.duration_ms,
         "output": truncate_chars(&result.output, max_output_chars),
         "outputTruncated": truncated,
@@ -2839,6 +2840,7 @@ pub async fn agent_decide_tool(
         (pending, timeout_ms, max_output_chars)
     };
 
+    let mut cancelled_by_user = false;
     let tool_content = if approve {
         match pending.name.as_str() {
             "run_terminal" => {
@@ -2873,12 +2875,28 @@ pub async fn agent_decide_tool(
                                         cwd: Some(portable_path_display(&cwd)),
                                         timeout_ms: Some(timeout_ms),
                                     };
-                                    match run_command_sync(request) {
-                                        Ok(result) => terminal_tool_result(
-                                            &result,
-                                            max_output_chars,
-                                            Some(&workspace),
-                                        ),
+                                    let cancel = begin_cancel(&state, &task_id);
+                                    let cancel_for_task = Arc::clone(&cancel);
+                                    let joined = tauri::async_runtime::spawn_blocking(move || {
+                                        crate::terminal::run_command_cancellable(
+                                            request,
+                                            Some(cancel_for_task.as_ref()),
+                                        )
+                                    })
+                                    .await;
+                                    cancelled_by_user = cancel.load(Ordering::SeqCst);
+                                    finish_cancel(&state, &task_id, &cancel);
+                                    let outcome = joined
+                                        .map_err(|error| format!("终端任务执行失败：{error}"))?;
+                                    match outcome {
+                                        Ok(result) => {
+                                            cancelled_by_user |= result.cancelled;
+                                            terminal_tool_result(
+                                                &result,
+                                                max_output_chars,
+                                                Some(&workspace),
+                                            )
+                                        }
                                         Err(error) => json!({"error": error}).to_string(),
                                     }
                                 }
@@ -2924,7 +2942,13 @@ pub async fn agent_decide_tool(
             "system",
             "tool.result",
             None,
-            Some(if approve { "executed" } else { "denied" }),
+            Some(if cancelled_by_user {
+                "cancelled"
+            } else if approve {
+                "executed"
+            } else {
+                "denied"
+            }),
             Some(&json!({
                 "callId": call_id,
                 "name": pending.name,
@@ -2937,6 +2961,10 @@ pub async fn agent_decide_tool(
             params![task_id, tool_content, call_id, pending.name, now()],
         )
         .map_err(|e| e.to_string())?;
+    }
+
+    if cancelled_by_user {
+        return mark_task_cancelled(&state, &task_id);
     }
 
     let still_pending: i64 = {
@@ -3601,6 +3629,7 @@ mod tests {
             output: output.clone(),
             exit_code: Some(0),
             timed_out: false,
+            cancelled: false,
             duration_ms: 3,
         };
         let payload: Value =

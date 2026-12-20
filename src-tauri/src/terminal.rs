@@ -2,6 +2,7 @@ use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 use serde::{Deserialize, Serialize};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -22,6 +23,7 @@ pub struct TerminalResult {
     pub output: String,
     pub exit_code: Option<i32>,
     pub timed_out: bool,
+    pub cancelled: bool,
     pub duration_ms: u64,
 }
 
@@ -99,7 +101,10 @@ fn kill_process_tree(_pid: u32) {}
 /// This is the system-level execution core: it does not use a browser shell,
 /// fake terminal or a shell-less API. PowerShell / cmd is a real child process
 /// attached to a Windows pseudo console.
-pub fn run_command_sync(request: TerminalRequest) -> Result<TerminalResult, String> {
+pub fn run_command_cancellable(
+    request: TerminalRequest,
+    cancel: Option<&AtomicBool>,
+) -> Result<TerminalResult, String> {
     let command = request.command.trim();
     if command.is_empty() {
         return Err("命令不能为空".into());
@@ -160,6 +165,16 @@ pub fn run_command_sync(request: TerminalRequest) -> Result<TerminalResult, Stri
     builder.cwd(&cwd);
     builder.env("TERM", "xterm-256color");
 
+    if cancel.is_some_and(|flag| flag.load(Ordering::SeqCst)) {
+        return Ok(TerminalResult {
+            output: String::new(),
+            exit_code: None,
+            timed_out: false,
+            cancelled: true,
+            duration_ms: 0,
+        });
+    }
+
     let mut child = pair
         .slave
         .spawn_command(builder)
@@ -212,9 +227,20 @@ pub fn run_command_sync(request: TerminalRequest) -> Result<TerminalResult, Stri
     let timeout =
         Duration::from_millis(request.timeout_ms.unwrap_or(120_000).clamp(1_000, 600_000));
     let mut timed_out = false;
+    let mut cancelled = false;
     let exit_code;
 
     loop {
+        if cancel.is_some_and(|flag| flag.load(Ordering::SeqCst)) {
+            cancelled = true;
+            if let Some(pid) = pid {
+                kill_process_tree(pid);
+            }
+            let _ = killer.kill();
+            let _ = child.wait();
+            exit_code = None;
+            break;
+        }
         match child.try_wait() {
             Ok(Some(status)) => {
                 exit_code = Some(status.exit_code() as i32);
@@ -252,14 +278,16 @@ pub fn run_command_sync(request: TerminalRequest) -> Result<TerminalResult, Stri
         output,
         exit_code,
         timed_out,
+        cancelled,
         duration_ms: started.elapsed().as_millis() as u64,
     })
 }
 
 #[tauri::command]
-pub fn run_terminal_command(
+pub async fn run_terminal_command(
     state: tauri::State<'_, crate::AppState>,
     request: TerminalRequest,
+    run_id: Option<String>,
 ) -> Result<TerminalResult, String> {
     let enabled = {
         let conn = state
@@ -276,9 +304,30 @@ pub fn run_terminal_command(
         "shell": request.shell.clone().unwrap_or_else(|| "powershell".into()),
         "cwd": request.cwd.clone()
     });
-    let result = run_command_sync(request)?;
+    let run_id = run_id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+    let cancel = Arc::new(AtomicBool::new(false));
+    state
+        .terminal_cancellations
+        .lock()
+        .map_err(|_| "终端取消状态已损坏".to_string())?
+        .insert(run_id.clone(), Arc::clone(&cancel));
+    let cancel_for_task = Arc::clone(&cancel);
+    let outcome = tauri::async_runtime::spawn_blocking(move || {
+        run_command_cancellable(request, Some(cancel_for_task.as_ref()))
+    })
+    .await
+    .map_err(|error| format!("终端任务执行失败：{error}"))?;
+    if let Ok(mut map) = state.terminal_cancellations.lock()
+        && map
+            .get(&run_id)
+            .is_some_and(|current| Arc::ptr_eq(current, &cancel))
+    {
+        map.remove(&run_id);
+    }
+    let result = outcome?;
     detail["exitCode"] = serde_json::json!(result.exit_code);
     detail["timedOut"] = serde_json::json!(result.timed_out);
+    detail["cancelled"] = serde_json::json!(result.cancelled);
     detail["durationMs"] = serde_json::json!(result.duration_ms);
     {
         let conn = state
@@ -298,18 +347,50 @@ pub fn run_terminal_command(
     Ok(result)
 }
 
+#[tauri::command]
+pub fn cancel_terminal_command(
+    state: tauri::State<'_, crate::AppState>,
+    run_id: String,
+) -> Result<bool, String> {
+    let flag = state
+        .terminal_cancellations
+        .lock()
+        .map_err(|_| "终端取消状态已损坏".to_string())?
+        .get(&run_id)
+        .cloned();
+    let Some(flag) = flag else {
+        return Ok(false);
+    };
+    flag.store(true, Ordering::SeqCst);
+    if let Ok(conn) = state.db.lock() {
+        let _ = crate::audit::append_audit(
+            &conn,
+            None,
+            "user",
+            "terminal.cancel",
+            Some("L2"),
+            Some("requested"),
+            Some(&serde_json::json!({"runId": run_id})),
+        );
+    }
+    Ok(true)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn runs_powershell_through_conpty() {
-        let result = run_command_sync(TerminalRequest {
-            command: "Write-Output 'hello-from-pty'".into(),
-            shell: Some("powershell".into()),
-            cwd: None,
-            timeout_ms: Some(20_000),
-        })
+        let result = run_command_cancellable(
+            TerminalRequest {
+                command: "Write-Output 'hello-from-pty'".into(),
+                shell: Some("powershell".into()),
+                cwd: None,
+                timeout_ms: Some(20_000),
+            },
+            None,
+        )
         .unwrap();
         assert!(
             !result.timed_out,
@@ -326,24 +407,30 @@ mod tests {
 
     #[test]
     fn refuses_unknown_shell() {
-        let error = run_command_sync(TerminalRequest {
-            command: "echo hi".into(),
-            shell: Some("definitely-not-a-shell".into()),
-            cwd: None,
-            timeout_ms: Some(1_000),
-        })
+        let error = run_command_cancellable(
+            TerminalRequest {
+                command: "echo hi".into(),
+                shell: Some("definitely-not-a-shell".into()),
+                cwd: None,
+                timeout_ms: Some(1_000),
+            },
+            None,
+        )
         .unwrap_err();
         assert!(error.contains("不支持的终端类型"));
     }
 
     #[test]
     fn runs_cmd_through_conpty() {
-        let result = run_command_sync(TerminalRequest {
-            command: "echo hello-from-cmd".into(),
-            shell: Some("cmd".into()),
-            cwd: None,
-            timeout_ms: Some(20_000),
-        })
+        let result = run_command_cancellable(
+            TerminalRequest {
+                command: "echo hello-from-cmd".into(),
+                shell: Some("cmd".into()),
+                cwd: None,
+                timeout_ms: Some(20_000),
+            },
+            None,
+        )
         .unwrap();
         assert!(!result.timed_out, "output: {:?}", result.output);
         assert_eq!(result.exit_code, Some(0), "output: {:?}", result.output);
@@ -352,5 +439,56 @@ mod tests {
             "output: {:?}",
             result.output
         );
+    }
+
+    #[test]
+    fn cancels_running_powershell_and_returns_quickly() {
+        let flag = Arc::new(AtomicBool::new(false));
+        let setter = {
+            let flag = Arc::clone(&flag);
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(300));
+                flag.store(true, Ordering::SeqCst);
+            })
+        };
+        let started = Instant::now();
+        let result = run_command_cancellable(
+            TerminalRequest {
+                command: "Start-Sleep -Seconds 20".into(),
+                shell: Some("powershell".into()),
+                cwd: None,
+                timeout_ms: Some(30_000),
+            },
+            Some(flag.as_ref()),
+        )
+        .unwrap();
+        setter.join().unwrap();
+        assert!(result.cancelled, "output: {:?}", result.output);
+        assert!(!result.timed_out);
+        assert!(result.exit_code.is_none());
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "cancel took {:?}",
+            started.elapsed()
+        );
+    }
+
+    #[test]
+    fn already_cancelled_flag_does_not_start_a_process() {
+        let flag = AtomicBool::new(true);
+        let result = run_command_cancellable(
+            TerminalRequest {
+                command: "Write-Output 'must-not-run'".into(),
+                shell: Some("powershell".into()),
+                cwd: None,
+                timeout_ms: Some(20_000),
+            },
+            Some(&flag),
+        )
+        .unwrap();
+        assert!(result.cancelled);
+        assert!(!result.timed_out);
+        assert!(result.output.is_empty());
+        assert_eq!(result.duration_ms, 0);
     }
 }
