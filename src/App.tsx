@@ -169,6 +169,23 @@ type TerminalResult = {
   durationMs: number;
 };
 
+type BackgroundTerminalTask = {
+  id: string;
+  command: string;
+  shell: string;
+  cwd: string;
+  status: "running" | "completed" | "cancelled" | "timed_out" | "failed";
+  exitCode: number | null;
+  timedOut: boolean;
+  cancelled: boolean;
+  output: string;
+  outputTruncated: boolean;
+  error: string | null;
+  startedAt: string;
+  finishedAt: string | null;
+  durationMs: number | null;
+};
+
 type ShellInfo = {
   id: string;
   label: string;
@@ -1626,9 +1643,27 @@ function TerminalPage({ defaultCwd }: { defaultCwd: string }) {
   const [result, setResult] = useState<TerminalResult | null>(null);
   const [running, setRunning] = useState(false);
   const [stopRequested, setStopRequested] = useState(false);
+  const [backgroundTasks, setBackgroundTasks] = useState<BackgroundTerminalTask[]>([]);
+  const [backgroundStarting, setBackgroundStarting] = useState(false);
+  const [backgroundBusy, setBackgroundBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const runIdRef = useRef<string | null>(null);
+
+  const refreshBackgroundTasks = useCallback(async () => {
+    try {
+      setBackgroundTasks(await invoke<BackgroundTerminalTask[]>("list_background_terminal_tasks"));
+    } catch {
+      // A pending foreground command must stay usable even if the background
+      // task list refresh fails.
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshBackgroundTasks();
+    const timer = window.setInterval(() => void refreshBackgroundTasks(), 900);
+    return () => window.clearInterval(timer);
+  }, [refreshBackgroundTasks]);
 
   useEffect(() => {
     if (!cwd && defaultCwd) setCwd(defaultCwd);
@@ -1696,6 +1731,52 @@ function TerminalPage({ defaultCwd }: { defaultCwd: string }) {
     }
   };
 
+  const runInBackground = async () => {
+    if (!command.trim() || running || backgroundStarting) return;
+    setBackgroundStarting(true);
+    setError(null);
+    try {
+      await invoke<BackgroundTerminalTask>("run_terminal_command_background", {
+        request: {
+          command: command.trim(),
+          shell,
+          cwd: cwd.trim() || null,
+          timeoutMs: 600_000,
+        },
+      });
+      await refreshBackgroundTasks();
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBackgroundStarting(false);
+    }
+  };
+
+  const cancelBackgroundTask = async (taskId: string) => {
+    if (backgroundBusy !== null) return;
+    setBackgroundBusy(taskId);
+    setError(null);
+    try {
+      await invoke<boolean>("cancel_background_terminal_task", { id: taskId });
+      await refreshBackgroundTasks();
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBackgroundBusy(null);
+    }
+  };
+
+  const backgroundStatusLabel = (status: BackgroundTerminalTask["status"]) =>
+    status === "running"
+      ? "运行中"
+      : status === "completed"
+        ? "已完成"
+        : status === "cancelled"
+          ? "已取消"
+          : status === "timed_out"
+            ? "已超时"
+            : "失败";
+
   const example = shell === "cmd" ? "cd" : "Get-Location";
 
   return (
@@ -1752,6 +1833,15 @@ function TerminalPage({ defaultCwd }: { defaultCwd: string }) {
             <button className="button button-ghost button-small" type="button" onClick={() => setCommand(example)}>
               填入示例
             </button>
+            <button
+              className="button button-small"
+              type="button"
+              disabled={running || backgroundStarting || !command.trim()}
+              onClick={() => void runInBackground()}
+              title="后台运行不会阻塞当前界面，最长 10 分钟；可在下方后台任务列表取消"
+            >
+              {backgroundStarting ? "启动中……" : "后台运行"}
+            </button>
             <button className="button button-primary" type="submit" disabled={running || !command.trim()}>
               {running ? "执行中……" : "运行"}
             </button>
@@ -1793,6 +1883,56 @@ function TerminalPage({ defaultCwd }: { defaultCwd: string }) {
             <span>运行一条命令后，原始输出、退出码和耗时显示在这里。</span>
           </div>
         )}
+
+        {backgroundTasks.length > 0 ? (
+          <div className="background-terminal">
+            <div className="background-terminal-head">
+              <h3>后台任务</h3>
+              <span className="small muted">自动刷新 · 最长运行 10 分钟</span>
+            </div>
+            <div className="background-task-list">
+              {backgroundTasks.map((task) => (
+                <article className="background-task" key={task.id}>
+                  <div className="background-task-meta">
+                    <Tag
+                      tone={
+                        task.status === "completed"
+                          ? "ok"
+                          : task.status === "running"
+                            ? "neutral"
+                            : "warn"
+                      }
+                    >
+                      {backgroundStatusLabel(task.status)}
+                    </Tag>
+                    <span className="small muted">
+                      {formatDate(task.startedAt)}
+                      {task.durationMs !== null ? ` · ${task.durationMs} ms` : ""}
+                    </span>
+                  </div>
+                  <code className="background-task-command">{task.command}</code>
+                  {task.error ? <Notice tone="error">{task.error}</Notice> : null}
+                  {task.output ? (
+                    <pre className="terminal-output">{stripAnsi(task.output)}</pre>
+                  ) : null}
+                  {task.status === "running" ? (
+                    <div className="form-actions">
+                      <button
+                        className="button button-small composer-stop"
+                        type="button"
+                        disabled={backgroundBusy !== null}
+                        onClick={() => void cancelBackgroundTask(task.id)}
+                      >
+                        <Square size={11} />
+                        {backgroundBusy === task.id ? "正在取消……" : "取消后台任务"}
+                      </button>
+                    </div>
+                  ) : null}
+                </article>
+              ))}
+            </div>
+          </div>
+        ) : null}
       </section>
     </div>
   );

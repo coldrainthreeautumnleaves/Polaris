@@ -53,6 +53,9 @@
     "allow-list-task-checkpoints",
     "allow-list-shells",
     "allow-run-terminal-command",
-    "allow-cancel-terminal-command"
+    "allow-cancel-terminal-command",
+    "allow-run-terminal-command-background",
+    "allow-list-background-terminal-tasks",
+    "allow-cancel-background-terminal-task"
   ]
 }

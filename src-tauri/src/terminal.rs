@@ -1,3 +1,4 @@
+use chrono::Utc;
 use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 use serde::{Deserialize, Serialize};
 use std::io::{Read, Write};
@@ -25,6 +26,43 @@ pub struct TerminalResult {
     pub timed_out: bool,
     pub cancelled: bool,
     pub duration_ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackgroundTerminalTask {
+    pub id: String,
+    pub command: String,
+    pub shell: String,
+    pub cwd: String,
+    pub status: String,
+    pub exit_code: Option<i32>,
+    pub timed_out: bool,
+    pub cancelled: bool,
+    pub output: String,
+    pub output_truncated: bool,
+    pub error: Option<String>,
+    pub started_at: String,
+    pub finished_at: Option<String>,
+    pub duration_ms: Option<u64>,
+}
+
+#[derive(Debug)]
+pub struct BackgroundTerminalHandle {
+    pub snapshot: Mutex<BackgroundTerminalTask>,
+    pub cancel: Arc<AtomicBool>,
+}
+
+const MAX_BACKGROUND_OUTPUT_CHARS: usize = 20_000;
+
+fn cap_background_output(text: &str) -> (String, bool) {
+    let total = text.chars().count();
+    if total <= MAX_BACKGROUND_OUTPUT_CHARS {
+        return (text.to_string(), false);
+    }
+    let omitted = total - MAX_BACKGROUND_OUTPUT_CHARS;
+    let tail: String = text.chars().skip(omitted).collect();
+    (format!("……前 {omitted} 个字符已省略\n{tail}"), true)
 }
 
 fn default_cwd() -> PathBuf {
@@ -376,6 +414,187 @@ pub fn cancel_terminal_command(
     Ok(true)
 }
 
+fn spawn_background_command(request: TerminalRequest, id: String) -> Arc<BackgroundTerminalHandle> {
+    let command = request.command.trim().to_string();
+    let shell = request.shell.clone().unwrap_or_else(|| "powershell".into());
+    let cwd = request
+        .cwd
+        .clone()
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or_else(|| default_cwd().to_string_lossy().into_owned());
+    let cancel = Arc::new(AtomicBool::new(false));
+    let snapshot = BackgroundTerminalTask {
+        id,
+        command,
+        shell,
+        cwd,
+        status: "running".into(),
+        exit_code: None,
+        timed_out: false,
+        cancelled: false,
+        output: String::new(),
+        output_truncated: false,
+        error: None,
+        started_at: Utc::now().to_rfc3339(),
+        finished_at: None,
+        duration_ms: None,
+    };
+    let handle = Arc::new(BackgroundTerminalHandle {
+        snapshot: Mutex::new(snapshot),
+        cancel: Arc::clone(&cancel),
+    });
+    let thread_handle = Arc::clone(&handle);
+    std::thread::spawn(move || {
+        let outcome = run_command_cancellable(request, Some(cancel.as_ref()));
+        let mut snapshot = match thread_handle.snapshot.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        snapshot.finished_at = Some(Utc::now().to_rfc3339());
+        match outcome {
+            Ok(result) => {
+                snapshot.exit_code = result.exit_code;
+                snapshot.timed_out = result.timed_out;
+                snapshot.cancelled = result.cancelled;
+                snapshot.duration_ms = Some(result.duration_ms);
+                snapshot.status = if result.cancelled {
+                    "cancelled"
+                } else if result.timed_out {
+                    "timed_out"
+                } else {
+                    "completed"
+                }
+                .into();
+                let (output, truncated) = cap_background_output(&result.output);
+                snapshot.output = output;
+                snapshot.output_truncated = truncated;
+            }
+            Err(error) => {
+                snapshot.status = "failed".into();
+                snapshot.error = Some(error);
+            }
+        }
+    });
+    handle
+}
+
+#[tauri::command]
+pub fn run_terminal_command_background(
+    state: tauri::State<'_, crate::AppState>,
+    request: TerminalRequest,
+) -> Result<BackgroundTerminalTask, String> {
+    let enabled = {
+        let conn = state
+            .db
+            .lock()
+            .map_err(|_| "数据库状态已损坏（锁被污染）".to_string())?;
+        crate::capabilities::capability_enabled(&conn, "terminal.exec")?
+    };
+    if !enabled {
+        return Err("终端执行能力已在能力中心停用".into());
+    }
+    if request.command.trim().is_empty() {
+        return Err("命令不能为空".into());
+    }
+    let id = uuid::Uuid::new_v4().to_string();
+    let handle = spawn_background_command(request, id.clone());
+    {
+        let mut tasks = state
+            .background_terminals
+            .lock()
+            .map_err(|_| "后台任务状态已损坏".to_string())?;
+        tasks.insert(id.clone(), Arc::clone(&handle));
+    }
+    let snapshot = handle
+        .snapshot
+        .lock()
+        .map_err(|_| "后台任务状态已损坏".to_string())?
+        .clone();
+    {
+        let conn = state
+            .db
+            .lock()
+            .map_err(|_| "数据库状态已损坏（锁被污染）".to_string())?;
+        crate::audit::append_audit(
+            &conn,
+            None,
+            "user",
+            "terminal.background.start",
+            Some("L2"),
+            Some("allowed"),
+            Some(&serde_json::json!({
+                "id": id,
+                "command": snapshot.command,
+                "shell": snapshot.shell,
+                "cwd": snapshot.cwd
+            })),
+        )?;
+    }
+    Ok(snapshot)
+}
+
+#[tauri::command]
+pub fn list_background_terminal_tasks(
+    state: tauri::State<'_, crate::AppState>,
+) -> Result<Vec<BackgroundTerminalTask>, String> {
+    let handles: Vec<Arc<BackgroundTerminalHandle>> = {
+        let tasks = state
+            .background_terminals
+            .lock()
+            .map_err(|_| "后台任务状态已损坏".to_string())?;
+        tasks.values().cloned().collect()
+    };
+    let mut snapshots = Vec::with_capacity(handles.len());
+    for handle in handles {
+        let snapshot = handle
+            .snapshot
+            .lock()
+            .map_err(|_| "后台任务状态已损坏".to_string())?
+            .clone();
+        snapshots.push(snapshot);
+    }
+    snapshots.sort_by(|left, right| right.started_at.cmp(&left.started_at));
+    Ok(snapshots)
+}
+
+#[tauri::command]
+pub fn cancel_background_terminal_task(
+    state: tauri::State<'_, crate::AppState>,
+    id: String,
+) -> Result<bool, String> {
+    let handle = state
+        .background_terminals
+        .lock()
+        .map_err(|_| "后台任务状态已损坏".to_string())?
+        .get(&id)
+        .cloned();
+    let Some(handle) = handle else {
+        return Ok(false);
+    };
+    {
+        let snapshot = handle
+            .snapshot
+            .lock()
+            .map_err(|_| "后台任务状态已损坏".to_string())?;
+        if snapshot.status != "running" {
+            return Ok(false);
+        }
+    }
+    handle.cancel.store(true, Ordering::SeqCst);
+    if let Ok(conn) = state.db.lock() {
+        let _ = crate::audit::append_audit(
+            &conn,
+            None,
+            "user",
+            "terminal.background.cancel",
+            Some("L2"),
+            Some("requested"),
+            Some(&serde_json::json!({"id": id})),
+        );
+    }
+    Ok(true)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -490,5 +709,88 @@ mod tests {
         assert!(!result.timed_out);
         assert!(result.output.is_empty());
         assert_eq!(result.duration_ms, 0);
+    }
+
+    fn wait_for_background(
+        handle: &Arc<BackgroundTerminalHandle>,
+        timeout: Duration,
+    ) -> BackgroundTerminalTask {
+        let started = Instant::now();
+        loop {
+            let snapshot = handle
+                .snapshot
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .clone();
+            if snapshot.status != "running" {
+                return snapshot;
+            }
+            assert!(
+                started.elapsed() < timeout,
+                "background task stayed running for {:?}",
+                started.elapsed()
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    #[test]
+    fn background_command_completes_and_exposes_output() {
+        let handle = spawn_background_command(
+            TerminalRequest {
+                command: "Write-Output 'background-complete'".into(),
+                shell: Some("powershell".into()),
+                cwd: None,
+                timeout_ms: Some(20_000),
+            },
+            "background-complete-test".into(),
+        );
+        let snapshot = wait_for_background(&handle, Duration::from_secs(20));
+        assert_eq!(
+            snapshot.status, "completed",
+            "output: {:?}",
+            snapshot.output
+        );
+        assert_eq!(snapshot.exit_code, Some(0));
+        assert!(!snapshot.cancelled);
+        assert!(snapshot.output.contains("background-complete"));
+        assert!(snapshot.finished_at.is_some());
+        assert!(snapshot.duration_ms.is_some());
+    }
+
+    #[test]
+    fn background_command_can_be_cancelled_with_its_process_tree() {
+        let handle = spawn_background_command(
+            TerminalRequest {
+                command: "Start-Sleep -Seconds 20".into(),
+                shell: Some("powershell".into()),
+                cwd: None,
+                timeout_ms: Some(30_000),
+            },
+            "background-cancel-test".into(),
+        );
+        std::thread::sleep(Duration::from_millis(500));
+        assert_eq!(
+            handle
+                .snapshot
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .status,
+            "running"
+        );
+        handle.cancel.store(true, Ordering::SeqCst);
+        let snapshot = wait_for_background(&handle, Duration::from_secs(5));
+        assert_eq!(
+            snapshot.status, "cancelled",
+            "output: {:?}",
+            snapshot.output
+        );
+        assert!(snapshot.cancelled);
+        assert!(snapshot.exit_code.is_none());
+        assert!(
+            snapshot
+                .duration_ms
+                .is_some_and(|duration| duration < 5_000)
+        );
     }
 }

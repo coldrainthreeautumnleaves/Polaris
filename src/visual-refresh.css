@@ -1187,3 +1187,62 @@ select:focus-visible {
 .session-delete:disabled {
   opacity: 0.28;
 }
+
+/* Background terminal tasks */
+.background-terminal {
+  margin-top: 22px;
+  padding-top: 18px;
+  border-top: 1px solid var(--ui-border);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.background-terminal-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.background-terminal-head h3 {
+  margin: 0;
+  font-size: 15px;
+}
+
+.background-task-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.background-task {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  background: #ffffff;
+  border: 1px solid var(--ui-border);
+  border-radius: 12px;
+}
+
+.background-task-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.background-task-command {
+  display: block;
+  color: #4f5562;
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.background-task .terminal-output {
+  max-height: 220px;
+  overflow: auto;
+  margin: 0;
+}

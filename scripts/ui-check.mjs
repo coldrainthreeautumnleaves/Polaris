@@ -131,6 +131,7 @@ function makeMocks(overrides = {}) {
       { fileName: "agent-20261219-163000-123.db", createdAt: now, sizeBytes: 122880 },
     ],
     list_file_backups: [],
+    list_background_terminal_tasks: [],
     list_tasks: [],
     list_memories: memories,
     list_documents: [],
@@ -294,6 +295,61 @@ async function open(mocks) {
         }
         if (cmd === "cancel_terminal_command") {
           terminalCancelled = true;
+          return true;
+        }
+        if (cmd === "run_terminal_command_background") {
+          const request = args.request ?? {};
+          const task = {
+            id: `bg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+            command: request.command ?? "",
+            shell: request.shell ?? "powershell",
+            cwd: request.cwd ?? "",
+            status: "running",
+            exitCode: null,
+            timedOut: false,
+            cancelled: false,
+            output: "",
+            outputTruncated: false,
+            error: null,
+            startedAt: new Date().toISOString(),
+            finishedAt: null,
+            durationMs: null,
+          };
+          mockData.list_background_terminal_tasks = [
+            task,
+            ...(Array.isArray(mockData.list_background_terminal_tasks) ? mockData.list_background_terminal_tasks : []),
+          ];
+          const isLong = task.command.includes("background long");
+          setTimeout(
+            () => {
+              if (task.status !== "running") return;
+              task.status = "completed";
+              task.exitCode = 0;
+              task.output = `background output: ${task.command}`;
+              task.finishedAt = new Date().toISOString();
+              task.durationMs = isLong ? 60000 : 60;
+            },
+            isLong ? 60000 : 80,
+          );
+          return { ...task };
+        }
+        if (cmd === "list_background_terminal_tasks") {
+          const list = Array.isArray(mockData.list_background_terminal_tasks)
+            ? mockData.list_background_terminal_tasks
+            : [];
+          return list.map((task) => ({ ...task }));
+        }
+        if (cmd === "cancel_background_terminal_task") {
+          const list = Array.isArray(mockData.list_background_terminal_tasks)
+            ? mockData.list_background_terminal_tasks
+            : [];
+          const task = list.find((item) => item.id === args.id);
+          if (!task || task.status !== "running") return false;
+          task.status = "cancelled";
+          task.cancelled = true;
+          task.exitCode = null;
+          task.finishedAt = new Date().toISOString();
+          task.durationMs = 100;
           return true;
         }
         if (cmd === "agent_retry") {
@@ -1021,7 +1077,7 @@ async function open(mocks) {
   await page.locator(".settings-tab").filter({ hasText: "终端" }).click();
   await page.waitForTimeout(200);
   await page.locator(".terminal-panel textarea").fill("long task");
-  await page.getByRole("button", { name: "运行" }).click();
+  await page.getByRole("button", { name: "运行", exact: true }).click();
   await page.waitForTimeout(200);
   const cancelVisible = await page.getByRole("button", { name: "取消运行" }).isVisible();
   await page.getByRole("button", { name: "取消运行" }).click();
@@ -1034,11 +1090,51 @@ async function open(mocks) {
     "resultCancelled:",
     panelText.includes("已取消"),
     "runAgainEnabled:",
-    await page.getByRole("button", { name: "运行" }).isEnabled(),
+    await page.getByRole("button", { name: "运行", exact: true }).isEnabled(),
     "errors:",
     errors,
   );
   await page.screenshot({ path: path.join(outDir, "ui-20-terminal-cancelled.png") });
+  await browser.close();
+}
+
+// 18) Background terminal tasks complete and can be cancelled.
+{
+  const { browser, page, errors } = await open(makeMocks());
+  await page.waitForTimeout(250);
+  await page.locator(".sidebar-settings-button").click();
+  await page.locator(".settings-tab").filter({ hasText: "终端" }).click();
+  await page.waitForTimeout(200);
+  await page.locator(".terminal-panel textarea").fill("background finish");
+  await page.getByRole("button", { name: "后台运行" }).click();
+  await page.waitForTimeout(220);
+  const startedCard = page.locator(".background-task").filter({ hasText: "background finish" });
+  const startedText = (await startedCard.innerText()).replace(/\s+/g, " ");
+  await page.waitForTimeout(1100);
+  const finishedText = (await startedCard.innerText()).replace(/\s+/g, " ");
+  await page.locator(".terminal-panel textarea").fill("background long");
+  await page.getByRole("button", { name: "后台运行" }).click();
+  await page.waitForTimeout(300);
+  const runningCard = page.locator(".background-task").filter({ hasText: "background long" });
+  const cancelButton = runningCard.getByRole("button", { name: "取消后台任务" });
+  const cancelVisible = await cancelButton.isVisible();
+  await cancelButton.click();
+  await page.waitForTimeout(1000);
+  const cancelledText = (await runningCard.innerText()).replace(/\s+/g, " ");
+  console.log(
+    "terminal-background:",
+    "startedRunning:",
+    startedText.includes("运行中"),
+    "finished:",
+    finishedText.includes("已完成") && finishedText.includes("background output: background finish"),
+    "cancelVisible:",
+    cancelVisible,
+    "cancelled:",
+    cancelledText.includes("已取消"),
+    "errors:",
+    errors,
+  );
+  await page.screenshot({ path: path.join(outDir, "ui-21-terminal-background.png") });
   await browser.close();
 }
 
