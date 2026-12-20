@@ -1,6 +1,6 @@
 [package]
 name = "desktop-agent-platform"
-version = "0.1.11"
+version = "0.1.12"
 description = "Polaris（北极星）— v1.0 开发中"
 authors = ["The Project Contributors"]
 license = "MIT"

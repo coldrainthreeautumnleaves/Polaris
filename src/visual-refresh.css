@@ -10,7 +10,7 @@
   --ui-sidebar: #f0efea;
   --ui-surface: #ffffff;
   --ui-ink: #1f222b;
-  --ui-muted: #7a7e89;
+  --ui-muted: #666b78;
   --ui-border: #e5e3db;
   --ui-border-soft: #eeece4;
   --ui-shadow-card: 0 1px 2px rgba(20, 22, 28, 0.02), 0 8px 26px rgba(20, 22, 28, 0.035);
@@ -27,6 +27,8 @@ body,
 
 body {
   color: var(--ui-ink);
+  min-width: 0;
+  min-height: 0;
 }
 
 ::selection {
@@ -37,7 +39,7 @@ button:focus-visible,
 input:focus-visible,
 textarea:focus-visible,
 select:focus-visible {
-  outline: 2px solid rgb(var(--accent-rgb) / 0.42);
+  outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
 
@@ -52,7 +54,7 @@ select:focus-visible {
 }
 
 .window-chrome-title {
-  color: #8a8d96;
+  color: #666b78;
   font-size: 10px;
   font-weight: 500;
   letter-spacing: 0.08em;
@@ -67,7 +69,7 @@ select:focus-visible {
 .window-control {
   width: 38px;
   height: 26px;
-  color: #7d818b;
+  color: #666b78;
 }
 
 .window-control:hover {
@@ -119,7 +121,7 @@ select:focus-visible {
 
 .session-brand small {
   margin-top: 1px;
-  color: #8a8d95;
+  color: #666b78;
   font-size: 10.5px;
   letter-spacing: 0.015em;
 }
@@ -149,7 +151,7 @@ select:focus-visible {
 
 .session-list-head {
   padding: 17px 7px 4px;
-  color: #92959d;
+  color: #666b78;
   font-size: 10.5px;
   font-weight: 600;
   letter-spacing: 0.08em;
@@ -158,7 +160,7 @@ select:focus-visible {
 .session-list-head span:last-child {
   min-width: 18px;
   padding: 1px 5px;
-  color: #7f828b;
+  color: #666b78;
   font-size: 10px;
   font-weight: 600;
   background: #e5e4dd;
@@ -171,7 +173,7 @@ select:focus-visible {
 
 .session-empty {
   margin: 4px 8px;
-  color: #8e9199;
+  color: #666b78;
   font-size: 11.5px;
   line-height: 1.65;
 }
@@ -206,7 +208,7 @@ select:focus-visible {
 }
 
 .session-copy small {
-  color: #8e9199;
+  color: #666b78;
   font-size: 10.5px;
 }
 
@@ -288,7 +290,7 @@ select:focus-visible {
 .chat-connection-chip {
   gap: 7px;
   padding: 0;
-  color: #83868e;
+  color: #666b78;
   font-size: 11.5px;
   background: transparent;
   border: 0;
@@ -369,12 +371,12 @@ select:focus-visible {
 
 .chat-panel .bubble-assistant .reasoning-block {
   border-left-color: #e0dfd8;
-  color: #858a96;
+  color: #666b78;
   font-size: 12px;
 }
 
 .chat-panel .bubble-assistant .reasoning-block summary {
-  color: #747985;
+  color: #666b78;
   font-weight: 500;
 }
 
@@ -411,7 +413,7 @@ select:focus-visible {
 
 .chat-welcome p {
   max-width: 480px;
-  color: #747884;
+  color: #666b78;
   font-size: 13.5px;
   line-height: 1.75;
 }
@@ -435,7 +437,7 @@ select:focus-visible {
 }
 
 .suggestion::after {
-  color: #a5a7ac;
+  color: #666b78;
   font-size: 13px;
 }
 
@@ -453,7 +455,7 @@ select:focus-visible {
 
 .chat-welcome p.chat-welcome-note {
   margin-top: 4px;
-  color: #999ba2;
+  color: #666b78;
   font-size: 11.5px;
   line-height: 1.6;
 }
@@ -488,7 +490,7 @@ select:focus-visible {
 }
 
 .chat-panel .composer textarea::placeholder {
-  color: #9a9ca3;
+  color: #666b78;
 }
 
 .chat-panel .composer-row {
@@ -497,7 +499,7 @@ select:focus-visible {
 }
 
 .chat-panel .composer-row .small.muted {
-  color: #999ba2;
+  color: #666b78;
   font-size: 11px;
 }
 
@@ -600,7 +602,7 @@ select:focus-visible {
 .settings-modal .panel-header p {
   max-width: 720px;
   margin-top: 4px;
-  color: #858892;
+  color: #666b78;
   font-size: 12px;
   line-height: 1.65;
 }
@@ -747,7 +749,7 @@ select:focus-visible {
 
 .stat-card .small.muted {
   font-size: 11px;
-  color: #8a8d96;
+  color: #666b78;
 }
 
 .kv {
@@ -756,7 +758,7 @@ select:focus-visible {
 }
 
 .kv dt {
-  color: #8a8d97;
+  color: #666b78;
   font-size: 12px;
 }
 
@@ -837,7 +839,7 @@ select:focus-visible {
 .settings-close-button {
   width: 30px;
   height: 30px;
-  color: #888c96;
+  color: #666b78;
   background: transparent;
   border-radius: 9px;
 }
@@ -882,7 +884,7 @@ select:focus-visible {
 .settings-modal .settings-tab-icon {
   width: 24px;
   height: 24px;
-  color: #9195a0;
+  color: #666b78;
   background: transparent;
   border-radius: 8px;
 }
@@ -951,7 +953,7 @@ select:focus-visible {
 .provider-overview p {
   max-width: 560px;
   margin: 7px 0 0;
-  color: #7d818c;
+  color: #666b78;
   font-size: 12.5px;
   line-height: 1.7;
 }
@@ -998,12 +1000,12 @@ select:focus-visible {
 }
 
 .provider-list-copy small {
-  color: #7f838e;
+  color: #666b78;
   font-size: 11.5px;
 }
 
 .provider-list-url {
-  color: #8b8e98;
+  color: #666b78;
   font-size: 11.5px;
 }
 
@@ -1059,7 +1061,7 @@ select:focus-visible {
 }
 
 .provider-kind-option small {
-  color: #858993;
+  color: #666b78;
   font-size: 11px;
 }
 
@@ -1088,7 +1090,7 @@ select:focus-visible {
 }
 
 .provider-dialog-close {
-  color: #888c96;
+  color: #666b78;
   background: transparent;
   border-radius: 9px;
 }
@@ -1165,7 +1167,7 @@ select:focus-visible {
   width: 24px;
   height: 24px;
   padding: 0;
-  color: #9a9da6;
+  color: #666b78;
   background: transparent;
   border: 0;
   border-radius: 7px;
@@ -1251,4 +1253,21 @@ select:focus-visible {
   display: flex;
   align-items: center;
   gap: 10px;
+}
+
+
+/* WCAG 2.2 AA contrast pass for remaining legacy small text/icons */
+.session-list-head span:last-child {
+  color: #565b67;
+}
+
+.theme-card-copy small,
+.shell-tab:not(.shell-tab-active),
+.terminal-placeholder,
+.empty-mark {
+  color: #666b78;
+}
+
+.session-delete {
+  opacity: 1;
 }

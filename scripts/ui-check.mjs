@@ -145,9 +145,9 @@ function makeMocks(overrides = {}) {
   };
 }
 
-async function open(mocks) {
+async function open(mocks, viewport = { width: 1280, height: 820 }) {
   const browser = await chromium.launch({ executablePath: edge, headless: true });
-  const page = await browser.newPage({ viewport: { width: 1280, height: 820 } });
+  const page = await browser.newPage({ viewport });
   const errors = [];
   page.on("pageerror", (error) => errors.push(`pageerror: ${error.message}`));
   page.on("console", (message) => {
@@ -1152,6 +1152,58 @@ async function open(mocks) {
     "errors:",
     errors,
   );
+  await browser.close();
+}
+
+// 19) Narrow viewport (equivalent to 200% zoom of the 1280px window) should reflow.
+{
+  const { browser, page, errors } = await open(makeMocks(), { width: 640, height: 410 });
+  await page.waitForTimeout(300);
+  const chatMetrics = await page.evaluate(() => ({
+    viewport: window.innerWidth,
+    docScroll: document.documentElement.scrollWidth,
+    bodyScroll: document.body.scrollWidth,
+  }));
+  await page.screenshot({ path: path.join(outDir, "ui-22-reflow-640-chat.png") });
+  await page.locator(".sidebar-settings-button").click();
+  await page.waitForTimeout(300);
+  let maxTabScroll = 0;
+  let worstTab = "";
+  let modalWidth = 0;
+  let modalWithinViewport = true;
+  let modalBottomWithinViewport = true;
+  for (const tab of ["服务商", "数据与审计", "记忆", "知识库", "终端", "能力", "外观"]) {
+    await page.locator(".settings-tab").filter({ hasText: tab }).click();
+    await page.waitForTimeout(160);
+    const metrics = await page.evaluate(() => {
+      const modal = document.querySelector(".settings-modal");
+      const rect = modal?.getBoundingClientRect();
+      return {
+        viewport: window.innerWidth,
+        docScroll: document.documentElement.scrollWidth,
+        modalWidth: rect ? Math.round(rect.width) : 0,
+        modalWithinViewport: rect ? rect.right <= window.innerWidth + 1 : false,
+        modalBottomWithinViewport: rect ? rect.bottom <= window.innerHeight + 1 : false,
+      };
+    });
+    if (metrics.docScroll > maxTabScroll) {
+      maxTabScroll = metrics.docScroll;
+      worstTab = tab;
+    }
+    modalWidth = metrics.modalWidth;
+    modalWithinViewport &&= metrics.modalWithinViewport;
+    modalBottomWithinViewport &&= metrics.modalBottomWithinViewport;
+  }
+  const settingsMetrics = {
+    viewport: 640,
+    maxTabScroll,
+    worstTab,
+    modalWidth,
+    modalWithinViewport,
+    modalBottomWithinViewport,
+  };
+  await page.screenshot({ path: path.join(outDir, "ui-23-reflow-640-settings.png") });
+  console.log("reflow-640:", JSON.stringify(chatMetrics), JSON.stringify(settingsMetrics), "errors:", errors);
   await browser.close();
 }
 

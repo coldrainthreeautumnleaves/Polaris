@@ -108,7 +108,7 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
   downloads and installs with the Windows `passive` mode. The password-protected
   private signing key and its password are stored by the user in the GitHub
   Actions repository secrets `TAURI_SIGNING_PRIVATE_KEY` and
-  `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`; the public v0.1.11 release contains the
+  `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`; the public v0.1.12 release contains the
   installer, its `.sig`, and `latest.json`. Verified end-to-end on 2026-12-20:
   a 0.1.0 install updated through 0.1.1 to 0.1.2 via the real UI; later
   versions were installed from their signed NSIS builds.
@@ -223,7 +223,13 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
   locks page scrolling while open, closes on Escape and restores the previous
   focus; notices use `role="status"` / `role="alert"`; the composer textarea
   has an accessible label; OS `prefers-reduced-motion` collapses animations and
-  transitions.
+  transitions. Neutral text and icon colors meet the WCAG AA 4.5:1 / 3:1
+  targets on the canvas, sidebar, surface and settings backgrounds (an
+  automated Playwright contrast pass reports 0 failing text nodes across the
+  welcome screen and all seven settings tabs), focus outlines use a solid
+  accent color, and the removed `body min-width: 960px` lets a 640×410 CSS
+  viewport — equivalent to 200% zoom on the 1280×820 window — reflow without
+  horizontal page overflow in chat or any settings tab.
 - **Frameless window chrome**: the Tauri window runs with
   `decorations: false`; the app draws its own slim title bar (drag region via
   `data-tauri-drag-region`) with self-drawn **minimize / maximize-restore /

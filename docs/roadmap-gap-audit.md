@@ -11,6 +11,7 @@
 > `0.1.9` 补上终端实时取消：终端设置页可用“取消运行”停止当前 ConPTY 命令；聊天里已批准的 `run_terminal` 执行期间显示“停止”，按任务取消标志中止并杀进程树，任务标记为已取消；终端结果带 `cancelled` 字段。后台任务仍未实现。
 > `0.1.10` 补上终端后台任务：终端设置页“后台运行”在 worker 线程执行，实时轮询内存任务列表（运行中 / 已完成 / 已取消 / 超时 / 失败、退出码、耗时、截尾 20,000 字输出），可取消并杀进程树；最长 10 分钟；任务只存活于当前应用会话。
 > `0.1.11` 补上模型终端命令的路径白名单：`run_terminal` 的命令文本中，字面量工作区外盘符/UNC 绝对路径及 `..` 上级路径在待审批与批准执行前被阻断；`terminal.exec.config.allowedPaths` 可配置额外允许目录；后台任务可“清理已结束”。这是词法检查，不是强沙箱。
+> `0.1.12` 做了无障碍一轮：视觉层中性小字/图标颜色提升到 AA（自动 Playwright 对比度审计在聊天 + 7 个设置标签均为 0 失败），焦点描边改实色 accent；移除 `body min-width: 960px` 后 640×410 CSS 视口（1280×820 窗口的 200% 缩放等价）在聊天与全部设置标签无横向溢出，弹窗在视口内。Narrator 冒烟、目标尺寸全量审计、i18n 仍待做。
 
 ## 一、结论
 
@@ -27,7 +28,7 @@ v1.0 的“记忆与知识库”主链已经跑通：长期记忆、知识库、
 | P1（0.1.8 已修） | `write_file` 直接覆盖，无备份、无撤销；不是回收站 / 隔离 | 计划要求危险操作可撤销、文件操作保留原路径与备份；目前只有审批，没有失败后的恢复手段 |
 | P1 | 长期记忆的 `expires_at`、`superseded` 只有字段，没有写入入口、过期过滤和替代链 UI | v1.0 的“过期 / 被替代”仅停在 schema；`04` 的小版本池也列了冲突 / 过期 / 合并，可与下一项一起排期 |
 | P1 | i18n 未外置：`App.tsx` 约 338 行含硬编码中文，`agent.rs` 约 208 行 | 计划明确 v1.0 起 zh-CN 字符串外置；当前换语言/提取文案困难 |
-| P1 | WCAG 2.2 AA 未达标：对比度粗算见下；`body { min-width: 960px }` 阻止窄屏 reflow | 计划把全键盘、对比度、200% 缩放、减少动画列为验收目标；当前只有焦点陷阱、状态 role 和减少动画 |
+| P1（0.1.12 已修对比度 / 640×410 重排；Narrator 等仍待做） | WCAG 2.2 AA 未达标：对比度粗算见下；`body { min-width: 960px }` 阻止窄屏 reflow | 计划把全键盘、对比度、200% 缩放、减少动画列为验收目标；当前只有焦点陷阱、状态 role 和减少动画 |
 | P1 | 无 trace id / 真实 token usage 落库 / 脱敏诊断包；审计日志没有导出入口 | `02 §4.10` 要求可观测性；目前只能看最近审计，不能导出或按任务汇总用量 |
 | P1 | 无模型调用自动重试退避 / 429 睡眠 | 计划要求限流与重试退避；目前只有手动“重试”按钮和工具不支持降级 |
 | P2 | 真实 Tauri UI 的“记住 → 新会话召回 → 来源展示 → 删除后不再召回 → 重启恢复”全链还未跑完；真实 embedding API 未做联调 | 已有真实模型工具环冒烟、真实更新和真实删除，但完整验收叙事仍差这一环 |
@@ -44,7 +45,7 @@ v1.0 的“记忆与知识库”主链已经跑通：长期记忆、知识库、
 - 文件写入（0.1.8 已修）：`write_file` 先写 `file_backups` 再覆盖；`restore_file_backup` 用写入内容的 SHA-256 验证“文件没被之后修改”，再恢复旧内容或删除新建文件；恢复前不改文件；单测覆盖覆盖恢复、新建撤销、后续修改拒绝撤销。
 - 终端（0.1.9 取消，0.1.10 后台任务，0.1.11 路径白名单）：`run_command_cancellable` 每 25 ms 检查取消标志并杀进程树；`run_terminal_command` 用独立 `runId` 注册取消句柄，`cancel_terminal_command` 设置标志；聊天中 `agent_decide_tool` 为已批准终端命令临时注册任务取消标志，取消后 `mark_task_cancelled`。`run_terminal_command_background` 通过 `spawn_background_command` 在 worker 线程运行，`list_background_terminal_tasks` 返回内存快照，`cancel_background_terminal_task` 设置同一取消标志，`clear_finished_background_terminal_tasks` 清理已结束任务；任务不跨重启持久化。`extract_windows_absolute_paths` + `has_parent_path_traversal` + `terminal_command_outside_paths` 在模型请求与批准执行前检查工作区外字面量路径与上级路径；`allowedPaths` 为额外白名单。
 - 记忆生命周期：`memories.expires_at` / `supersedes_id` 列存在，但 `MemoryInput` / `MemoryPatch` 不写这两个字段，检索仅按 `status='active'`。
-- 无障碍：`src/App.css:51` → `body { min-width: 960px; }`；`src/visual-refresh.css` 多处浅灰小字。
+- 无障碍（0.1.12 已修第一轮）：已移除 `body min-width: 960px` 的约束（visual-refresh 的 `min-width: 0` 覆盖）；`src/visual-refresh.css` 低对比中性色统一 `#666b78` 并覆盖遗留元素；自动对比度审计与 640×410 reflow 通过。Narrator / 200% 实机缩放 / 目标尺寸全量复核未做。
 - 字符串：`src/App.tsx` 与 `src-tauri/src/agent.rs` 直接含中文，仓库无 i18n / locale 资源。
 
 ### 对比度粗算（sRGB，WCAG AA 普通文字要求 4.5:1）
@@ -111,7 +112,7 @@ v1.0 的“记忆与知识库”主链已经跑通：长期记忆、知识库、
 
 观察：竞品继续把“多模型 / MCP / Skill / 知识库 / 记忆 / 用量管理”做成标准配置；Polaris Agent 还缺的是**把已有特色做扎实**——能力注册表真正驱动权限、可追溯的上下文与用量、稳健的本地执行安全与无障碍——而不是继续加新模块。
 
-## 四、后续优先级（更新到 0.1.11）
+## 四、后续优先级（更新到 0.1.12）
 
 0.1.6 已完成：向量召回按当前 `embedding_model` 过滤、旧向量状态提示、最小 CSP 与真实 WebView 验证。  
 0.1.7 已完成：能力权限门禁 + 风险等级驱动审批。
@@ -119,8 +120,9 @@ v1.0 的“记忆与知识库”主链已经跑通：长期记忆、知识库、
 0.1.9 已完成：终端设置页与聊天中已批准终端命令的实时取消、杀进程树与已取消状态。
 0.1.10 已完成：终端设置页后台运行、状态/输出轮询与取消后台任务（当前会话内存）。
 0.1.11 已完成：`run_terminal` 字面量工作区外路径与上级路径阻断、`allowedPaths` 额外白名单、后台任务“清理已结束”。
+0.1.12 已完成：中性文字/图标对比度修复、solid focus accent、640×410 窄视口重排检查；i18n 未动。
 
-1. **下一项（P1）**：无障碍对比度 / 200% 缩放、i18n 外置、trace / usage、真实 UI 全链 E2E、`cargo audit` / SBOM。
+1. **下一项（P1）**：i18n 外置、trace / usage、Narrator / 目标尺寸复核、真实 UI 全链 E2E、`cargo audit` / SBOM。
 2. **再补 P1**：提升浅灰文字对比度到 AA，补 200% 缩放与目标尺寸检查；拆出 i18n 资源；增 trace / usage 记录与审计导出；补自动重试退避。
 3. **真实 E2E**：用现有服务商做一次完整“记住 → 新会话召回 → 来源展示 → 修改/删除 → 不再召回 → 重启恢复”的 Tauri UI 实测，并把结果写入验收文档。
 4. **v2.0 暂不提前开工**：MCP / Skill 相关资料已收集；等 v1.0 的 P0 清完、用户确认后再进入外部能力接入。
