@@ -1906,7 +1906,7 @@ function CapabilitiesPage() {
           <span className="eyebrow">能力注册表 v1</span>
           <h2>能力中心</h2>
           <p>
-            同一份注册表驱动能力清单、工具和权限。可修改名称、风险、权限、参数与开关；新增条目只登记元数据，未接线的不会显示为运行中。
+            同一份注册表驱动能力清单、工具和权限。L2 及以上每次调用都需批准；L0/L1 只读与内部工具自动，写入和执行仍需批准。可修改名称、风险、权限、参数与开关；新增条目只登记元数据，未接线的不会显示为运行中。
           </p>
         </div>
         <div className="hero-actions">
@@ -1981,7 +1981,7 @@ function CapabilitiesPage() {
           <div className="panel-header">
             <div>
               <h3>编辑能力 · <span className="mono">{editingId}</span></h3>
-              <p className="muted">修改会立即写入注册表并记入审计。保存后工具权限和运行时参数随之生效。</p>
+              <p className="muted">修改会立即写入注册表并记入审计。保存后权限与风险即时参与工具门禁：缺少对应权限会阻止调用，提高风险等级会让该能力下的工具逐次确认。</p>
             </div>
           </div>
           <form className="form-grid" onSubmit={saveEdit}>

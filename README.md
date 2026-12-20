@@ -41,7 +41,12 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
   runtime health. The Capability Center can edit permissions, config JSON
   (as an object) and the enabled switch, register custom entries (clearly
   marked “仅登记 · 未接线” until a backend exists), and disable/enable the
-  terminal or model chat capability. Terminal runs, model tool requests,
+  terminal or model chat capability. Tools must also hold the permission named
+  by the registry (for example `shell.exec` or `filesystem.write`); removing a
+  permission blocks that tool at the next request and again before approval.
+  Approval is derived from the registry risk: L2–L4 always pause, while L0/L1
+  read-only and internal checkpoint tools run automatically; writes and
+  process execution still require confirmation. Terminal runs, model tool requests,
   approve/deny decisions, tool results and capability edits append to the
   `audit_log`; SQLite triggers reject UPDATE and DELETE on the audit table;
   recent entries are shown in Settings.
@@ -84,14 +89,16 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
   downloads and installs with the Windows `passive` mode. The password-protected
   private signing key and its password are stored by the user in the GitHub
   Actions repository secrets `TAURI_SIGNING_PRIVATE_KEY` and
-  `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`; the public v0.1.5 release contains the
+  `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`; the public v0.1.7 release contains the
   installer, its `.sig`, and `latest.json`. Verified end-to-end on 2026-12-20:
   a 0.1.0 install updated through 0.1.1 to 0.1.2 via the real UI; later
   versions were installed from their signed NSIS builds.
 - **BYOK model chat + agent tool loop**: a conversation calls
   `/chat/completions`; the model can request terminal, memory, knowledge and
-  workspace file tools. Write/process tools pause for explicit user approval;
-  read-only tools run automatically inside the bounded loop. Approving a
+  workspace file tools. Approval is computed from each capability's risk
+  (L2–L4 always pause; L0/L1 writes still pause) and a missing registry
+  permission blocks the call. Read-only tools run automatically inside the
+  bounded loop when their risk is L0/L1. Approving a
   terminal command runs it through the same ConPTY terminal core, then the tool
   result is fed back to the model.
   Message/assistant tool-call/tool-result history is persisted in SQLite; recent

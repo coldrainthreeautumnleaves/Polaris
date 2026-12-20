@@ -1021,13 +1021,49 @@ fn tool_capability(name: &str) -> Option<&'static str> {
     }
 }
 
-/// Only local writes / process execution pause for explicit user approval.
-/// Read-only memory and knowledge searches run automatically within the loop.
-fn tool_requires_approval(name: &str) -> bool {
+fn tool_permission(name: &str) -> Option<&'static str> {
+    match name {
+        "run_terminal" => Some("shell.exec"),
+        "remember_memory" => Some("memory.write"),
+        "search_memory" => Some("memory.read"),
+        "remember_knowledge" => Some("knowledge.write"),
+        "search_knowledge" => Some("knowledge.read"),
+        "list_files" | "read_file" | "search_files" => Some("filesystem.read"),
+        "write_file" => Some("filesystem.write"),
+        "save_task_checkpoint" => Some("task.write"),
+        _ => None,
+    }
+}
+
+/// Tools that do not mutate the user's files or run processes. The checkpoint
+/// write is internal task state and is part of the agent loop itself.
+fn tool_is_low_impact(name: &str) -> bool {
     matches!(
         name,
-        "run_terminal" | "remember_memory" | "remember_knowledge" | "write_file"
+        "list_files"
+            | "read_file"
+            | "search_files"
+            | "search_memory"
+            | "search_knowledge"
+            | "save_task_checkpoint"
     )
+}
+
+/// Approval policy is derived from the capability registry's risk level.
+///
+/// - L0 / L1: read-only and internal-state tools run automatically; tools with
+///   user-visible side effects still require explicit approval.
+/// - L2 / L3 / L4: every tool invocation pauses for approval.
+/// - Unknown risk levels fail closed.
+///
+/// A mutating tool mislabelled L0 still requires approval: lowering a risk
+/// label can never silently turn a write into an automatic action.
+fn tool_requires_approval(name: &str, risk: &str) -> bool {
+    match risk {
+        "L0" | "L1" => !tool_is_low_impact(name),
+        "L2" | "L3" | "L4" => true,
+        _ => true,
+    }
 }
 
 fn is_file_tool(name: &str) -> bool {
@@ -2312,7 +2348,52 @@ async fn run_model_step(
                 continue;
             }
 
-            if tool_requires_approval(name) {
+            let Some(required_permission) = tool_permission(name) else {
+                let result =
+                    json!({"error": format!("工具 {name} 没有对应的权限定义，已阻止执行。")})
+                        .to_string();
+                insert_tool_message(&conn, task_id, id, name, &result, &ts)?;
+                crate::audit::append_audit(
+                    &conn,
+                    Some(task_id),
+                    "system",
+                    "tool.decision",
+                    risk.as_deref(),
+                    Some("blocked"),
+                    Some(&json!({
+                        "callId": id,
+                        "name": name,
+                        "reason": "permission_not_mapped"
+                    })),
+                )?;
+                continue;
+            };
+            if !crate::capabilities::capability_permits(&conn, capability, required_permission)? {
+                let result = json!({
+                    "error": format!(
+                        "能力 {capability} 缺少所需权限 {required_permission}，请到能力中心启用该权限。"
+                    )
+                })
+                .to_string();
+                insert_tool_message(&conn, task_id, id, name, &result, &ts)?;
+                crate::audit::append_audit(
+                    &conn,
+                    Some(task_id),
+                    "system",
+                    "tool.decision",
+                    risk.as_deref(),
+                    Some("blocked"),
+                    Some(&json!({
+                        "callId": id,
+                        "name": name,
+                        "reason": "capability_permission_missing",
+                        "permission": required_permission
+                    })),
+                )?;
+                continue;
+            }
+
+            if tool_requires_approval(name, risk.as_deref().unwrap_or("L4")) {
                 conn.execute(
                     "INSERT OR REPLACE INTO pending_tool_calls(task_id, call_id, name, arguments, created_at)
                      VALUES (?1, ?2, ?3, ?4, ?5)",
@@ -2472,11 +2553,39 @@ pub async fn agent_decide_tool(
         let Some(pending) = row else {
             return Err("没有找到待审批的工具调用".into());
         };
-        if approve
-            && let Some(capability) = tool_capability(&pending.name)
-            && !crate::capabilities::capability_enabled(&conn, capability)?
-        {
-            return Err(format!("能力 {capability} 已在能力中心停用，请先启用。"));
+        if approve {
+            let Some(capability) = tool_capability(&pending.name) else {
+                return Err("待审批工具未知，已拒绝。".into());
+            };
+            if !crate::capabilities::capability_enabled(&conn, capability)? {
+                return Err(format!("能力 {capability} 已在能力中心停用，请先启用。"));
+            }
+            let Some(required_permission) = tool_permission(&pending.name) else {
+                return Err(format!(
+                    "工具 {} 没有对应的权限定义，已拒绝。",
+                    pending.name
+                ));
+            };
+            if !crate::capabilities::capability_permits(&conn, capability, required_permission)? {
+                let blocked_risk = crate::capabilities::capability_risk(&conn, capability);
+                crate::audit::append_audit(
+                    &conn,
+                    Some(&task_id),
+                    "system",
+                    "tool.decision",
+                    blocked_risk.as_deref(),
+                    Some("blocked"),
+                    Some(&json!({
+                        "callId": call_id,
+                        "name": pending.name,
+                        "reason": "capability_permission_missing",
+                        "permission": required_permission
+                    })),
+                )?;
+                return Err(format!(
+                    "能力 {capability} 缺少所需权限 {required_permission}，请到能力中心恢复后再批准。"
+                ));
+            }
         }
         let timeout_ms =
             crate::capabilities::capability_config(&conn, "terminal.exec", "timeoutMs")
@@ -2565,11 +2674,16 @@ pub async fn agent_decide_tool(
                 let arguments = parse_arguments(&pending.arguments);
                 execute_local_tool(&conn, &pending.name, &arguments)
             }
-            "write_file" => {
+            "write_file" | "list_files" | "read_file" | "search_files" => {
                 let conn = lock_db(&state)?;
                 let arguments = parse_arguments(&pending.arguments);
                 let workspace = task_workspace_dir(&conn, &task_id)?;
                 execute_local_tool_in_workspace(&conn, &workspace, &pending.name, &arguments)
+            }
+            "save_task_checkpoint" => {
+                let conn = lock_db(&state)?;
+                let arguments = parse_arguments(&pending.arguments);
+                execute_task_checkpoint_tool(&conn, &task_id, &arguments)
             }
             _ => json!({"error": format!("未知工具：{}", pending.name)}).to_string(),
         }
@@ -2955,13 +3069,19 @@ mod tests {
 
     #[test]
     fn tool_approval_policy_classifies_tools() {
-        assert!(tool_requires_approval("run_terminal"));
-        assert!(tool_requires_approval("remember_memory"));
-        assert!(tool_requires_approval("remember_knowledge"));
-        assert!(tool_requires_approval("write_file"));
-        assert!(!tool_requires_approval("search_memory"));
-        assert!(!tool_requires_approval("search_knowledge"));
-        assert!(!tool_requires_approval("read_file"));
+        assert!(tool_requires_approval("run_terminal", "L2"));
+        assert!(tool_requires_approval("remember_memory", "L1"));
+        assert!(tool_requires_approval("remember_knowledge", "L1"));
+        assert!(tool_requires_approval("write_file", "L1"));
+        assert!(!tool_requires_approval("search_memory", "L1"));
+        assert!(!tool_requires_approval("search_knowledge", "L1"));
+        assert!(!tool_requires_approval("read_file", "L0"));
+        // Raising the registry risk level makes even read-only tools pause.
+        assert!(tool_requires_approval("search_memory", "L2"));
+        assert!(tool_requires_approval("read_file", "L2"));
+        // A mutating tool mislabelled L0 must still ask for approval.
+        assert!(tool_requires_approval("write_file", "L0"));
+        assert!(tool_requires_approval("run_terminal", "unknown"));
         assert_eq!(tool_capability("run_terminal"), Some("terminal.exec"));
         assert_eq!(tool_capability("search_memory"), Some("memory.manage"));
         assert_eq!(
@@ -2975,6 +3095,18 @@ mod tests {
         assert_eq!(tool_capability("read_file"), Some("filesystem.read"));
         assert_eq!(tool_capability("write_file"), Some("filesystem.write"));
         assert_eq!(tool_capability("unknown"), None);
+        assert_eq!(tool_permission("run_terminal"), Some("shell.exec"));
+        assert_eq!(tool_permission("search_memory"), Some("memory.read"));
+        assert_eq!(tool_permission("remember_memory"), Some("memory.write"));
+        assert_eq!(
+            tool_permission("remember_knowledge"),
+            Some("knowledge.write")
+        );
+        assert_eq!(tool_permission("search_knowledge"), Some("knowledge.read"));
+        assert_eq!(tool_permission("list_files"), Some("filesystem.read"));
+        assert_eq!(tool_permission("write_file"), Some("filesystem.write"));
+        assert_eq!(tool_permission("save_task_checkpoint"), Some("task.write"));
+        assert_eq!(tool_permission("unknown"), None);
     }
 
     #[test]
@@ -3399,7 +3531,7 @@ mod tests {
             tool_capability("save_task_checkpoint"),
             Some("task.checkpoint")
         );
-        assert!(!tool_requires_approval("save_task_checkpoint"));
+        assert!(!tool_requires_approval("save_task_checkpoint", "L1"));
     }
 
     #[test]

@@ -499,6 +499,15 @@ pub fn capability_risk(conn: &Connection, id: &str) -> Option<String> {
         .map(|record| record.risk)
 }
 
+/// The capability registry is the single source of truth for tool access:
+/// a tool may run only when its capability explicitly grants the required
+/// permission.
+pub fn capability_permits(conn: &Connection, id: &str, permission: &str) -> Result<bool, String> {
+    Ok(get_record(conn, id)?
+        .map(|record| record.permissions.iter().any(|value| value == permission))
+        .unwrap_or(false))
+}
+
 pub fn capability_config(conn: &Connection, id: &str, key: &str) -> Option<Value> {
     get_record(conn, id)
         .ok()
@@ -601,6 +610,9 @@ mod tests {
         assert!(!record.enabled);
         assert_eq!(record.permissions.len(), 2);
         assert!(!capability_enabled(&conn, "terminal.exec").unwrap());
+        assert!(capability_permits(&conn, "terminal.exec", "shell.exec").unwrap());
+        assert!(!capability_permits(&conn, "terminal.exec", "memory.read").unwrap());
+        assert!(!capability_permits(&conn, "missing.capability", "shell.exec").unwrap());
         let audit = crate::audit::list_audit_rows(&conn, 10).unwrap();
         assert_eq!(audit[0].action, "capability.update");
     }
