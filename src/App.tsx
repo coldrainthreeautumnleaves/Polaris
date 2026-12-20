@@ -32,6 +32,7 @@ import {
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import "./App.css";
+import "./visual-refresh.css";
 
 type SettingsTab =
   | "provider"
@@ -729,15 +730,15 @@ function ChatPage({
       <section className="chat-main">
         <header className="chat-header">
           <div className="chat-title">
-            <span className={`eyebrow ${paused || view?.status === "awaiting_approval" ? "eyebrow-warn" : ""}`}>
-              {paused
-                ? "已暂停"
-                : view?.status === "awaiting_approval"
-                  ? "等待你的批准"
-                  : view?.status === "cancelled"
-                    ? "已取消"
-                    : "对话"}
-            </span>
+            {paused || view?.status === "awaiting_approval" || view?.status === "cancelled" ? (
+              <span className={`eyebrow ${paused || view?.status === "awaiting_approval" ? "eyebrow-warn" : ""}`}>
+                {paused
+                  ? "已暂停"
+                  : view?.status === "awaiting_approval"
+                    ? "等待你的批准"
+                    : "已取消"}
+              </span>
+            ) : null}
             <h1>{activeTask ? activeTask.title : "新对话"}</h1>
           </div>
           {modelReady === true ? (

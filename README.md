@@ -172,6 +172,12 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
   replies, soft right-aligned user bubbles, a floating rounded composer, a
   calmer sidebar, card-style welcome suggestions, and a settings modal with
   icon-only tab hints and flatter panels.
+- **Air-first refresh (0.1.4)**: a warm, low-contrast canvas; a slimmer sidebar;
+  flat welcome suggestions instead of stacked cards; a shorter composer; a
+  compact settings modal with one heading (the duplicated tab header is gone);
+  quieter borders, softer radii, simplified rail icons and consistent spacing
+  across all seven settings tabs and the provider dialog. Theme presets still
+  drive the accent color throughout.
 - **Appearance presets**: Settings → 外观 lets you switch accent palettes
   (藏蓝 / 雾蓝 / 陶土 / 墨黑 / 紫靛) with instant preview. Every accent color
   is tokenised (`--accent-25` … `--accent-950`) so switching changes buttons,

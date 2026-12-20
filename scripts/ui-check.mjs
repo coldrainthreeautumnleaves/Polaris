@@ -641,7 +641,10 @@ async function open(mocks) {
     await page.getByRole("button", { name: "重试" }).click();
   }
   await page.waitForTimeout(300);
-  const retriedLabel = (await page.locator(".chat-title .eyebrow").innerText()).trim();
+  const retriedLabel =
+    (await page.locator(".chat-title .eyebrow").count()) > 0
+      ? (await page.locator(".chat-title .eyebrow").innerText()).trim()
+      : "对话";
   const retriedRows = await page.locator(".bubble-row").count();
   console.log(
     "cancel-retry: stop",
@@ -740,7 +743,10 @@ async function open(mocks) {
   const resumedLabel = (await page.locator(".composer-pause").innerText()).trim();
   await page.waitForTimeout(1400);
   const finalRows = await page.locator(".bubble-row").count();
-  const finalLabel = (await page.locator(".chat-title .eyebrow").innerText()).trim();
+  const finalLabel =
+    (await page.locator(".chat-title .eyebrow").count()) > 0
+      ? (await page.locator(".chat-title .eyebrow").innerText()).trim()
+      : "对话";
   console.log(
     "pause-resume: paused",
     pausedLabel,
