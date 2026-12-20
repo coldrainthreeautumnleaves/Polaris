@@ -346,6 +346,8 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch, }: {
     const [modelReady, setModelReady] = useState<boolean | null>(null);
     const [tasks, setTasks] = useState<TaskSummary[]>([]);
     const [deletingTaskId, setDeletingTaskId] = useState<string | null>(null);
+    const [deleteCandidate, setDeleteCandidate] = useState<TaskSummary | null>(null);
+    const [optimisticTaskTitle, setOptimisticTaskTitle] = useState<string | null>(null);
     const [live, setLive] = useState<{
         taskId: string;
         streamId: string;
@@ -358,6 +360,8 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch, }: {
     const composerRef = useRef<HTMLTextAreaElement | null>(null);
     const enterHoldTimerRef = useRef<number | null>(null);
     const enterHeldRef = useRef(false);
+    const deleteDialogRef = useRef<HTMLDivElement | null>(null);
+    const deleteCancelRef = useRef<HTMLButtonElement | null>(null);
     useEffect(() => {
         if (live === null)
             setPaused(false);
@@ -420,6 +424,44 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch, }: {
             window.clearTimeout(enterHoldTimerRef.current);
         }
     }, []);
+    useEffect(() => {
+        if (!deleteCandidate)
+            return;
+        const previouslyFocused = document.activeElement instanceof HTMLElement
+            ? document.activeElement
+            : null;
+        const previousOverflow = document.body.style.overflow;
+        document.body.style.overflow = "hidden";
+        deleteCancelRef.current?.focus();
+        const handleKeyDown = (event: KeyboardEvent) => {
+            if (event.key === "Escape") {
+                event.preventDefault();
+                setDeleteCandidate(null);
+                return;
+            }
+            if (event.key !== "Tab")
+                return;
+            const focusable = deleteDialogRef.current?.querySelectorAll<HTMLElement>("button:not([disabled])");
+            if (!focusable || focusable.length === 0)
+                return;
+            const first = focusable[0];
+            const last = focusable[focusable.length - 1];
+            if (event.shiftKey && document.activeElement === first) {
+                event.preventDefault();
+                last.focus();
+            }
+            else if (!event.shiftKey && document.activeElement === last) {
+                event.preventDefault();
+                first.focus();
+            }
+        };
+        window.addEventListener("keydown", handleKeyDown);
+        return () => {
+            window.removeEventListener("keydown", handleKeyDown);
+            document.body.style.overflow = previousOverflow;
+            previouslyFocused?.focus();
+        };
+    }, [deleteCandidate]);
     const refreshTasks = useCallback(async () => {
         try {
             setTasks(await invoke<TaskSummary[]>("list_tasks", { limit: 30 }));
@@ -505,13 +547,16 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch, }: {
         setDraft("");
         setError(null);
     };
-    const deleteTask = async (task: TaskSummary) => {
+    const requestDeleteTask = (task: TaskSummary) => {
         if (deletingTaskId || sending || deciding !== null || cancelling || live !== null)
             return;
-        const title = task.title || t("ui_032");
-        if (!window.confirm(t("ui_033", { p0: title }))) {
+        setDeleteCandidate(task);
+    };
+    const confirmDeleteTask = async () => {
+        const task = deleteCandidate;
+        if (!task || deletingTaskId || sending || deciding !== null || cancelling || live !== null)
             return;
-        }
+        setDeleteCandidate(null);
         setDeletingTaskId(task.id);
         setError(null);
         try {
@@ -537,6 +582,11 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch, }: {
         const text = draft.trim();
         if (!text || sending || pendingCount > 0)
             return;
+        const creatingTask = !view?.taskId;
+        if (creatingTask) {
+            const firstLine = text.split(/\r?\n/, 1)[0]?.trim() || t("ui_032");
+            setOptimisticTaskTitle(Array.from(firstLine).slice(0, 80).join(""));
+        }
         setSending(true);
         setLive(null);
         stickToBottomRef.current = true;
@@ -561,6 +611,8 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch, }: {
             setSending(false);
             setLive(null);
             setPendingUserText(null);
+            if (creatingTask)
+                setOptimisticTaskTitle(null);
         }
     };
     const decide = async (callId: string, approve: boolean) => {
@@ -729,10 +781,21 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch, }: {
           <Plus size={15} strokeWidth={2.2} aria-hidden="true"/>{t("ui_038")}</button>
         <div className="session-list-head">
           <span>{t("ui_039")}</span>
-          <span>{tasks.length}</span>
+          <span>{tasks.length + (optimisticTaskTitle ? 1 : 0)}</span>
         </div>
         <nav className="session-list" aria-label={t("ui_039")}>
-          {tasks.length === 0 ? (<p className="session-empty">{t("ui_040")}</p>) : (tasks.map((task) => {
+          {optimisticTaskTitle ? (
+            <div className="session-row" aria-live="polite">
+              <div className="session-item session-item-active session-item-optimistic" aria-busy="true">
+                <span className="session-dot" aria-hidden="true"/>
+                <span className="session-copy">
+                  <strong>{optimisticTaskTitle}</strong>
+                  <small>{t("ui_043")}</small>
+                </span>
+              </div>
+            </div>
+          ) : null}
+          {tasks.length === 0 && !optimisticTaskTitle ? (<p className="session-empty">{t("ui_040")}</p>) : (tasks.map((task) => {
             const active = task.id === view?.taskId;
             return (<div className="session-row" key={task.id}>
                   <button type="button" className={`session-item ${active ? "session-item-active" : ""}`} onClick={() => void openTask(task.id)} title={task.title} aria-current={active ? "page" : undefined}>
@@ -744,7 +807,7 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch, }: {
                       </small>
                     </span>
                   </button>
-                  <button type="button" className="session-delete" aria-label={t("ui_044", { p0: task.title || t("ui_032") })} title={sessionActionsLocked || deletingTaskId ? t("ui_045") : t("ui_046")} disabled={sessionActionsLocked || deletingTaskId !== null} onClick={() => void deleteTask(task)}>
+                  <button type="button" className="session-delete" aria-label={t("ui_044", { p0: task.title || t("ui_032") })} title={sessionActionsLocked || deletingTaskId ? t("ui_045") : t("ui_046")} disabled={sessionActionsLocked || deletingTaskId !== null} onClick={() => requestDeleteTask(task)}>
                     {deletingTaskId === task.id ? (<RefreshCw size={13} className="spin"/>) : (<Trash2 size={14} strokeWidth={1.8}/>)}
                   </button>
                 </div>);
@@ -762,7 +825,7 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch, }: {
                 ? t("ui_048") : view?.status === "awaiting_approval"
                 ? t("ui_049") : t("ui_042")}
               </span>) : null}
-            <h1>{activeTask ? activeTask.title : t("ui_050")}</h1>
+            <h1>{optimisticTaskTitle ?? (activeTask ? activeTask.title : t("ui_050"))}</h1>
           </div>
           {modelReady === true ? (<span className="chat-connection-chip">
               <span className="chat-connection-dot" aria-hidden="true"/>{t("ui_051")}</span>) : null}
@@ -950,6 +1013,19 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch, }: {
           </form>
         </section>
       </section>
+      {deleteCandidate ? (<div className="confirm-backdrop" onClick={(event) => {
+                if (event.target === event.currentTarget)
+                    setDeleteCandidate(null);
+            }}>
+          <div className="confirm-dialog" role="alertdialog" aria-modal="true" aria-labelledby="delete-task-title" aria-describedby="delete-task-desc" ref={deleteDialogRef}>
+            <h2 id="delete-task-title">{t("ui_366", { p0: deleteCandidate.title || t("ui_032") })}</h2>
+            <p id="delete-task-desc">{t("ui_367")}</p>
+            <div className="confirm-dialog-actions">
+              <button className="button button-ghost" type="button" ref={deleteCancelRef} onClick={() => setDeleteCandidate(null)}>{t("ui_206")}</button>
+              <button className="button button-danger" type="button" onClick={() => void confirmDeleteTask()}>{t("ui_210")}</button>
+            </div>
+          </div>
+        </div>) : null}
     </div>);
 }
 /* ------------------------------------------------------------------ */

@@ -368,6 +368,8 @@ export const zhCN: Record<string, string> = {
   "ui_363": "关闭",
   "ui_364": " 无法连接 Tauri 后端：",
   "ui_365": "。请在 `pnpm tauri dev` 中运行，而不是只开浏览器预览。 ",
+  "ui_366": "删除对话「{p0}」？",
+  "ui_367": "消息、待批准工具调用和任务检查点会一并删除，无法恢复。",
 };
 
 export function t(key: string, params?: Record<string, unknown>): string {

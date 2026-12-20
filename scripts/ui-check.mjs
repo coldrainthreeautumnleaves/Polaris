@@ -194,6 +194,13 @@ async function open(mocks, viewport = { width: 1280, height: 820 }) {
           const taskId = args.taskId ?? "stream-task";
           const streamId = `stream-${Date.now()}`;
           const nowIso = new Date().toISOString();
+          if (!args.taskId) {
+            const title = Array.from((args.content ?? "").split(/\r?\n/, 1)[0] ?? "新任务").slice(0, 80).join("");
+            mockData.list_tasks = [
+              { id: taskId, title, status: "active", workingDir: null, createdAt: nowIso, updatedAt: nowIso },
+              ...(Array.isArray(mockData.list_tasks) ? mockData.list_tasks : []),
+            ];
+          }
           const reasoning = "先确认用户想要流式输出，再把思考过程单独显示在回复上方。\n";
           const answer = "这是流式输出的正文，正在逐字显示。";
           const cancelledView = () => ({
@@ -990,17 +997,26 @@ async function open(mocks, viewport = { width: 1280, height: 820 }) {
   );
   await page.waitForTimeout(300);
   const before = await page.locator(".session-row").count();
-  page.once("dialog", async (dialog) => {
-    await dialog.dismiss();
-  });
   await page.locator(".session-delete").first().click();
+  const confirmDialog = page.getByRole("alertdialog");
+  await confirmDialog.waitFor();
+  const viewport = page.viewportSize();
+  const dialogBox = await confirmDialog.boundingBox();
+  const centered =
+    Boolean(dialogBox && viewport) &&
+    Math.abs(dialogBox.x + dialogBox.width / 2 - viewport.width / 2) <= 2 &&
+    Math.abs(dialogBox.y + dialogBox.height / 2 - viewport.height / 2) <= 2;
+  const dialogText = (await confirmDialog.innerText()).replace(/\s+/g, " ");
+  const dialogNamed =
+    dialogText.includes("删除对话「待删除对话」？") &&
+    dialogText.includes("消息、待批准工具调用和任务检查点会一并删除，无法恢复。");
+  await page.screenshot({ path: path.join(outDir, "ui-18-session-delete-dialog.png") });
+  await confirmDialog.getByRole("button", { name: "取消", exact: true }).click();
   await page.waitForTimeout(120);
   const afterDismiss = await page.locator(".session-row").count();
-  page.once("dialog", async (dialog) => {
-    console.log("delete-session-dialog:", dialog.message().split("\n")[0]);
-    await dialog.accept();
-  });
+  const dialogClosed = await page.getByRole("alertdialog").count();
   await page.locator(".session-delete").first().click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "删除", exact: true }).click();
   await page.waitForTimeout(350);
   const afterDelete = await page.locator(".session-row").count();
   const remaining = await page.locator(".session-list").innerText();
@@ -1009,6 +1025,12 @@ async function open(mocks, viewport = { width: 1280, height: 820 }) {
   console.log(
     "delete-session:",
     before,
+    "centered:",
+    centered,
+    "dialogNamed:",
+    dialogNamed,
+    "dialogClosed:",
+    dialogClosed === 0,
     "dismiss:",
     afterDismiss,
     "confirm:",
@@ -1309,6 +1331,36 @@ async function open(mocks, viewport = { width: 1280, height: 820 }) {
     errors,
   );
   await page.screenshot({ path: path.join(outDir, "ui-25-audit-export.png") });
+  await browser.close();
+}
+
+// 22) A brand-new conversation appears in the sidebar immediately, before agent_send resolves.
+{
+  const { browser, page, errors } = await open(makeMocks());
+  await page.waitForTimeout(300);
+  await page.locator(".chat-panel textarea").fill("新对话侧栏即时显示");
+  const started = Date.now();
+  await page.locator('.chat-panel button[type="submit"]').click();
+  const optimistic = page.locator(".session-item-optimistic");
+  await optimistic.waitFor({ timeout: 800 });
+  const optimisticMs = Date.now() - started;
+  const duringText = (await optimistic.innerText()).replace(/\s+/g, " ");
+  const duringRows = await page.locator(".session-row").count();
+  await page.screenshot({ path: path.join(outDir, "ui-26-optimistic-sidebar.png") });
+  await optimistic.waitFor({ state: "detached", timeout: 5000 });
+  await page.waitForTimeout(150);
+  const afterText = (await page.locator(".session-list").innerText()).replace(/\s+/g, " ");
+  console.log(
+    "optimistic-sidebar:",
+    "shownInMs:",
+    optimisticMs,
+    "during:",
+    duringText.includes("新对话侧栏即时显示") && duringRows === 1,
+    "persisted:",
+    afterText.includes("新对话侧栏即时显示") && (await optimistic.count()) === 0,
+    "errors:",
+    errors,
+  );
   await browser.close();
 }
 

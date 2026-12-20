@@ -64,8 +64,11 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
 - **Task history + new chat**: the chat toolbar lists recent tasks with their
   status/updated time; select one to restore its persisted agent state or start
   a new conversation. Pending tool approvals stay with their task. Each sidebar
-  row has a trash button; confirming deletes the task and cascades its messages,
-  tool calls and checkpoints (the append-only audit entry remains).
+  row has a trash button; a centered in-app confirmation dialog (not the native
+  WebView prompt) confirms and then deletes the task, cascading its messages,
+  tool calls and checkpoints (the append-only audit entry remains). A new
+  conversation's title appears optimistically in the sidebar the moment the
+  first message is sent, and is replaced by the persisted task after refresh.
 - **File overwrite backups + undo**: every `write_file` stores the previous file
   content, path, task, previous-existence flag and the SHA-256 of the written
   content in the `file_backups` table before touching the file. Settings → 数据与审计
@@ -130,7 +133,7 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
   downloads and installs with the Windows `passive` mode. The password-protected
   private signing key and its password are stored by the user in the GitHub
   Actions repository secrets `TAURI_SIGNING_PRIVATE_KEY` and
-  `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`; the public v0.1.16 release contains the
+  `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`; the public v0.1.17 release contains the
   installer, its `.sig`, and `latest.json`. Verified end-to-end on 2026-12-20:
   a 0.1.0 install updated through 0.1.1 to 0.1.2 via the real UI; later
   versions were installed from their signed NSIS builds.

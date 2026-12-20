@@ -1271,3 +1271,62 @@ select:focus-visible {
 .session-delete {
   opacity: 1;
 }
+
+.session-item-optimistic {
+  cursor: default;
+}
+
+.session-item-optimistic:hover {
+  background: #ffffff;
+}
+
+.confirm-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 500;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: rgba(20, 22, 28, 0.34);
+  backdrop-filter: blur(8px) saturate(0.9);
+}
+
+.confirm-dialog {
+  width: min(430px, 100%);
+  padding: 24px;
+  color: var(--ui-ink);
+  background: #fcfcf9;
+  border: 1px solid rgba(255, 255, 255, 0.55);
+  border-radius: 20px;
+  box-shadow: var(--ui-shadow-modal);
+}
+
+.confirm-dialog h2 {
+  margin: 0;
+  font-size: 18px;
+  line-height: 1.4;
+}
+
+.confirm-dialog p {
+  margin: 10px 0 0;
+  color: #4f5562;
+  font-size: 13px;
+  line-height: 1.65;
+}
+
+.confirm-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 22px;
+}
+
+@media (max-width: 640px) {
+  .confirm-backdrop {
+    padding: 16px;
+  }
+
+  .confirm-dialog {
+    padding: 20px;
+  }
+}
