@@ -74,10 +74,11 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
   Tauri Updater plugin against
   `https://github.com/coldrainthreeautumnleaves/Polaris/releases/latest/download/latest.json`,
   verifies the minisign signature with the public key in `tauri.conf.json`, then
-  downloads and installs with the Windows `passive` mode. The private signing
-  key is stored in the GitHub Actions repository secret
-  `TAURI_SIGNING_PRIVATE_KEY`; the v0.1.0 release contains the installer, its
-  `.sig`, and `latest.json`. The repository is currently private, so anonymous
+  downloads and installs with the Windows `passive` mode. The password-protected
+  private signing key and its password are stored by the user in the GitHub
+  Actions repository secrets `TAURI_SIGNING_PRIVATE_KEY` and
+  `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`; the v0.1.0 release contains the
+  installer, its `.sig`, and `latest.json`. The repository is currently private, so anonymous
   access to the update endpoint returns 404 until it is made public or an
   anonymously readable update source is configured.
 - **BYOK model chat + agent tool loop**: a conversation calls
