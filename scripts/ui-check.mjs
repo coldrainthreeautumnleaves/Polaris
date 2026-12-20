@@ -1457,14 +1457,18 @@ async function open(mocks, viewport = { width: 1280, height: 820 }) {
   const { browser, page, errors } = await open(mocks);
   await page.waitForTimeout(500);
   const metrics = await page.evaluate(() => {
-    const stream = document.querySelector(".chat-stream");
+    const stream = document.querySelector(".chat-panel");
     const style = stream ? getComputedStyle(stream) : null;
+    const composer = document.querySelector(".composer")?.getBoundingClientRect();
+    const panel = stream?.getBoundingClientRect();
     return stream
       ? {
           top: Math.round(stream.scrollTop),
           height: stream.clientHeight,
           scrollHeight: stream.scrollHeight,
           scrollbarWidth: style?.scrollbarWidth,
+          panelAtRightEdge: Boolean(panel && Math.abs(panel.right - window.innerWidth) <= 1),
+          composerBottomFlush: Boolean(panel && composer && Math.abs(panel.bottom - composer.bottom) <= 1),
         }
       : null;
   });
@@ -1477,6 +1481,10 @@ async function open(mocks, viewport = { width: 1280, height: 820 }) {
     Boolean(metrics && Math.abs(metrics.top + metrics.height - metrics.scrollHeight) <= 2),
     "scrollbarWidth:",
     metrics?.scrollbarWidth,
+    "panelAtRightEdge:",
+    metrics?.panelAtRightEdge,
+    "composerBottomFlush:",
+    metrics?.composerBottomFlush,
     "errors:",
     errors,
   );

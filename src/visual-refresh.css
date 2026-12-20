@@ -1385,23 +1385,40 @@ select:focus-visible {
   }
 }
 
-/* Chat scrollbar: a slim rounded thumb with no native arrow buttons. */
-.chat-main .chat-stream {
+/* Chat scrollbar: the panel scrolls down to the bottom edge of the composer. */
+.chat-main .chat-panel {
+  overflow-x: hidden;
+  overflow-y: auto;
   scrollbar-width: auto;
   scrollbar-color: auto;
 }
 
-.chat-main .chat-stream::-webkit-scrollbar {
+.chat-main .chat-panel .chat-stream {
+  flex: 1 0 auto;
+  min-height: 0;
+  overflow: visible;
+  scrollbar-gutter: auto;
+}
+
+.chat-main .chat-panel > .composer {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  flex: 0 0 auto;
+  margin-bottom: 0;
+}
+
+.chat-main .chat-panel::-webkit-scrollbar {
   width: 10px;
   height: 10px;
 }
 
-.chat-main .chat-stream::-webkit-scrollbar-track {
-  margin: 14px 0 18px;
+.chat-main .chat-panel::-webkit-scrollbar-track {
+  margin: 14px 0 0;
   background: transparent;
 }
 
-.chat-main .chat-stream::-webkit-scrollbar-thumb {
+.chat-main .chat-panel::-webkit-scrollbar-thumb {
   min-height: 42px;
   background: #7b859c;
   background-clip: content-box;
@@ -1409,17 +1426,17 @@ select:focus-visible {
   border-radius: 999px;
 }
 
-.chat-main .chat-stream::-webkit-scrollbar-thumb:hover {
+.chat-main .chat-panel::-webkit-scrollbar-thumb:hover {
   background: #647086;
   background-clip: content-box;
 }
 
-.chat-main .chat-stream::-webkit-scrollbar-button {
+.chat-main .chat-panel::-webkit-scrollbar-button {
   display: none;
   width: 0;
   height: 0;
 }
 
-.chat-main .chat-stream::-webkit-scrollbar-corner {
+.chat-main .chat-panel::-webkit-scrollbar-corner {
   background: transparent;
 }

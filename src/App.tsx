@@ -370,7 +370,7 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch, }: {
         content: string;
     } | null>(null);
     const [pendingUserText, setPendingUserText] = useState<string | null>(null);
-    const chatStreamRef = useRef<HTMLDivElement | null>(null);
+    const chatStreamRef = useRef<HTMLElement | null>(null);
     const stickToBottomRef = useRef(true);
     const lastChatScrollTopRef = useRef(0);
     const composerRef = useRef<HTMLTextAreaElement | null>(null);
@@ -869,8 +869,7 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch, }: {
 
         {modelReady === false ? (<Notice tone="info">{t("ui_052")}<button className="link-button" onClick={() => onOpenSettings("provider")}>{t("ui_053")}</button>{t("ui_054")}</Notice>) : null}
 
-        <section className="chat-panel">
-            <div className={`chat-stream ${hasConversation || loadingHistory ? "" : "chat-stream-empty"}`} aria-live="polite" ref={chatStreamRef} onScroll={(event) => {
+        <section className="chat-panel" ref={chatStreamRef} onScroll={(event) => {
                 const node = event.currentTarget;
                 const top = node.scrollTop;
                 if (node.scrollHeight - top - node.clientHeight < 80) {
@@ -881,6 +880,7 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch, }: {
                 }
                 lastChatScrollTopRef.current = top;
             }}>
+            <div className={`chat-stream ${hasConversation || loadingHistory ? "" : "chat-stream-empty"}`} aria-live="polite">
             {loadingHistory ? (<div className="loading-line">{t("ui_055")}</div>) : messages.length === 0 && !live && pendingUserText === null ? (<div className="chat-welcome">
                 <div className="chat-welcome-mark" aria-hidden="true">
                   <Sparkles size={25} strokeWidth={1.9}/>
