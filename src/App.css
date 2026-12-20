@@ -4603,3 +4603,95 @@ body {
     grid-template-columns: 1fr;
   }
 }
+
+/* Provider add/edit dialog */
+.provider-dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 400;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(15, 20, 40, 0.48);
+  backdrop-filter: blur(6px);
+}
+
+.provider-dialog {
+  width: min(620px, calc(100vw - 40px));
+  max-height: min(760px, 90vh);
+  overflow: auto;
+  padding: 20px 22px 22px;
+  background: #ffffff;
+  border: 1px solid #e3e7f3;
+  border-radius: 20px;
+  box-shadow: 0 34px 90px rgba(9, 25, 28, 0.32);
+}
+
+.provider-dialog-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  margin-bottom: 16px;
+}
+
+.provider-dialog-header .eyebrow {
+  display: block;
+  margin-bottom: 2px;
+  color: var(--accent-600);
+  font-size: 11px;
+}
+
+.provider-dialog-header h3 {
+  margin: 0;
+  color: #18203b;
+  font-size: 18px;
+  letter-spacing: -0.02em;
+}
+
+.provider-dialog-close {
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  color: #5e6784;
+  background: #eef1f8;
+  border: 0;
+  border-radius: 9px;
+  cursor: pointer;
+}
+
+.provider-dialog-close:hover {
+  background: #e2e5f5;
+  color: #1e2645;
+}
+
+.provider-dialog-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.provider-dialog .provider-kind-switch {
+  margin: 0;
+}
+
+.provider-dialog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 2px;
+  padding-top: 14px;
+  border-top: 1px solid #edf0f8;
+}
+
+.provider-dialog-buttons {
+  display: flex;
+  gap: 8px;
+  margin-left: auto;
+}

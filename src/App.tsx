@@ -2029,6 +2029,9 @@ function ProviderSettingsPage() {
   const [report, setReport] = useState<string | null>(null);
   const [providerKind, setProviderKind] = useState<"chat" | "embedding">("chat");
   const providerKindInitialized = useRef(false);
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const providerDialogRef = useRef<HTMLDivElement>(null);
+  const providerDialogReturnFocusRef = useRef<HTMLElement | null>(null);
 
   const loadSettings = useCallback(async () => {
     try {
@@ -2061,6 +2064,54 @@ function ProviderSettingsPage() {
     void loadSettings();
   }, [loadSettings]);
 
+  useEffect(() => {
+    if (!dialogOpen) return;
+    const dialog = providerDialogRef.current;
+    const focusTimer = window.setTimeout(() => {
+      dialog
+        ?.querySelector<HTMLElement>("input, select, textarea, button")
+        ?.focus();
+    }, 0);
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        setDialogOpen(false);
+        setError(null);
+        return;
+      }
+      if (event.key !== "Tab" || !dialog) return;
+      const focusable = Array.from(
+        dialog.querySelectorAll<HTMLElement>(
+          'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        ),
+      ).filter((element) => element.getClientRects().length > 0);
+      if (focusable.length === 0) {
+        event.preventDefault();
+        dialog.focus();
+        return;
+      }
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      const active = document.activeElement;
+      if (event.shiftKey) {
+        if (active === first || !dialog.contains(active)) {
+          event.preventDefault();
+          last.focus();
+        }
+      } else if (active === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      window.clearTimeout(focusTimer);
+      window.removeEventListener("keydown", onKeyDown, true);
+      providerDialogReturnFocusRef.current?.focus();
+    };
+  }, [dialogOpen]);
+
   const saveModel = async (event: FormEvent) => {
     event.preventDefault();
     if (saving) return;
@@ -2088,6 +2139,8 @@ function ProviderSettingsPage() {
       setApiKey("");
       setEmbeddingApiKey("");
       setEmbedding(await invoke<EmbeddingStatus>("embedding_status"));
+      setDialogOpen(false);
+      setError(null);
     } catch (err) {
       setError(errorText(err));
     } finally {
@@ -2124,7 +2177,6 @@ function ProviderSettingsPage() {
     model && (model.embeddingBaseUrl.trim() || model.embeddingModel.trim()),
   );
   const activeExists = providerKind === "chat" ? chatExists : embeddingExists;
-  const activeReady = providerKind === "chat" ? chatReady : embeddingReady;
   const savedProviders: Array<{
     kind: "chat" | "embedding";
     label: string;
@@ -2154,17 +2206,32 @@ function ProviderSettingsPage() {
     });
   }
 
-  const selectProviderKind = (kind: "chat" | "embedding") => {
-    if (kind === providerKind) return;
+  const loadProviderDraft = (kind: "chat" | "embedding") => {
     setProviderKind(kind);
     setApiKey("");
     setEmbeddingApiKey("");
+    setError(null);
     if (!model) return;
     setBaseUrl(model.baseUrl);
     setEmbeddingBaseUrl(model.embeddingBaseUrl);
     setChatModel(model.chatModel);
     setEmbeddingModel(model.embeddingModel);
     setReasoningEffort(model.reasoningEffort ?? "high");
+  };
+  const openProviderDialog = (kind: "chat" | "embedding") => {
+    providerDialogReturnFocusRef.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    loadProviderDraft(kind);
+    setReport(null);
+    setDialogOpen(true);
+  };
+  const switchProviderKind = (kind: "chat" | "embedding") => {
+    if (kind === providerKind) return;
+    loadProviderDraft(kind);
+  };
+  const closeProviderDialog = () => {
+    setDialogOpen(false);
+    setError(null);
   };
 
   return (
@@ -2206,9 +2273,9 @@ function ProviderSettingsPage() {
               <button
                 key={provider.kind}
                 type="button"
-                className={`provider-list-item${providerKind === provider.kind ? " selected" : ""}`}
-                aria-pressed={providerKind === provider.kind}
-                onClick={() => selectProviderKind(provider.kind)}
+                className={`provider-list-item${dialogOpen && providerKind === provider.kind ? " selected" : ""}`}
+                aria-pressed={dialogOpen && providerKind === provider.kind}
+                onClick={() => openProviderDialog(provider.kind)}
               >
                 <span className={`provider-kind-badge provider-kind-${provider.kind}`}>
                   {provider.label}
@@ -2222,7 +2289,7 @@ function ProviderSettingsPage() {
                   {provider.ready ? "已就绪" : "未就绪"}
                 </Tag>
                 <span className="provider-list-edit">
-                  {providerKind === provider.kind ? "正在编辑" : "编辑"}
+                  {dialogOpen && providerKind === provider.kind ? "正在编辑" : "编辑"}
                 </span>
               </button>
             ))}
@@ -2237,154 +2304,21 @@ function ProviderSettingsPage() {
           <button
             type="button"
             className="button button-ghost"
-            onClick={() => selectProviderKind("chat")}
+            onClick={() => openProviderDialog("chat")}
           >
-            <Plus size={14} /> 聊天服务商
+            <Plus size={14} /> 添加对话
           </button>
           <button
             type="button"
             className="button button-ghost"
-            onClick={() => selectProviderKind("embedding")}
+            onClick={() => openProviderDialog("embedding")}
           >
-            <Plus size={14} /> 向量服务商
+            <Plus size={14} /> 添加向量
           </button>
         </div>
       </section>
 
-      <form className="panel provider-form" onSubmit={saveModel}>
-        <div className="panel-header">
-          <div>
-            <h3>{activeExists ? "编辑服务商" : "添加服务商"}</h3>
-            <p className="muted">一次编辑一个类型；保存时不会覆盖另一种已配置类型的接口信息。</p>
-          </div>
-          <Tag tone={activeReady ? "ok" : "warn"}>{activeReady ? "已就绪" : "未就绪"}</Tag>
-        </div>
-        <div className="provider-kind-switch" role="tablist" aria-label="服务商类型">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={providerKind === "chat"}
-            className={`provider-kind-option${providerKind === "chat" ? " active" : ""}`}
-            onClick={() => selectProviderKind("chat")}
-          >
-            <span className="provider-kind-badge provider-kind-chat">聊天</span>
-            <span>
-              <strong>聊天接口</strong>
-              <small>OpenAI 兼容 /chat/completions</small>
-            </span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={providerKind === "embedding"}
-            className={`provider-kind-option${providerKind === "embedding" ? " active" : ""}`}
-            onClick={() => selectProviderKind("embedding")}
-          >
-            <span className="provider-kind-badge provider-kind-embedding">向量</span>
-            <span>
-              <strong>向量接口</strong>
-              <small>OpenAI 兼容 /embeddings</small>
-            </span>
-          </button>
-        </div>
 
-        {providerKind === "chat" ? (
-          <div className="form-grid api-form-fields provider-fields">
-            <label className="field span-2">
-              <span>对话接口 Base URL</span>
-              <input
-                value={baseUrl}
-                onChange={(event) => setBaseUrl(event.target.value)}
-                placeholder="https://api.example.com/v1"
-                spellCheck={false}
-                autoCapitalize="off"
-              />
-            </label>
-            <label className="field span-2">
-              <span>对话服务标识（接口的 model）</span>
-              <input
-                value={chatModel}
-                onChange={(event) => setChatModel(event.target.value)}
-                placeholder="例如：deepseek-chat"
-                spellCheck={false}
-              />
-            </label>
-            <label className="field span-2">
-              <span>对话接口 API Key</span>
-              <input
-                type="password"
-                value={apiKey}
-                onChange={(event) => setApiKey(event.target.value)}
-                placeholder={
-                  model?.hasApiKey ? "已保存；留空表示不修改" : "输入 API Key（存 Windows 凭据管理器）"
-                }
-                autoComplete="off"
-                spellCheck={false}
-              />
-            </label>
-            <label className="field span-2">
-              <span>思考强度（reasoning_effort）</span>
-              <select
-                value={reasoningEffort}
-                onChange={(event) => setReasoningEffort(event.target.value)}
-              >
-                <option value="">不传（关闭思考过程）</option>
-                <option value="low">low</option>
-                <option value="high">high</option>
-                <option value="max">max</option>
-              </select>
-            </label>
-          </div>
-        ) : (
-          <div className="form-grid api-form-fields provider-fields">
-            <label className="field span-2">
-              <span>向量接口 Base URL</span>
-              <input
-                value={embeddingBaseUrl}
-                onChange={(event) => setEmbeddingBaseUrl(event.target.value)}
-                placeholder="https://embedding.example.com/v1"
-                spellCheck={false}
-                autoCapitalize="off"
-              />
-            </label>
-            <label className="field span-2">
-              <span>向量检索服务标识（接口的 model）</span>
-              <input
-                value={embeddingModel}
-                onChange={(event) => setEmbeddingModel(event.target.value)}
-                placeholder="例如：text-embedding-3-small"
-                spellCheck={false}
-              />
-            </label>
-            <label className="field span-2">
-              <span>向量接口 API Key</span>
-              <input
-                type="password"
-                value={embeddingApiKey}
-                onChange={(event) => setEmbeddingApiKey(event.target.value)}
-                placeholder={
-                  model?.hasEmbeddingApiKey
-                    ? "已保存；留空表示不修改"
-                    : "输入向量接口 API Key（单独保存）"
-                }
-                autoComplete="off"
-                spellCheck={false}
-              />
-            </label>
-          </div>
-        )}
-        <div className="form-actions provider-form-actions">
-          <span className="small muted">
-            {model && !model.keyringAvailable
-              ? "Windows 凭据管理器当前不可用"
-              : "两份密钥分开存放在 Windows 凭据管理器；不会出现在日志与导出包里"}
-          </span>
-          <button className="button button-primary" type="submit" disabled={saving}>
-            <Save size={15} />
-            {saving ? "保存中……" : "保存服务商配置"}
-          </button>
-        </div>
-      </form>
 
       <section className="panel">
         <div className="panel-header">
@@ -2428,6 +2362,179 @@ function ProviderSettingsPage() {
         </div>
         {report ? <div className="embedding-report"><Notice tone="ok">{report}</Notice></div> : null}
       </section>
+
+      {dialogOpen ? (
+        <div
+          className="provider-dialog-backdrop"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) closeProviderDialog();
+          }}
+        >
+          <div
+            ref={providerDialogRef}
+            className="provider-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="provider-dialog-title"
+            tabIndex={-1}
+          >
+            <div className="provider-dialog-header">
+              <div>
+                <span className="eyebrow">
+                  {providerKind === "chat" ? "对话 · CHAT" : "向量 · EMBEDDING"}
+                </span>
+                <h3 id="provider-dialog-title">
+                  {activeExists ? "编辑" : "添加"}
+                  {providerKind === "chat" ? "对话服务商" : "向量服务商"}
+                </h3>
+              </div>
+              <button
+                type="button"
+                className="provider-dialog-close"
+                aria-label="关闭服务商添加窗口"
+                onClick={closeProviderDialog}
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <form className="provider-dialog-form" onSubmit={saveModel}>
+              {error ? <Notice tone="error">{error}</Notice> : null}
+              <div className="provider-kind-switch" role="tablist" aria-label="服务商类型切换">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={providerKind === "chat"}
+                  className={`provider-kind-option${providerKind === "chat" ? " active" : ""}`}
+                  onClick={() => switchProviderKind("chat")}
+                >
+                  <span className="provider-kind-badge provider-kind-chat">模型</span>
+                  <span>
+                    <strong>对话模型</strong>
+                    <small>OpenAI 兼容 /chat/completions</small>
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={providerKind === "embedding"}
+                  className={`provider-kind-option${providerKind === "embedding" ? " active" : ""}`}
+                  onClick={() => switchProviderKind("embedding")}
+                >
+                  <span className="provider-kind-badge provider-kind-embedding">向量</span>
+                  <span>
+                    <strong>向量模型</strong>
+                    <small>OpenAI 兼容 /embeddings</small>
+                  </span>
+                </button>
+              </div>
+
+              {providerKind === "chat" ? (
+                <div className="form-grid api-form-fields provider-fields">
+                  <label className="field span-2">
+                    <span>对话接口 Base URL</span>
+                    <input
+                      value={baseUrl}
+                      onChange={(event) => setBaseUrl(event.target.value)}
+                      placeholder="https://api.example.com/v1"
+                      spellCheck={false}
+                      autoCapitalize="off"
+                    />
+                  </label>
+                  <label className="field span-2">
+                    <span>对话服务标识（接口的 model）</span>
+                    <input
+                      value={chatModel}
+                      onChange={(event) => setChatModel(event.target.value)}
+                      placeholder="例如：deepseek-chat"
+                      spellCheck={false}
+                    />
+                  </label>
+                  <label className="field span-2">
+                    <span>对话接口 API Key</span>
+                    <input
+                      type="password"
+                      value={apiKey}
+                      onChange={(event) => setApiKey(event.target.value)}
+                      placeholder={
+                        model?.hasApiKey
+                          ? "已保存；留空表示不修改"
+                          : "输入 API Key（存 Windows 凭据管理器）"
+                      }
+                      autoComplete="off"
+                      spellCheck={false}
+                    />
+                  </label>
+                  <label className="field span-2">
+                    <span>思考强度（reasoning_effort）</span>
+                    <select
+                      value={reasoningEffort}
+                      onChange={(event) => setReasoningEffort(event.target.value)}
+                    >
+                      <option value="">不传（关闭思考过程）</option>
+                      <option value="low">low</option>
+                      <option value="high">high</option>
+                      <option value="max">max</option>
+                    </select>
+                  </label>
+                </div>
+              ) : (
+                <div className="form-grid api-form-fields provider-fields">
+                  <label className="field span-2">
+                    <span>向量接口 Base URL</span>
+                    <input
+                      value={embeddingBaseUrl}
+                      onChange={(event) => setEmbeddingBaseUrl(event.target.value)}
+                      placeholder="https://embedding.example.com/v1"
+                      spellCheck={false}
+                      autoCapitalize="off"
+                    />
+                  </label>
+                  <label className="field span-2">
+                    <span>向量检索服务标识（接口的 model）</span>
+                    <input
+                      value={embeddingModel}
+                      onChange={(event) => setEmbeddingModel(event.target.value)}
+                      placeholder="例如：text-embedding-3-small"
+                      spellCheck={false}
+                    />
+                  </label>
+                  <label className="field span-2">
+                    <span>向量接口 API Key</span>
+                    <input
+                      type="password"
+                      value={embeddingApiKey}
+                      onChange={(event) => setEmbeddingApiKey(event.target.value)}
+                      placeholder={
+                        model?.hasEmbeddingApiKey
+                          ? "已保存；留空表示不修改"
+                          : "输入向量接口 API Key（单独保存）"
+                      }
+                      autoComplete="off"
+                      spellCheck={false}
+                    />
+                  </label>
+                </div>
+              )}
+              <div className="provider-dialog-actions">
+                <span className="small muted">
+                  {model && !model.keyringAvailable
+                    ? "Windows 凭据管理器当前不可用"
+                    : "密钥只存 Windows 凭据管理器，不会出现在日志与导出包里。"}
+                </span>
+                <div className="provider-dialog-buttons">
+                  <button className="button button-ghost" type="button" onClick={closeProviderDialog}>
+                    取消
+                  </button>
+                  <button className="button button-primary" type="submit" disabled={saving}>
+                    <Save size={15} />
+                    {saving ? "保存中……" : "保存服务商配置"}
+                  </button>
+                </div>
+              </div>
+            </form>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

@@ -308,11 +308,39 @@ async function open(mocks) {
   await page.locator(".provider-list-item").filter({ hasText: "向量服务商" }).click();
   await page.waitForTimeout(150);
   console.log(
+    "provider-dialog-open:",
+    await page.locator(".provider-dialog").count(),
+    await page.locator("#provider-dialog-title").innerText(),
+  );
+  console.log(
     "provider-embedding-edit:",
     (await page.locator(".provider-fields").innerText()).includes("向量接口 Base URL"),
   );
   await page.screenshot({ path: path.join(outDir, "ui-02-settings-provider-embedding.png") });
-  await page.locator(".provider-list-item").filter({ hasText: "聊天服务商" }).click();
+  await page.locator(".provider-dialog .provider-kind-option").filter({ hasText: "对话模型" }).click();
+  await page.waitForTimeout(150);
+  console.log(
+    "provider-dialog-switch-chat:",
+    (await page.locator(".provider-fields").innerText()).includes("对话接口 Base URL"),
+  );
+  await page.screenshot({ path: path.join(outDir, "ui-02-settings-provider-dialog.png") });
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(200);
+  console.log(
+    "provider-dialog-escape:",
+    await page.locator(".provider-dialog").count(),
+    "settingsStillOpen:",
+    await page.locator(".settings-modal").count(),
+  );
+  await page.getByRole("button", { name: "添加向量" }).click();
+  await page.waitForTimeout(150);
+  console.log(
+    "provider-add-vector-dialog:",
+    await page.locator("#provider-dialog-title").innerText(),
+    (await page.locator(".provider-fields").innerText()).includes("向量接口 Base URL"),
+  );
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(150);
   for (const tab of ["data", "memory", "knowledge", "terminal", "capabilities", "appearance"]) {
     await page.locator(".settings-tab").filter({ hasText: { data: "数据与审计", memory: "记忆", knowledge: "知识库", terminal: "终端", capabilities: "能力", appearance: "外观" }[tab] }).click();
     await page.waitForTimeout(250);
@@ -414,6 +442,8 @@ async function open(mocks) {
   await page.waitForTimeout(250);
   const beforeNotice = await page.locator(".chat-main > .notice").count();
   await page.locator(".sidebar-settings-button").click();
+  await page.getByRole("button", { name: "添加对话" }).click();
+  await page.waitForTimeout(150);
   const chatFields = page.locator(".provider-fields");
   await chatFields.locator("input").nth(0).fill("http://127.0.0.1:3425/v1");
   await chatFields.locator("input").nth(1).fill("test-chat");
