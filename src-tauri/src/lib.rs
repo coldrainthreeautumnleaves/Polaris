@@ -26,6 +26,7 @@ pub struct AppState {
     pub pauses: Mutex<HashMap<String, Arc<AtomicBool>>>,
     pub terminal_cancellations: Mutex<HashMap<String, Arc<AtomicBool>>>,
     pub background_terminals: Mutex<HashMap<String, Arc<terminal::BackgroundTerminalHandle>>>,
+    pub interactive_terminal: Mutex<Option<terminal::InteractiveTerminalSession>>,
 }
 
 #[derive(Debug, Serialize)]
@@ -78,6 +79,7 @@ pub fn run() {
                 pauses: Mutex::new(HashMap::new()),
                 terminal_cancellations: Mutex::new(HashMap::new()),
                 background_terminals: Mutex::new(HashMap::new()),
+                interactive_terminal: Mutex::new(None),
             });
             Ok(())
         })
@@ -130,6 +132,10 @@ pub fn run() {
             terminal::list_background_terminal_tasks,
             terminal::cancel_background_terminal_task,
             terminal::clear_finished_background_terminal_tasks,
+            terminal::start_interactive_terminal,
+            terminal::write_interactive_terminal,
+            terminal::resize_interactive_terminal,
+            terminal::close_interactive_terminal,
         ])
         .run(tauri::generate_context!())
         .expect("error while running desk agent platform");

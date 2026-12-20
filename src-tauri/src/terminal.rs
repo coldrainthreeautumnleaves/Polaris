@@ -1,11 +1,12 @@
 use chrono::Utc;
-use portable_pty::{CommandBuilder, PtySize, native_pty_system};
+use portable_pty::{ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_system};
 use serde::{Deserialize, Serialize};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+use tauri::Emitter;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -612,6 +613,286 @@ pub fn clear_finished_background_terminal_tasks(
             .unwrap_or(true)
     });
     Ok(before.saturating_sub(tasks.len()))
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InteractiveTerminalInfo {
+    pub session_id: String,
+    pub shell: String,
+    pub cwd: String,
+    pub pid: Option<u32>,
+}
+
+/// A long-lived ConPTY-backed shell, kept alongside the existing one-shot
+/// command runner so both modes reuse the same OS terminal primitive.
+pub struct InteractiveTerminalSession {
+    session_id: String,
+    pub shell: String,
+    pid: Option<u32>,
+    writer: Arc<Mutex<Box<dyn Write + Send>>>,
+    killer: Box<dyn ChildKiller + Send + Sync>,
+    master: Box<dyn MasterPty>,
+}
+
+impl InteractiveTerminalSession {
+    fn terminate(mut self) {
+        if let Some(pid) = self.pid {
+            kill_process_tree(pid);
+        }
+        let _ = self.killer.kill();
+        drop(self.master);
+    }
+}
+
+fn append_terminal_audit(
+    state: &tauri::State<'_, crate::AppState>,
+    action: &str,
+    detail: serde_json::Value,
+) {
+    if let Ok(conn) = state.db.lock() {
+        let _ = crate::audit::append_audit(
+            &conn,
+            None,
+            "user",
+            action,
+            Some("L2"),
+            Some("allowed"),
+            Some(&detail),
+        );
+    }
+}
+
+#[tauri::command]
+pub fn start_interactive_terminal(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, crate::AppState>,
+    session_id: String,
+    shell: Option<String>,
+    cwd: Option<String>,
+) -> Result<InteractiveTerminalInfo, String> {
+    {
+        let conn = state
+            .db
+            .lock()
+            .map_err(|_| "数据库状态已损坏（锁被污染）".to_string())?;
+        if !crate::capabilities::capability_enabled(&conn, "terminal.exec")? {
+            return Err("终端执行能力已在能力中心停用".into());
+        }
+    }
+    let shell = shell
+        .unwrap_or_else(|| "powershell".into())
+        .trim()
+        .to_lowercase();
+    if !matches!(shell.as_str(), "powershell" | "pwsh" | "cmd") {
+        return Err(format!("不支持的终端类型：{shell}"));
+    }
+    let program = resolve_shell_program(&shell)
+        .ok_or_else(|| format!("找不到终端程序：{shell}（当前系统未安装或不在 PATH）"))?;
+    let cwd = cwd
+        .filter(|value| !value.trim().is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(default_cwd);
+    if !cwd.is_dir() {
+        return Err(format!("工作目录不存在：{}", cwd.display()));
+    }
+    if session_id.trim().is_empty() || session_id.chars().count() > 120 {
+        return Err("终端会话 ID 无效".into());
+    }
+
+    let previous = {
+        let mut guard = state
+            .interactive_terminal
+            .lock()
+            .map_err(|_| "交互式终端状态已损坏".to_string())?;
+        guard.take()
+    };
+    if let Some(previous) = previous {
+        previous.terminate();
+    }
+
+    let pty_system = native_pty_system();
+    let pair = pty_system
+        .openpty(PtySize {
+            rows: 30,
+            cols: 100,
+            pixel_width: 0,
+            pixel_height: 0,
+        })
+        .map_err(|e| format!("打开 ConPTY 失败：{e}"))?;
+    let mut builder = CommandBuilder::new(&program);
+    if shell != "cmd" {
+        builder.args(["-NoLogo", "-NoProfile"]);
+    }
+    builder.cwd(&cwd);
+    builder.env("TERM", "xterm-256color");
+    builder.env("COLORTERM", "truecolor");
+    let mut child = pair
+        .slave
+        .spawn_command(builder)
+        .map_err(|e| format!("启动终端进程失败：{e}"))?;
+    drop(pair.slave);
+    let pid = child.process_id();
+    let killer = child.clone_killer();
+    let mut reader = pair
+        .master
+        .try_clone_reader()
+        .map_err(|e| format!("连接终端输出失败：{e}"))?;
+    let writer = Arc::new(Mutex::new(
+        pair.master
+            .take_writer()
+            .map_err(|e| format!("连接终端输入失败：{e}"))?,
+    ));
+    let session = InteractiveTerminalSession {
+        session_id: session_id.clone(),
+        shell: shell.clone(),
+        pid,
+        writer,
+        killer,
+        master: pair.master,
+    };
+    {
+        let mut guard = state
+            .interactive_terminal
+            .lock()
+            .map_err(|_| "交互式终端状态已损坏".to_string())?;
+        *guard = Some(session);
+    }
+
+    let reader_app = app.clone();
+    let reader_session_id = session_id.clone();
+    std::thread::spawn(move || {
+        let mut buffer = [0u8; 8192];
+        loop {
+            match reader.read(&mut buffer) {
+                Ok(0) | Err(_) => break,
+                Ok(count) => {
+                    let _ = reader_app.emit(
+                        "interactive-terminal-event",
+                        serde_json::json!({
+                            "sessionId": reader_session_id,
+                            "kind": "output",
+                            "data": &buffer[..count]
+                        }),
+                    );
+                }
+            }
+        }
+    });
+    let wait_app = app;
+    let wait_session_id = session_id.clone();
+    std::thread::spawn(move || {
+        let status = child.wait();
+        let exit_code = status.ok().map(|status| status.exit_code() as i32);
+        let _ = wait_app.emit(
+            "interactive-terminal-event",
+            serde_json::json!({
+                "sessionId": wait_session_id,
+                "kind": "exit",
+                "exitCode": exit_code
+            }),
+        );
+    });
+
+    append_terminal_audit(
+        &state,
+        "terminal.interactive.start",
+        serde_json::json!({
+            "sessionId": session_id,
+            "shell": shell,
+            "cwd": cwd.to_string_lossy(),
+            "pid": pid
+        }),
+    );
+    Ok(InteractiveTerminalInfo {
+        session_id,
+        shell,
+        cwd: cwd.to_string_lossy().into_owned(),
+        pid,
+    })
+}
+
+#[tauri::command]
+pub fn write_interactive_terminal(
+    state: tauri::State<'_, crate::AppState>,
+    session_id: String,
+    data: String,
+) -> Result<(), String> {
+    let writer = {
+        let guard = state
+            .interactive_terminal
+            .lock()
+            .map_err(|_| "交互式终端状态已损坏".to_string())?;
+        let session = guard
+            .as_ref()
+            .filter(|session| session.session_id == session_id)
+            .ok_or_else(|| "交互式终端未运行".to_string())?;
+        Arc::clone(&session.writer)
+    };
+    let mut writer = writer
+        .lock()
+        .map_err(|_| "终端输入状态已损坏".to_string())?;
+    writer
+        .write_all(data.as_bytes())
+        .map_err(|e| format!("写入终端失败：{e}"))?;
+    writer.flush().map_err(|e| format!("刷新终端输入失败：{e}"))
+}
+
+#[tauri::command]
+pub fn resize_interactive_terminal(
+    state: tauri::State<'_, crate::AppState>,
+    session_id: String,
+    rows: u16,
+    cols: u16,
+) -> Result<(), String> {
+    let guard = state
+        .interactive_terminal
+        .lock()
+        .map_err(|_| "交互式终端状态已损坏".to_string())?;
+    let session = guard
+        .as_ref()
+        .filter(|session| session.session_id == session_id)
+        .ok_or_else(|| "交互式终端未运行".to_string())?;
+    session
+        .master
+        .resize(PtySize {
+            rows: rows.clamp(4, 300),
+            cols: cols.clamp(10, 1000),
+            pixel_width: 0,
+            pixel_height: 0,
+        })
+        .map_err(|e| format!("调整终端大小失败：{e}"))
+}
+
+#[tauri::command]
+pub fn close_interactive_terminal(
+    state: tauri::State<'_, crate::AppState>,
+    session_id: Option<String>,
+) -> Result<bool, String> {
+    let mut guard = state
+        .interactive_terminal
+        .lock()
+        .map_err(|_| "交互式终端状态已损坏".to_string())?;
+    let should_close = guard.as_ref().is_some_and(|session| {
+        session_id
+            .as_deref()
+            .is_none_or(|wanted| session.session_id == wanted)
+    });
+    if !should_close {
+        return Ok(false);
+    }
+    let Some(session) = guard.take() else {
+        return Ok(false);
+    };
+    let closed_session_id = session.session_id.clone();
+    drop(guard);
+    session.terminate();
+    append_terminal_audit(
+        &state,
+        "terminal.interactive.close",
+        serde_json::json!({"sessionId": closed_session_id}),
+    );
+    Ok(true)
 }
 
 #[cfg(test)]

@@ -16,6 +16,7 @@
 > `0.1.14` 补上审计日志导出：设置 → 数据与审计 → 最近审计 → “导出审计”按 id 升序写出全部 append-only 审计，格式 `polaris/audit-export-v1`；detail 字符串若命中疑似凭据检测器则替换为脱敏标记并报告条数；导出后再追加 `audit.export` 事件。真实计费 usage 仍未接入；i18n 未动。
 > `0.1.15` 把前端用户文案外置：`src/App.tsx` 的 365 条字符串 / 模板 / JSX 文本改为 `t(key, params)`，`zhCN` 字典在 `src/i18n.ts`；新增 `pnpm i18n:check`（AST 检查 0 条硬编码中文文案，注释除外）。仅 zh-CN 字典；Rust 侧 agent prompt 与工具错误字符串仍未外置。
 > `0.1.16` 补供应链可见性：`pnpm sbom:generate` 生成 CycloneDX 1.5 `docs/sbom.cdx.json`（524 Cargo + 8 npm 生产组件，全部有 license 元数据）；本地 RustSec 快照 cargo audit：0 vulnerabilities，4 条 allowed unmaintained warnings（chrono / zbus_names / zvariant / zvariant_derive，暂无修复升级）；npm 生产依赖 audit 0 已知漏洞；CI 新增 security job、i18n:check 与 SBOM artifact。
+> `0.1.18` 终端页新增持久交互式终端：Rust 常驻 ConPTY 会话（PowerShell / pwsh / cmd），xterm.js 前端渲染/输入，支持原始字节输出流、resize、关闭/重启；与既有单条命令执行、后台任务、模型 run_terminal 审批共存。会话仅存活当前 App 运行，不跨重启。
 
 ## 一、结论
 

@@ -1330,3 +1330,57 @@ select:focus-visible {
     padding: 20px;
   }
 }
+
+/* Persistent interactive terminal (xterm.js over the Rust ConPTY session). */
+.interactive-terminal-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px 14px;
+  margin-top: 12px;
+}
+
+.interactive-terminal-controls .field {
+  margin: 0;
+}
+
+.interactive-terminal-shell-field {
+  width: 190px;
+}
+
+.interactive-terminal-cwd-field {
+  flex: 1;
+  min-width: 220px;
+}
+
+.interactive-terminal-buttons {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.interactive-terminal-host {
+  height: 400px;
+  min-height: 260px;
+  margin-top: 12px;
+  padding: 10px 10px 8px;
+  overflow: hidden;
+  background: #0b0e14;
+  border: 1px solid #1f2937;
+  border-radius: 12px;
+}
+
+.interactive-terminal-host .xterm {
+  height: 100%;
+}
+
+.interactive-terminal-meta {
+  margin: 8px 0 0;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 720px) {
+  .interactive-terminal-host {
+    height: 320px;
+  }
+}

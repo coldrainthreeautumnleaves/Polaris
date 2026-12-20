@@ -387,6 +387,31 @@ async function open(mocks, viewport = { width: 1280, height: 820 }) {
           mockData.list_background_terminal_tasks = remaining;
           return list.length - remaining.length;
         }
+        if (cmd === "start_interactive_terminal") {
+          window.__interactiveTerminalInputs = [];
+          emitTauri("interactive-terminal-event", {
+            sessionId: args.sessionId,
+            kind: "output",
+            data: Array.from(new TextEncoder().encode("Mock ConPTY ready\r\nPS> ")),
+          });
+          return {
+            sessionId: args.sessionId,
+            shell: args.shell ?? "powershell",
+            cwd: args.cwd ?? "C:\\Users\\demo",
+            pid: 4242,
+          };
+        }
+        if (cmd === "write_interactive_terminal") {
+          window.__interactiveTerminalInputs = [...(window.__interactiveTerminalInputs ?? []), args.data];
+          emitTauri("interactive-terminal-event", {
+            sessionId: args.sessionId,
+            kind: "output",
+            data: Array.from(new TextEncoder().encode(`\r\nmock-input:${JSON.stringify(args.data)}\r\nPS> `)),
+          });
+          return null;
+        }
+        if (cmd === "resize_interactive_terminal") return null;
+        if (cmd === "close_interactive_terminal") return true;
         if (cmd === "agent_retry") {
           const nowIso = new Date().toISOString();
           return {
@@ -1358,6 +1383,48 @@ async function open(mocks, viewport = { width: 1280, height: 820 }) {
     duringText.includes("新对话侧栏即时显示") && duringRows === 1,
     "persisted:",
     afterText.includes("新对话侧栏即时显示") && (await optimistic.count()) === 0,
+    "errors:",
+    errors,
+  );
+  await browser.close();
+}
+
+// 23) Persistent interactive terminal renders xterm content and forwards keyboard input.
+{
+  const { browser, page, errors } = await open(makeMocks());
+  await page.waitForTimeout(300);
+  await page.locator(".sidebar-settings-button").click();
+  await page.locator(".settings-tab").filter({ hasText: "终端" }).click();
+  await page.waitForTimeout(250);
+  const xterm = page.locator(".interactive-terminal-host .xterm");
+  await xterm.waitFor({ timeout: 3000 });
+  await page.getByRole("button", { name: "启动终端" }).click();
+  await page.waitForTimeout(500);
+  const panelText = (await page.locator(".interactive-terminal-panel").innerText()).replace(/\s+/g, " ");
+  const hostText = await page.locator(".interactive-terminal-host").innerText();
+  await page.locator(".xterm-helper-textarea").focus();
+  await page.keyboard.type("dir");
+  await page.keyboard.press("Enter");
+  await page.waitForTimeout(400);
+  const inputs = await page.evaluate(() => window.__interactiveTerminalInputs ?? []);
+  const echoed = await page.locator(".interactive-terminal-host").innerText();
+  await page.screenshot({ path: path.join(outDir, "ui-27-interactive-terminal.png") });
+  await page.getByRole("button", { name: "关闭终端" }).click();
+  await page.waitForTimeout(200);
+  console.log(
+    "interactive-terminal:",
+    "xterm:",
+    (await xterm.count()) === 1,
+    "started:",
+    panelText.includes("当前 Shell：powershell"),
+    "banner:",
+    hostText.includes("Mock ConPTY ready"),
+    "forwarded:",
+    inputs.join("").includes("dir"),
+    "echoed:",
+    echoed.includes("mock-input:"),
+    "closed:",
+    (await page.getByRole("button", { name: "启动终端" }).count()) === 1,
     "errors:",
     errors,
   );

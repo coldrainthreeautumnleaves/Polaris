@@ -370,6 +370,18 @@ export const zhCN: Record<string, string> = {
   "ui_365": "。请在 `pnpm tauri dev` 中运行，而不是只开浏览器预览。 ",
   "ui_366": "删除对话「{p0}」？",
   "ui_367": "消息、待批准工具调用和任务检查点会一并删除，无法恢复。",
+  "ui_368": "交互式终端",
+  "ui_369": "在真实的系统 ConPTY 中运行 PowerShell / PowerShell 7 / cmd；支持连续输入、Tab 补全、方向键历史、Ctrl+C 与 ANSI/TUI 程序。",
+  "ui_370": "启动终端",
+  "ui_371": "启动中……",
+  "ui_372": "关闭终端",
+  "ui_373": "关闭中……",
+  "ui_374": "重启终端",
+  "ui_375": "重启中……",
+  "ui_376": "选择交互式终端 Shell",
+  "ui_377": "交互式终端已退出。点击“启动终端”重新连接。",
+  "ui_378": "当前 Shell：{p0} · 工作目录：{p1}",
+  "ui_379": "终端尚未启动。启动后可与系统 Shell 持续交互，支持 Tab 补全、方向键历史与 ANSI/TUI 程序。",
 };
 
 export function t(key: string, params?: Record<string, unknown>): string {

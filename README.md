@@ -29,6 +29,13 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
   `terminal.exec` capability config `allowedPaths` list (absolute directory
   paths). This is a lexical guard, not a sandbox: computed/env-expanded paths
   are still covered by the per-call user approval boundary.
+- **Persistent interactive terminal**: the 终端 page also has a dark xterm.js
+  terminal over a long-lived Rust ConPTY session (PowerShell / pwsh / cmd).
+  Output streams as raw bytes to the WebView; keystrokes, paste, Ctrl+C,
+  history, Tab completion and ANSI/TUI programs go through the real shell.
+  The PTY is resized with the terminal view and the process tree is closed when
+  the terminal is stopped or the page unmounts. The session lives in memory for
+  the current app run only.
 - **Long-term memory** in local SQLite:
   add / edit / delete / search; FTS5 `trigram` index for Chinese substring
   queries; LIKE fallback for queries shorter than 3 characters. The tokenizer
@@ -91,7 +98,7 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
   the export reports how many entries were redacted and appends an `audit.export`
   event after writing.
 - **Dependency audit & SBOM**: `pnpm sbom:generate` writes a CycloneDX 1.5
-  document to `docs/sbom.cdx.json` (524 Cargo + 8 npm production components,
+  document to `docs/sbom.cdx.json` (524 Cargo + 10 npm production components,
   all with license metadata). CI also runs `pnpm i18n:check`, a `security` job
   with `cargo audit --file src-tauri/Cargo.lock` and
   `pnpm audit --prod --audit-level high`, and uploads the generated SBOM.
@@ -133,7 +140,7 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
   downloads and installs with the Windows `passive` mode. The password-protected
   private signing key and its password are stored by the user in the GitHub
   Actions repository secrets `TAURI_SIGNING_PRIVATE_KEY` and
-  `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`; the public v0.1.17 release contains the
+  `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`; the public v0.1.18 release contains the
   installer, its `.sig`, and `latest.json`. Verified end-to-end on 2026-12-20:
   a 0.1.0 install updated through 0.1.1 to 0.1.2 via the real UI; later
   versions were installed from their signed NSIS builds.

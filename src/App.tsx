@@ -7,6 +7,9 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { check as checkForUpdate } from "@tauri-apps/plugin-updater";
 import { BookOpen, BrainCircuit, Check, Copy, Database, Download, HardDriveDownload, Minus, Palette, Pause, Play, Plus, RefreshCw, RotateCcw, Save, Send, Server, Settings, Shapes, Sparkles, Square, SquareTerminal, Trash2, Upload, X, } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
+import { Terminal as XTerm } from "@xterm/xterm";
+import { FitAddon } from "@xterm/addon-fit";
+import "@xterm/xterm/css/xterm.css";
 import "./App.css";
 import "./visual-refresh.css";
 type SettingsTab = "provider" | "data" | "memory" | "knowledge" | "terminal" | "capabilities" | "appearance";
@@ -150,6 +153,18 @@ type ShellInfo = {
     id: string;
     label: string;
     available: boolean;
+};
+type InteractiveTerminalInfo = {
+    sessionId: string;
+    shell: string;
+    cwd: string;
+    pid: number | null;
+};
+type InteractiveTerminalEvent = {
+    sessionId: string;
+    kind: "output" | "exit";
+    data?: number[];
+    exitCode?: number | null;
 };
 type ModelConfigView = {
     baseUrl: string;
@@ -1407,8 +1422,15 @@ function TerminalPage({ defaultCwd }: {
     const [backgroundStarting, setBackgroundStarting] = useState(false);
     const [backgroundBusy, setBackgroundBusy] = useState<string | null>(null);
     const [error, setError] = useState<string | null>(null);
+    const [interactiveSession, setInteractiveSession] = useState<InteractiveTerminalInfo | null>(null);
+    const [interactiveBusy, setInteractiveBusy] = useState(false);
+    const [interactiveError, setInteractiveError] = useState<string | null>(null);
     const inputRef = useRef<HTMLTextAreaElement>(null);
     const runIdRef = useRef<string | null>(null);
+    const interactiveHostRef = useRef<HTMLDivElement | null>(null);
+    const interactiveTerminalRef = useRef<XTerm | null>(null);
+    const interactiveFitRef = useRef<FitAddon | null>(null);
+    const interactiveSessionIdRef = useRef<string | null>(null);
     const refreshBackgroundTasks = useCallback(async () => {
         try {
             setBackgroundTasks(await invoke<BackgroundTerminalTask[]>("list_background_terminal_tasks"));
@@ -1445,6 +1467,92 @@ function TerminalPage({ defaultCwd }: {
             .catch(() => { });
         return () => {
             alive = false;
+        };
+    }, []);
+    useEffect(() => {
+        const host = interactiveHostRef.current;
+        if (!host)
+            return;
+        const terminal = new XTerm({
+            cursorBlink: true,
+            convertEol: false,
+            scrollback: 5000,
+            fontFamily: '"Cascadia Mono", "Cascadia Code", Consolas, "Courier New", monospace',
+            fontSize: 13,
+            lineHeight: 1.25,
+            allowTransparency: false,
+            theme: {
+                background: "#0b0e14",
+                foreground: "#e5e7eb",
+                cursor: "#e5e7eb",
+                cursorAccent: "#0b0e14",
+                selectionBackground: "rgba(255, 255, 255, 0.22)",
+            },
+        });
+        const fitAddon = new FitAddon();
+        terminal.loadAddon(fitAddon);
+        terminal.open(host);
+        const fit = () => {
+            try {
+                fitAddon.fit();
+                const sessionId = interactiveSessionIdRef.current;
+                if (sessionId) {
+                    void invoke("resize_interactive_terminal", {
+                        sessionId,
+                        rows: terminal.rows,
+                        cols: terminal.cols,
+                    }).catch(() => { });
+                }
+            }
+            catch {
+                // The host is not laid out yet; ResizeObserver will retry.
+            }
+        };
+        fit();
+        const observer = new ResizeObserver(() => fit());
+        observer.observe(host);
+        const dataDisposable = terminal.onData((data) => {
+            const sessionId = interactiveSessionIdRef.current;
+            if (sessionId) {
+                void invoke("write_interactive_terminal", { sessionId, data }).catch(() => { });
+            }
+        });
+        let disposed = false;
+        let unlisten: (() => void) | undefined;
+        void listen<InteractiveTerminalEvent>("interactive-terminal-event", (event) => {
+            const payload = event.payload;
+            if (payload.sessionId !== interactiveSessionIdRef.current)
+                return;
+            if (payload.kind === "output" && payload.data) {
+                terminal.write(new Uint8Array(payload.data));
+                return;
+            }
+            if (payload.kind === "exit") {
+                interactiveSessionIdRef.current = null;
+                setInteractiveSession(null);
+                terminal.write(`\r\n\r\n${t("ui_377")}\r\n`);
+            }
+        }).then((dispose) => {
+            if (disposed)
+                dispose();
+            else
+                unlisten = dispose;
+        }).catch(() => { });
+        interactiveTerminalRef.current = terminal;
+        interactiveFitRef.current = fitAddon;
+        return () => {
+            disposed = true;
+            unlisten?.();
+            observer.disconnect();
+            dataDisposable.dispose();
+            terminal.dispose();
+            interactiveTerminalRef.current = null;
+            interactiveFitRef.current = null;
+            const sessionId = interactiveSessionIdRef.current;
+            interactiveSessionIdRef.current = null;
+            if (sessionId) {
+                void invoke("close_interactive_terminal", { sessionId }).catch(() => { });
+            }
         };
     }, []);
     const run = async (event?: FormEvent) => {
@@ -1549,13 +1657,114 @@ function TerminalPage({ defaultCwd }: {
             setBackgroundBusy(null);
         }
     };
+    const startInteractive = async () => {
+        if (interactiveBusy)
+            return;
+        const terminal = interactiveTerminalRef.current;
+        if (!terminal)
+            return;
+        const sessionId = crypto.randomUUID();
+        interactiveSessionIdRef.current = sessionId;
+        setInteractiveBusy(true);
+        setInteractiveError(null);
+        terminal.reset();
+        terminal.clear();
+        terminal.focus();
+        try {
+            const info = await invoke<InteractiveTerminalInfo>("start_interactive_terminal", {
+                sessionId,
+                shell,
+                cwd: cwd.trim() || null,
+            });
+            setInteractiveSession(info);
+            requestAnimationFrame(() => {
+                try {
+                    interactiveFitRef.current?.fit();
+                }
+                catch {
+                    // Ignore transient layout races while the panel is opening.
+                }
+                const current = interactiveTerminalRef.current;
+                if (current) {
+                    void invoke("resize_interactive_terminal", {
+                        sessionId,
+                        rows: current.rows,
+                        cols: current.cols,
+                    }).catch(() => { });
+                    current.focus();
+                }
+            });
+        }
+        catch (err) {
+            interactiveSessionIdRef.current = null;
+            setInteractiveSession(null);
+            setInteractiveError(errorText(err));
+        }
+        finally {
+            setInteractiveBusy(false);
+        }
+    };
+    const closeInteractive = async () => {
+        const sessionId = interactiveSessionIdRef.current;
+        if (!sessionId || interactiveBusy)
+            return;
+        interactiveSessionIdRef.current = null;
+        setInteractiveSession(null);
+        setInteractiveBusy(true);
+        setInteractiveError(null);
+        try {
+            await invoke<boolean>("close_interactive_terminal", { sessionId });
+        }
+        catch (err) {
+            setInteractiveError(errorText(err));
+        }
+        finally {
+            setInteractiveBusy(false);
+        }
+    };
     const backgroundStatusLabel = (status: BackgroundTerminalTask["status"]) => status === "running"
         ? t("ui_148") : status === "completed"
         ? t("ui_041") : status === "cancelled"
         ? t("ui_042") : status === "timed_out"
         ? t("ui_149") : t("ui_150");
     const example = shell === "cmd" ? "cd" : "Get-Location";
+    const interactiveShellAvailable = shells.find((item) => item.id === shell)?.available !== false;
     return (<div className="page-stack">
+      <section className="panel interactive-terminal-panel">
+        <div className="panel-header">
+          <div>
+            <h2>{t("ui_368")}</h2>
+            <p className="muted">{t("ui_369")}</p>
+          </div>
+        </div>
+        <div className="interactive-terminal-controls">
+          <label className="field interactive-terminal-shell-field">
+            <span>{t("ui_155")}</span>
+            <select aria-label={t("ui_376")} value={shell} disabled={interactiveSession !== null || interactiveBusy} onChange={(event) => setShell(event.target.value as typeof shell)}>
+              {shells.map((item) => (<option key={item.id} value={item.id} disabled={!item.available}>{item.label}{item.available ? "" : t("ui_157")}</option>))}
+            </select>
+          </label>
+          <label className="field interactive-terminal-cwd-field">
+            <span>{t("ui_158")}</span>
+            <input value={cwd} disabled={interactiveSession !== null || interactiveBusy} onChange={(event) => setCwd(event.target.value)} spellCheck={false}/>
+          </label>
+          <div className="interactive-terminal-buttons">
+            <button className="button button-primary" type="button" disabled={interactiveBusy || !interactiveShellAvailable} onClick={() => void startInteractive()}>
+              {interactiveBusy ? (interactiveSession ? t("ui_375") : t("ui_371")) : interactiveSession ? t("ui_374") : t("ui_370")}
+            </button>
+            {interactiveSession ? (<button className="button button-small" type="button" disabled={interactiveBusy} onClick={() => void closeInteractive()}>
+                {interactiveBusy ? t("ui_373") : t("ui_372")}
+              </button>) : null}
+          </div>
+        </div>
+        {interactiveError ? <Notice tone="error">{interactiveError}</Notice> : null}
+        <div className="interactive-terminal-host" ref={interactiveHostRef} aria-label={t("ui_368")}/>
+        <p className="small muted interactive-terminal-meta">
+          {interactiveSession
+                ? t("ui_378", { p0: interactiveSession.shell, p1: interactiveSession.cwd })
+                : t("ui_379")}
+        </p>
+      </section>
       <section className="panel terminal-panel">
         <div className="panel-header">
           <div>
