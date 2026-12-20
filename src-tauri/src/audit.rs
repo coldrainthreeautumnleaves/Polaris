@@ -2,7 +2,9 @@ use crate::AppState;
 use chrono::Utc;
 use rusqlite::{Connection, params};
 use serde::Serialize;
-use serde_json::Value;
+use serde_json::{Value, json};
+use std::fs;
+use std::path::Path;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -15,6 +17,16 @@ pub struct AuditEntryView {
     pub risk: Option<String>,
     pub decision: Option<String>,
     pub detail: Option<Value>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AuditExportReport {
+    pub file_name: String,
+    pub path: String,
+    pub entry_count: usize,
+    pub redacted_entries: usize,
+    pub exported_at: String,
 }
 
 pub fn append_audit(
@@ -44,6 +56,25 @@ pub fn append_audit(
     Ok(())
 }
 
+fn audit_entry_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<AuditEntryView> {
+    let detail_raw: Option<String> = row.get(7)?;
+    let detail = detail_raw.and_then(|raw| {
+        serde_json::from_str::<Value>(&raw)
+            .ok()
+            .or(Some(Value::String(raw)))
+    });
+    Ok(AuditEntryView {
+        id: row.get(0)?,
+        ts: row.get(1)?,
+        task_id: row.get(2)?,
+        actor: row.get(3)?,
+        action: row.get(4)?,
+        risk: row.get(5)?,
+        decision: row.get(6)?,
+        detail,
+    })
+}
+
 pub fn list_audit_rows(conn: &Connection, limit: i64) -> Result<Vec<AuditEntryView>, String> {
     let mut stmt = conn
         .prepare(
@@ -52,27 +83,130 @@ pub fn list_audit_rows(conn: &Connection, limit: i64) -> Result<Vec<AuditEntryVi
         )
         .map_err(|e| e.to_string())?;
     let rows = stmt
-        .query_map(params![limit.clamp(1, 500)], |row| {
-            let detail_raw: Option<String> = row.get(7)?;
-            let detail = detail_raw.and_then(|raw| {
-                serde_json::from_str::<Value>(&raw)
-                    .ok()
-                    .or(Some(Value::String(raw)))
-            });
-            Ok(AuditEntryView {
-                id: row.get(0)?,
-                ts: row.get(1)?,
-                task_id: row.get(2)?,
-                actor: row.get(3)?,
-                action: row.get(4)?,
-                risk: row.get(5)?,
-                decision: row.get(6)?,
-                detail,
-            })
-        })
+        .query_map(params![limit.clamp(1, 500)], audit_entry_from_row)
         .map_err(|e| e.to_string())?;
     rows.collect::<rusqlite::Result<Vec<_>>>()
         .map_err(|e| e.to_string())
+}
+
+fn redact_value(value: &Value) -> (Value, bool) {
+    match value {
+        Value::String(text) => {
+            if crate::agent::contains_sensitive_secret(text) {
+                (Value::String("（已脱敏：原内容包含疑似凭据）".into()), true)
+            } else {
+                (value.clone(), false)
+            }
+        }
+        Value::Array(items) => {
+            let mut redacted = false;
+            let mapped = items
+                .iter()
+                .map(|item| {
+                    let (value, changed) = redact_value(item);
+                    redacted |= changed;
+                    value
+                })
+                .collect();
+            (Value::Array(mapped), redacted)
+        }
+        Value::Object(map) => {
+            let mut redacted = false;
+            let mut output = serde_json::Map::new();
+            for (key, item) in map {
+                let (value, changed) = redact_value(item);
+                redacted |= changed;
+                output.insert(key.clone(), value);
+            }
+            (Value::Object(output), redacted)
+        }
+        _ => (value.clone(), false),
+    }
+}
+
+fn export_audit_to(conn: &Connection, directory: &Path) -> Result<AuditExportReport, String> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT id, ts, task_id, actor, action, risk, decision, detail
+             FROM audit_log ORDER BY id ASC",
+        )
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map([], audit_entry_from_row)
+        .map_err(|e| e.to_string())?;
+    let mut entries = Vec::new();
+    let mut redacted_entries = 0usize;
+    for row in rows {
+        let entry = row.map_err(|e| e.to_string())?;
+        let (detail, redacted) = entry
+            .detail
+            .as_ref()
+            .map(redact_value)
+            .unwrap_or((Value::Null, false));
+        if redacted {
+            redacted_entries += 1;
+        }
+        entries.push(json!({
+            "id": entry.id,
+            "ts": entry.ts,
+            "taskId": entry.task_id,
+            "actor": entry.actor,
+            "action": entry.action,
+            "risk": entry.risk,
+            "decision": entry.decision,
+            "detail": detail
+        }));
+    }
+    let exported_at = Utc::now().to_rfc3339();
+    let payload = json!({
+        "schema": "polaris/audit-export-v1",
+        "exportedAt": exported_at,
+        "appVersion": env!("CARGO_PKG_VERSION"),
+        "note": "append-only audit log export; any detail value that looks like a credential is replaced with a redaction marker.",
+        "count": entries.len(),
+        "redactedEntries": redacted_entries,
+        "entries": entries
+    });
+    fs::create_dir_all(directory).map_err(|e| format!("创建审计导出目录失败：{e}"))?;
+    let file_name = format!("audit-{}.json", Utc::now().format("%Y%m%d-%H%M%S-%3f"));
+    let path = directory.join(&file_name);
+    let text = serde_json::to_string_pretty(&payload).map_err(|e| e.to_string())?;
+    fs::write(&path, text).map_err(|e| format!("写入审计导出失败：{e}"))?;
+    Ok(AuditExportReport {
+        file_name,
+        path: path.to_string_lossy().into_owned(),
+        entry_count: entries.len(),
+        redacted_entries,
+        exported_at,
+    })
+}
+
+#[tauri::command]
+pub fn export_audit_log(state: tauri::State<'_, AppState>) -> Result<AuditExportReport, String> {
+    let conn = state
+        .db
+        .lock()
+        .map_err(|_| "数据库状态已损坏（锁被污染）".to_string())?;
+    let directory = state
+        .db_path
+        .parent()
+        .map(|parent| parent.join("exports"))
+        .unwrap_or_else(|| std::path::PathBuf::from("exports"));
+    let report = export_audit_to(&conn, &directory)?;
+    let _ = append_audit(
+        &conn,
+        None,
+        "user",
+        "audit.export",
+        Some("L1"),
+        Some("allowed"),
+        Some(&json!({
+            "fileName": report.file_name,
+            "entryCount": report.entry_count,
+            "redactedEntries": report.redacted_entries
+        })),
+    );
+    Ok(report)
 }
 
 #[tauri::command]
@@ -148,5 +282,40 @@ mod tests {
         let rows = list_audit_rows(&conn, 10).unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].action, "terminal.exec");
+    }
+
+    #[test]
+    fn audit_export_redacts_credentials_and_keeps_history() {
+        let conn = Connection::open_in_memory().unwrap();
+        init_schema(&conn).unwrap();
+        append_audit(
+            &conn,
+            None,
+            "user",
+            "terminal.exec",
+            Some("L2"),
+            Some("allowed"),
+            Some(&json!({"command": "echo ok"})),
+        )
+        .unwrap();
+        append_audit(
+            &conn,
+            None,
+            "model",
+            "tool.requested",
+            Some("L1"),
+            Some("pending"),
+            Some(&json!({"arguments": {"content": "key sk-1234567890abcdefghijkl"}})),
+        )
+        .unwrap();
+        let directory = tempfile::tempdir().unwrap();
+        let report = export_audit_to(&conn, directory.path()).unwrap();
+        assert_eq!(report.entry_count, 2);
+        assert_eq!(report.redacted_entries, 1);
+        let raw = fs::read_to_string(&report.path).unwrap();
+        assert!(raw.contains("polaris/audit-export-v1"));
+        assert!(raw.contains("echo ok"));
+        assert!(!raw.contains("sk-1234567890abcdefghijkl"));
+        assert!(raw.contains("已脱敏"));
     }
 }

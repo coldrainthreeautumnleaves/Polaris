@@ -29,6 +29,7 @@
     "allow-create-capability",
     "allow-delete-capability",
     "allow-list-audit-log",
+    "allow-export-audit-log",
     "allow-create-backup",
     "allow-list-backups",
     "allow-restore-backup",

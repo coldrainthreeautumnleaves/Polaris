@@ -278,6 +278,16 @@ async function open(mocks, viewport = { width: 1280, height: 820 }) {
             exportedAt: new Date().toISOString(),
           };
         }
+        if (cmd === "export_audit_log") {
+          const entries = Array.isArray(mockData.list_audit_log) ? mockData.list_audit_log : [];
+          return {
+            fileName: "audit-export-test.json",
+            path: "C:\\Users\\demo\\AppData\\Roaming\\com.desktopagent.platform\\exports\\audit-export-test.json",
+            entryCount: entries.length,
+            redactedEntries: entries.length > 0 ? 1 : 0,
+            exportedAt: new Date().toISOString(),
+          };
+        }
         if (cmd === "run_terminal_command") {
           terminalCancelled = false;
           const command = args.request?.command ?? "";
@@ -1261,6 +1271,44 @@ async function open(mocks, viewport = { width: 1280, height: 820 }) {
     errors,
   );
   await page.screenshot({ path: path.join(outDir, "ui-24-diagnostics.png") });
+  await browser.close();
+}
+
+// 21) Export the append-only audit log with a redaction report.
+{
+  const mocks = makeMocks();
+  mocks.list_audit_log = [
+    {
+      id: 9,
+      ts: now,
+      taskId: null,
+      actor: "user",
+      action: "terminal.exec",
+      risk: "L2",
+      decision: "allowed",
+      detail: { command: "Get-ChildItem" },
+    },
+  ];
+  const { browser, page, errors } = await open(mocks);
+  await page.waitForTimeout(250);
+  await page.locator(".sidebar-settings-button").click();
+  await page.locator(".settings-tab").filter({ hasText: "数据与审计" }).click();
+  await page.waitForTimeout(300);
+  const content = page.locator(".settings-content");
+  const before = (await content.innerText()).replace(/\s+/g, " ");
+  await page.getByRole("button", { name: "导出审计" }).click();
+  await page.waitForTimeout(300);
+  const after = (await content.innerText()).replace(/\s+/g, " ");
+  console.log(
+    "audit-export:",
+    "rowVisible:",
+    before.includes("terminal.exec"),
+    "exported:",
+    after.includes("已导出审计日志：audit-export-test.json（1 条，脱敏 1 条）。"),
+    "errors:",
+    errors,
+  );
+  await page.screenshot({ path: path.join(outDir, "ui-25-audit-export.png") });
   await browser.close();
 }
 

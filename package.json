@@ -2,7 +2,7 @@
   "name": "desktop-agent-platform",
   "description": "Polaris（北极星）— v1.0 开发中",
   "private": true,
-  "version": "0.1.13",
+  "version": "0.1.14",
   "type": "module",
   "scripts": {
     "dev": "vite",

@@ -161,6 +161,14 @@ type AuditEntry = {
   detail: unknown;
 };
 
+type AuditExportReport = {
+  fileName: string;
+  path: string;
+  entryCount: number;
+  redactedEntries: number;
+  exportedAt: string;
+};
+
 type TerminalResult = {
   output: string;
   exitCode: number | null;
@@ -2862,6 +2870,8 @@ function DataSettingsPage({
   const [runs, setRuns] = useState<AgentRunView[]>([]);
   const [diagnosticBusy, setDiagnosticBusy] = useState(false);
   const [diagnosticNotice, setDiagnosticNotice] = useState<string | null>(null);
+  const [auditExportBusy, setAuditExportBusy] = useState(false);
+  const [auditExportNotice, setAuditExportNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [updateState, setUpdateState] = useState<
     "idle" | "checking" | "latest" | "available" | "installing" | "installed" | "error"
@@ -2976,6 +2986,24 @@ function DataSettingsPage({
       setError(errorText(err));
     } finally {
       setDiagnosticBusy(false);
+    }
+  };
+
+  const exportAuditLog = async () => {
+    if (auditExportBusy) return;
+    setAuditExportBusy(true);
+    setError(null);
+    setAuditExportNotice(null);
+    try {
+      const report = await invoke<AuditExportReport>("export_audit_log");
+      setAuditExportNotice(
+        `已导出审计日志：${report.fileName}（${report.entryCount} 条，脱敏 ${report.redactedEntries} 条）。`,
+      );
+      await loadData();
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setAuditExportBusy(false);
     }
   };
 
@@ -3290,11 +3318,25 @@ function DataSettingsPage({
             <h3>最近审计</h3>
             <p className="muted">append-only 记录 · 工具请求 / 批准 / 结果 / 能力变更</p>
           </div>
+          <button
+            className="button button-ghost button-small"
+            type="button"
+            disabled={auditExportBusy}
+            onClick={() => void exportAuditLog()}
+          >
+            <HardDriveDownload size={13} />
+            {auditExportBusy ? "导出中……" : "导出审计"}
+          </button>
           <button className="button button-ghost button-small" type="button" onClick={() => void loadData()}>
             <RefreshCw size={13} />
             刷新
           </button>
         </div>
+        {auditExportNotice ? (
+          <div className="export-notice">
+            <Notice tone="ok">{auditExportNotice}</Notice>
+          </div>
+        ) : null}
         {audit.length === 0 ? (
           <Empty title="还没有审计记录">执行终端命令、批准工具调用或修改能力后，这里会出现记录。</Empty>
         ) : (

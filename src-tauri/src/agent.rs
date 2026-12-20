@@ -2086,7 +2086,7 @@ fn terminal_tool_result(
     .to_string()
 }
 
-fn contains_sensitive_secret(text: &str) -> bool {
+pub(crate) fn contains_sensitive_secret(text: &str) -> bool {
     let lower = text.to_ascii_lowercase();
     if lower.contains("-----begin") && lower.contains("private key-----") {
         return true;

@@ -81,6 +81,12 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
   `exports/diagnostics-*.json` (`polaris/diagnostics-v1`) with a redacted error
   summary. Exports intentionally omit message bodies, tool arguments, API keys
   and audit details.
+- **Audit export**: Settings → 数据与审计 → 最近审计 → “导出审计” writes
+  `exports/audit-*.json` (`polaris/audit-export-v1`) with every append-only
+  audit row in ascending order. Detail string values that look like credentials
+  are replaced by a redaction marker (heuristic, same detector as tool writes);
+  the export reports how many entries were redacted and appends an `audit.export`
+  event after writing.
 - **Memory export**: “导出记忆” writes a timestamped JSON export
   (`memories-*.json`, marked `desktop-agent-platform/memories-v1`) under the app
   data `exports/` directory and shows the path.
@@ -115,7 +121,7 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
   downloads and installs with the Windows `passive` mode. The password-protected
   private signing key and its password are stored by the user in the GitHub
   Actions repository secrets `TAURI_SIGNING_PRIVATE_KEY` and
-  `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`; the public v0.1.13 release contains the
+  `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`; the public v0.1.14 release contains the
   installer, its `.sig`, and `latest.json`. Verified end-to-end on 2026-12-20:
   a 0.1.0 install updated through 0.1.1 to 0.1.2 via the real UI; later
   versions were installed from their signed NSIS builds.

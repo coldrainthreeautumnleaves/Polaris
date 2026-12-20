@@ -98,6 +98,7 @@ pub fn run() {
             capabilities::create_capability,
             capabilities::delete_capability,
             audit::list_audit_log,
+            audit::export_audit_log,
             backup::create_backup,
             backup::list_backups,
             backup::restore_backup,

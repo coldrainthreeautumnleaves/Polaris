@@ -15,6 +15,7 @@ const APP_COMMANDS: &[&str] = &[
     "create_capability",
     "delete_capability",
     "list_audit_log",
+    "export_audit_log",
     "create_backup",
     "list_backups",
     "restore_backup",
