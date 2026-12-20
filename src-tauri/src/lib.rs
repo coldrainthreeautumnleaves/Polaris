@@ -111,6 +111,7 @@ pub fn run() {
             tasks::list_tasks,
             tasks::create_task,
             tasks::update_task_status,
+            tasks::delete_task,
             tasks::save_task_checkpoint,
             tasks::list_task_checkpoints,
             terminal::list_shells,

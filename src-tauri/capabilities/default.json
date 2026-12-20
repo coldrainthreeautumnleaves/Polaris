@@ -46,6 +46,7 @@
     "allow-list-tasks",
     "allow-create-task",
     "allow-update-task-status",
+    "allow-delete-task",
     "allow-save-task-checkpoint",
     "allow-list-task-checkpoints",
     "allow-list-shells",

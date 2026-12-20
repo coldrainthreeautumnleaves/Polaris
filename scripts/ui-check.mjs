@@ -243,6 +243,14 @@ async function open(mocks) {
         if (cmd === "plugin:updater|check") {
           return null;
         }
+        if (cmd === "delete_task") {
+          const list = Array.isArray(mockData.list_tasks) ? mockData.list_tasks : [];
+          const index = list.findIndex((task) => task.id === args.id);
+          if (index < 0) throw new Error("任务不存在");
+          mockData.list_tasks = list.filter((task) => task.id !== args.id);
+          if (mockData.agent_get_state?.taskId === args.id) mockData.agent_get_state = null;
+          return true;
+        }
         if (cmd === "agent_retry") {
           const nowIso = new Date().toISOString();
           return {
@@ -814,6 +822,69 @@ async function open(mocks) {
     "update-check:",
     updateText.includes("当前已是最新版本"),
     JSON.stringify(updateText.slice(0, 140)),
+    "errors:",
+    errors,
+  );
+  await browser.close();
+}
+
+// 14) Delete a saved conversation from the sidebar (cancel then confirm).
+{
+  const taskId = "33333333-3333-4333-8333-333333333333";
+  const keepId = "44444444-4444-4444-8444-444444444444";
+  const task = (id, title) => ({
+    id,
+    title,
+    status: "done",
+    workingDir: null,
+    createdAt: now,
+    updatedAt: now,
+  });
+  const { browser, page, errors } = await open(
+    makeMocks({
+      list_tasks: [task(taskId, "待删除对话"), task(keepId, "保留对话")],
+      agent_get_state: {
+        taskId,
+        status: "completed",
+        messages: [
+          { id: 1, role: "user", content: "待删除对话", toolCalls: [], toolCallId: null, name: null, createdAt: now },
+          { id: 2, role: "assistant", content: "这条会话稍后会被删除。", toolCalls: [], toolCallId: null, name: null, createdAt: now },
+        ],
+        pending: [],
+        memoryReferences: [],
+        knowledgeReferences: [],
+      },
+    }),
+  );
+  await page.waitForTimeout(300);
+  const before = await page.locator(".session-row").count();
+  page.once("dialog", async (dialog) => {
+    await dialog.dismiss();
+  });
+  await page.locator(".session-delete").first().click();
+  await page.waitForTimeout(120);
+  const afterDismiss = await page.locator(".session-row").count();
+  page.once("dialog", async (dialog) => {
+    console.log("delete-session-dialog:", dialog.message().split("\n")[0]);
+    await dialog.accept();
+  });
+  await page.locator(".session-delete").first().click();
+  await page.waitForTimeout(350);
+  const afterDelete = await page.locator(".session-row").count();
+  const remaining = await page.locator(".session-list").innerText();
+  const welcome = await page.locator(".chat-welcome").count();
+  await page.screenshot({ path: path.join(outDir, "ui-18-session-deleted.png") });
+  console.log(
+    "delete-session:",
+    before,
+    "dismiss:",
+    afterDismiss,
+    "confirm:",
+    afterDelete,
+    "keptRow:",
+    remaining.includes("保留对话") && !remaining.includes("待删除对话"),
+    "welcome:",
+    welcome,
     "errors:",
     errors,
   );

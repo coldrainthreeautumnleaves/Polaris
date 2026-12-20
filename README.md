@@ -47,7 +47,9 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
   recent entries are shown in Settings.
 - **Task history + new chat**: the chat toolbar lists recent tasks with their
   status/updated time; select one to restore its persisted agent state or start
-  a new conversation. Pending tool approvals stay with their task.
+  a new conversation. Pending tool approvals stay with their task. Each sidebar
+  row has a trash button; confirming deletes the task and cascades its messages,
+  tool calls and checkpoints (the append-only audit entry remains).
 - **Memory export**: “导出记忆” writes a timestamped JSON export
   (`memories-*.json`, marked `desktop-agent-platform/memories-v1`) under the app
   data `exports/` directory and shows the path.

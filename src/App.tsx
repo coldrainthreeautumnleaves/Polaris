@@ -27,6 +27,7 @@ import {
   Sparkles,
   Square,
   SquareTerminal,
+  Trash2,
   Upload,
   X,
 } from "lucide-react";
@@ -345,6 +346,7 @@ function ChatPage({
   const [loadingHistory, setLoadingHistory] = useState(true);
   const [modelReady, setModelReady] = useState<boolean | null>(null);
   const [tasks, setTasks] = useState<TaskSummary[]>([]);
+  const [deletingTaskId, setDeletingTaskId] = useState<string | null>(null);
   const [live, setLive] = useState<{
     taskId: string;
     streamId: string;
@@ -508,6 +510,35 @@ function ChatPage({
     setError(null);
   };
 
+  const deleteTask = async (task: TaskSummary) => {
+    if (deletingTaskId || sending || deciding !== null || cancelling || live !== null) return;
+    const title = task.title || "未命名对话";
+    if (
+      !window.confirm(
+        `删除对话「${title}」？\n消息、待批准工具调用和任务检查点会一并删除，无法恢复。`,
+      )
+    ) {
+      return;
+    }
+    setDeletingTaskId(task.id);
+    setError(null);
+    try {
+      await invoke<boolean>("delete_task", { id: task.id });
+      if (view?.taskId === task.id) {
+        setView(null);
+        setLive(null);
+        setPendingUserText(null);
+        setDraft("");
+        stickToBottomRef.current = true;
+      }
+      await Promise.all([refreshTasks(), refreshOverview()]);
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setDeletingTaskId(null);
+    }
+  };
+
   const submit = async (event?: FormEvent) => {
     event?.preventDefault();
     const text = draft.trim();
@@ -657,6 +688,7 @@ function ChatPage({
   };
 
   const activeTask = view ? tasks.find((task) => task.id === view.taskId) : undefined;
+  const sessionActionsLocked = sending || deciding !== null || cancelling || live !== null;
   const messages = view?.messages ?? [];
   const hasConversation =
     messages.length > 0 || pendingCount > 0 || live !== null || pendingUserText !== null;
@@ -701,22 +733,37 @@ function ChatPage({
             tasks.map((task) => {
               const active = task.id === view?.taskId;
               return (
-                <button
-                  key={task.id}
-                  type="button"
-                  className={`session-item ${active ? "session-item-active" : ""}`}
-                  onClick={() => void openTask(task.id)}
-                  title={task.title}
-                  aria-current={active ? "page" : undefined}
-                >
-                  <span className={`session-dot ${task.status === "done" ? "session-dot-done" : ""}`} aria-hidden="true" />
-                  <span className="session-copy">
-                    <strong>{task.title || "未命名对话"}</strong>
-                    <small>
-                      {task.status === "done" ? "已完成" : task.status === "cancelled" ? "已取消" : "进行中"} · {formatDate(task.updatedAt)}
-                    </small>
-                  </span>
-                </button>
+                <div className="session-row" key={task.id}>
+                  <button
+                    type="button"
+                    className={`session-item ${active ? "session-item-active" : ""}`}
+                    onClick={() => void openTask(task.id)}
+                    title={task.title}
+                    aria-current={active ? "page" : undefined}
+                  >
+                    <span className={`session-dot ${task.status === "done" ? "session-dot-done" : ""}`} aria-hidden="true" />
+                    <span className="session-copy">
+                      <strong>{task.title || "未命名对话"}</strong>
+                      <small>
+                        {task.status === "done" ? "已完成" : task.status === "cancelled" ? "已取消" : "进行中"} · {formatDate(task.updatedAt)}
+                      </small>
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    className="session-delete"
+                    aria-label={`删除对话：${task.title || "未命名对话"}`}
+                    title={sessionActionsLocked || deletingTaskId ? "对话运行中，先停止后再删除" : "删除对话"}
+                    disabled={sessionActionsLocked || deletingTaskId !== null}
+                    onClick={() => void deleteTask(task)}
+                  >
+                    {deletingTaskId === task.id ? (
+                      <RefreshCw size={13} className="spin" />
+                    ) : (
+                      <Trash2 size={14} strokeWidth={1.8} />
+                    )}
+                  </button>
+                </div>
               );
             })
           )}

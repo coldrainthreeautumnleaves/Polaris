@@ -103,6 +103,16 @@ pub fn set_task_status(conn: &Connection, id: &str, status: &str) -> Result<Task
     get_task_row(conn, id)?.ok_or_else(|| "更新任务后未能读回".into())
 }
 
+pub fn delete_task_row(conn: &Connection, id: &str) -> Result<(), String> {
+    let changed = conn
+        .execute("DELETE FROM tasks WHERE id = ?1", params![id])
+        .map_err(|e| e.to_string())?;
+    if changed == 0 {
+        return Err("任务不存在".into());
+    }
+    Ok(())
+}
+
 pub fn append_checkpoint(
     conn: &Connection,
     task_id: &str,
@@ -193,6 +203,22 @@ pub fn update_task_status(
 }
 
 #[tauri::command]
+pub fn delete_task(state: tauri::State<'_, AppState>, id: String) -> Result<bool, String> {
+    let conn = lock_db(&state)?;
+    delete_task_row(&conn, &id)?;
+    let _ = crate::audit::append_audit(
+        &conn,
+        Some(&id),
+        "user",
+        "task.delete",
+        Some("L1"),
+        Some("allowed"),
+        Some(&serde_json::json!({"taskId": id})),
+    );
+    Ok(true)
+}
+
+#[tauri::command]
 pub fn save_task_checkpoint(
     state: tauri::State<'_, AppState>,
     task_id: String,
@@ -230,6 +256,16 @@ mod tests {
         .unwrap();
         let state = serde_json::json!({"step": 1, "note": "已开始"});
         let cp = append_checkpoint(&conn, &task.id, &state).unwrap();
+        conn.execute(
+            "INSERT INTO messages(task_id, role, content, created_at) VALUES (?1, 'user', 'hi', ?2)",
+            params![&task.id, now()],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO pending_tool_calls(task_id, call_id, name, arguments, created_at) VALUES (?1, 'call-1', 'run_terminal', '{}', ?2)",
+            params![&task.id, now()],
+        )
+        .unwrap();
         assert_eq!(cp.seq, 1);
         assert_eq!(
             list_checkpoint_rows(&conn, &task.id).unwrap()[0].state_json,
@@ -237,5 +273,31 @@ mod tests {
         );
         let completed = set_task_status(&conn, &task.id, "done").unwrap();
         assert_eq!(completed.status, "done");
+
+        delete_task_row(&conn, &task.id).unwrap();
+        assert!(get_task_row(&conn, &task.id).unwrap().is_none());
+        let checkpoint_count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM task_checkpoints WHERE task_id = ?1",
+                params![&task.id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(
+            checkpoint_count, 0,
+            "task checkpoints must cascade on delete"
+        );
+        let child_count: i64 = conn
+            .query_row(
+                "SELECT (SELECT COUNT(*) FROM messages WHERE task_id = ?1) + (SELECT COUNT(*) FROM pending_tool_calls WHERE task_id = ?1)",
+                params![&task.id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(
+            child_count, 0,
+            "messages and pending calls must cascade on delete"
+        );
+        assert!(delete_task_row(&conn, &task.id).is_err());
     }
 }

@@ -32,6 +32,7 @@ const APP_COMMANDS: &[&str] = &[
     "list_tasks",
     "create_task",
     "update_task_status",
+    "delete_task",
     "save_task_checkpoint",
     "list_task_checkpoints",
     "list_shells",

@@ -1143,3 +1143,47 @@ select:focus-visible {
     margin-bottom: 16px;
   }
 }
+
+
+/* Session delete action */
+.session-row {
+  position: relative;
+  display: flex;
+  width: 100%;
+}
+
+.session-row .session-item {
+  padding-right: 30px;
+}
+
+.session-delete {
+  position: absolute;
+  top: 50%;
+  right: 5px;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  color: #9a9da6;
+  background: transparent;
+  border: 0;
+  border-radius: 7px;
+  opacity: 0.62;
+  transform: translateY(-50%);
+  transition: background 120ms ease, color 120ms ease, opacity 120ms ease;
+}
+
+.session-row:hover .session-delete,
+.session-delete:focus-visible {
+  opacity: 1;
+}
+
+.session-delete:hover:not(:disabled) {
+  color: #c0392b;
+  background: #ffefec;
+}
+
+.session-delete:disabled {
+  opacity: 0.28;
+}
