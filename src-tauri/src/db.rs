@@ -1,7 +1,7 @@
 use rusqlite::{Connection, OptionalExtension, params};
 use std::path::Path;
 
-pub const SCHEMA_VERSION: i64 = 5;
+pub const SCHEMA_VERSION: i64 = 6;
 
 /// Open the local SQLite database and apply the schema.
 ///
@@ -134,6 +134,21 @@ pub fn init_schema(conn: &Connection) -> rusqlite::Result<()> {
             created_at TEXT NOT NULL
         );
         CREATE INDEX IF NOT EXISTS idx_agent_messages_task ON agent_messages(task_id, id);
+
+        CREATE TABLE IF NOT EXISTS agent_runs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+            trace_id TEXT NOT NULL,
+            model TEXT NOT NULL DEFAULT '',
+            started_at TEXT NOT NULL,
+            finished_at TEXT,
+            status TEXT NOT NULL DEFAULT 'running',
+            estimated_tokens INTEGER NOT NULL DEFAULT 0,
+            message_count INTEGER NOT NULL DEFAULT 0,
+            tools_json TEXT NOT NULL DEFAULT '[]',
+            error TEXT
+        );
+        CREATE INDEX IF NOT EXISTS idx_agent_runs_task ON agent_runs(task_id, id);
 
         CREATE TABLE IF NOT EXISTS file_backups (
             id INTEGER PRIMARY KEY AUTOINCREMENT,

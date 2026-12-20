@@ -91,6 +91,8 @@ pub fn run() {
             agent::agent_get_state,
             agent::list_file_backups,
             agent::restore_file_backup,
+            agent::list_agent_runs,
+            agent::export_diagnostics,
             capabilities::list_capabilities,
             capabilities::update_capability,
             capabilities::create_capability,

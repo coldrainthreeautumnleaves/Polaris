@@ -131,6 +131,7 @@ function makeMocks(overrides = {}) {
       { fileName: "agent-20261219-163000-123.db", createdAt: now, sizeBytes: 122880 },
     ],
     list_file_backups: [],
+    list_agent_runs: [],
     list_background_terminal_tasks: [],
     list_tasks: [],
     list_memories: memories,
@@ -266,6 +267,15 @@ async function open(mocks, viewport = { width: 1280, height: 820 }) {
             backupId: args.id,
             path: row.path,
             restoredExistingFile: row.previousExisted,
+          };
+        }
+        if (cmd === "export_diagnostics") {
+          const runs = Array.isArray(mockData.list_agent_runs) ? mockData.list_agent_runs : [];
+          return {
+            fileName: "diagnostics-test.json",
+            path: "C:\\Users\\demo\\AppData\\Roaming\\com.desktopagent.platform\\exports\\diagnostics-test.json",
+            runCount: runs.length,
+            exportedAt: new Date().toISOString(),
           };
         }
         if (cmd === "run_terminal_command") {
@@ -1204,6 +1214,53 @@ async function open(mocks, viewport = { width: 1280, height: 820 }) {
   };
   await page.screenshot({ path: path.join(outDir, "ui-23-reflow-640-settings.png") });
   console.log("reflow-640:", JSON.stringify(chatMetrics), JSON.stringify(settingsMetrics), "errors:", errors);
+  await browser.close();
+}
+
+// 20) Run diagnostics show trace/token/tool metadata and export.
+{
+  const mocks = makeMocks();
+  mocks.list_agent_runs = [
+    {
+      id: 11,
+      taskId: "task-1",
+      taskTitle: "健康检查",
+      traceId: "tr-test-001",
+      model: "test-model",
+      startedAt: now,
+      finishedAt: now,
+      status: "completed",
+      estimatedTokens: 321,
+      messageCount: 4,
+      tools: ["run_terminal"],
+      error: null,
+    },
+  ];
+  const { browser, page, errors } = await open(mocks);
+  await page.waitForTimeout(250);
+  await page.locator(".sidebar-settings-button").click();
+  await page.locator(".settings-tab").filter({ hasText: "数据与审计" }).click();
+  await page.waitForTimeout(300);
+  const content = page.locator(".settings-content");
+  const before = (await content.innerText()).replace(/\s+/g, " ");
+  const hasRun =
+    before.includes("运行诊断") &&
+    before.includes("tr-test-001") &&
+    before.includes("321 tokens") &&
+    before.includes("run_terminal");
+  await page.getByRole("button", { name: "导出诊断包" }).click();
+  await page.waitForTimeout(300);
+  const after = (await content.innerText()).replace(/\s+/g, " ");
+  console.log(
+    "diagnostics:",
+    "hasRun:",
+    hasRun,
+    "exported:",
+    after.includes("已导出诊断包：diagnostics-test.json"),
+    "errors:",
+    errors,
+  );
+  await page.screenshot({ path: path.join(outDir, "ui-24-diagnostics.png") });
   await browser.close();
 }
 

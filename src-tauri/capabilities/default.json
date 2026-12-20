@@ -22,6 +22,8 @@
     "allow-agent-get-state",
     "allow-list-file-backups",
     "allow-restore-file-backup",
+    "allow-list-agent-runs",
+    "allow-export-diagnostics",
     "allow-list-capabilities",
     "allow-update-capability",
     "allow-create-capability",

@@ -89,6 +89,32 @@ pub struct FileBackupRestoreResult {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct AgentRunView {
+    pub id: i64,
+    pub task_id: String,
+    pub task_title: Option<String>,
+    pub trace_id: String,
+    pub model: String,
+    pub started_at: String,
+    pub finished_at: Option<String>,
+    pub status: String,
+    pub estimated_tokens: i64,
+    pub message_count: i64,
+    pub tools: Vec<String>,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiagnosticExportReport {
+    pub file_name: String,
+    pub path: String,
+    pub run_count: usize,
+    pub exported_at: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 struct AgentStreamEvent {
     task_id: String,
     stream_id: String,
@@ -250,6 +276,191 @@ pub fn restore_file_backup(
 ) -> Result<FileBackupRestoreResult, String> {
     let conn = lock_db(&state)?;
     restore_file_backup_row(&conn, id)
+}
+
+fn agent_run_view_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<AgentRunView> {
+    let tools_raw: String = row.get(10)?;
+    Ok(AgentRunView {
+        id: row.get(0)?,
+        task_id: row.get(1)?,
+        task_title: row.get(2)?,
+        trace_id: row.get(3)?,
+        model: row.get(4)?,
+        started_at: row.get(5)?,
+        finished_at: row.get(6)?,
+        status: row.get(7)?,
+        estimated_tokens: row.get(8)?,
+        message_count: row.get(9)?,
+        tools: serde_json::from_str(&tools_raw).unwrap_or_default(),
+        error: row.get(11)?,
+    })
+}
+
+fn list_agent_run_rows(conn: &Connection, limit: i64) -> Result<Vec<AgentRunView>, String> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT r.id, r.task_id, t.title, r.trace_id, r.model, r.started_at, r.finished_at,
+                    r.status, r.estimated_tokens, r.message_count, r.tools_json, r.error
+             FROM agent_runs r LEFT JOIN tasks t ON t.id = r.task_id
+             ORDER BY r.id DESC LIMIT ?1",
+        )
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map(params![limit.clamp(1, 500)], agent_run_view_from_row)
+        .map_err(|e| e.to_string())?;
+    rows.collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(|e| e.to_string())
+}
+
+fn start_agent_run(conn: &Connection, task_id: &str, model: &str) -> Result<i64, String> {
+    let trace_id = format!("tr-{}", Uuid::new_v4().simple());
+    conn.execute(
+        "INSERT INTO agent_runs(task_id, trace_id, model, started_at, status)
+         VALUES (?1, ?2, ?3, ?4, 'running')",
+        params![task_id, trace_id, model, now()],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(conn.last_insert_rowid())
+}
+
+fn redact_error_summary(error: &str) -> String {
+    if contains_sensitive_secret(error) {
+        return "（错误详情包含疑似敏感信息，已省略）".into();
+    }
+    truncate_chars(error.trim(), 500)
+}
+
+fn finish_agent_run(
+    conn: &Connection,
+    run_id: i64,
+    task_id: &str,
+    after_message_id: i64,
+    status: &str,
+    error: Option<&str>,
+) -> Result<(), String> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT content, reasoning_content, tool_calls_json
+             FROM agent_messages WHERE task_id = ?1 AND id > ?2 ORDER BY id",
+        )
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map(params![task_id, after_message_id], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, Option<String>>(2)?,
+            ))
+        })
+        .map_err(|e| e.to_string())?;
+    let mut estimated_tokens = 0i64;
+    let mut message_count = 0i64;
+    let mut tools: Vec<String> = Vec::new();
+    for row in rows {
+        let (content, reasoning, tool_calls) = row.map_err(|e| e.to_string())?;
+        estimated_tokens += (estimate_tokens(&content) + estimate_tokens(&reasoning)) as i64;
+        message_count += 1;
+        if let Some(raw) = tool_calls {
+            estimated_tokens += estimate_tokens(&raw) as i64;
+            if let Ok(Value::Array(items)) = serde_json::from_str::<Value>(&raw) {
+                for item in items {
+                    if let Some(name) = item
+                        .get("function")
+                        .and_then(|function| function.get("name"))
+                        .and_then(Value::as_str)
+                        && !name.is_empty()
+                        && !tools.iter().any(|existing| existing == name)
+                    {
+                        tools.push(name.to_string());
+                    }
+                }
+            }
+        }
+    }
+    let tools_json = serde_json::to_string(&tools).unwrap_or_else(|_| "[]".into());
+    let safe_error = error.map(redact_error_summary);
+    conn.execute(
+        "UPDATE agent_runs SET finished_at = ?1, status = ?2, estimated_tokens = ?3,
+            message_count = ?4, tools_json = ?5, error = ?6 WHERE id = ?7",
+        params![
+            now(),
+            status,
+            estimated_tokens,
+            message_count,
+            tools_json,
+            safe_error,
+            run_id
+        ],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+fn diagnostics_payload(conn: &Connection, exported_at: &str) -> Result<Value, String> {
+    let runs = list_agent_run_rows(conn, 200)?;
+    let schema_version: Option<String> = conn
+        .query_row(
+            "SELECT value FROM schema_meta WHERE key = 'schema_version'",
+            [],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?;
+    Ok(json!({
+        "schema": "polaris/diagnostics-v1",
+        "exportedAt": exported_at,
+        "appVersion": env!("CARGO_PKG_VERSION"),
+        "schemaVersion": schema_version,
+        "note": "仅包含运行元数据、估算 token、工具名与截断的错误摘要；不包含消息正文、工具参数、API 密钥或审计明细。",
+        "runs": runs
+    }))
+}
+
+#[tauri::command]
+pub fn list_agent_runs(
+    state: tauri::State<'_, AppState>,
+    limit: Option<i64>,
+) -> Result<Vec<AgentRunView>, String> {
+    let conn = lock_db(&state)?;
+    list_agent_run_rows(&conn, limit.unwrap_or(20))
+}
+
+#[tauri::command]
+pub fn export_diagnostics(
+    state: tauri::State<'_, AppState>,
+) -> Result<DiagnosticExportReport, String> {
+    let conn = lock_db(&state)?;
+    let exported_at = now();
+    let payload = diagnostics_payload(&conn, &exported_at)?;
+    let directory = state
+        .db_path
+        .parent()
+        .map(|parent| parent.join("exports"))
+        .unwrap_or_else(|| std::path::PathBuf::from("exports"));
+    fs::create_dir_all(&directory).map_err(|e| format!("创建诊断导出目录失败：{e}"))?;
+    let file_name = format!(
+        "diagnostics-{}.json",
+        Utc::now().format("%Y%m%d-%H%M%S-%3f")
+    );
+    let path = directory.join(&file_name);
+    let text = serde_json::to_string_pretty(&payload).map_err(|e| e.to_string())?;
+    fs::write(&path, text).map_err(|e| format!("写入诊断包失败：{e}"))?;
+    let run_count = payload["runs"].as_array().map_or(0, Vec::len);
+    let _ = crate::audit::append_audit(
+        &conn,
+        None,
+        "user",
+        "diagnostics.export",
+        Some("L1"),
+        Some("allowed"),
+        Some(&json!({"fileName": file_name, "runCount": run_count})),
+    );
+    Ok(DiagnosticExportReport {
+        file_name,
+        path: path.to_string_lossy().into_owned(),
+        run_count,
+        exported_at,
+    })
 }
 
 fn truncate_chars(value: &str, max: usize) -> String {
@@ -2393,15 +2604,43 @@ async fn run_agent_task(
     app: &tauri::AppHandle,
     task_id: &str,
 ) -> Result<AgentStateView, String> {
+    let run_info = if let Ok(conn) = lock_db(state) {
+        let before_message_id = conn
+            .query_row(
+                "SELECT COALESCE(MAX(id), 0) FROM agent_messages WHERE task_id = ?1",
+                params![task_id],
+                |row| row.get::<_, i64>(0),
+            )
+            .unwrap_or(0);
+        let model = get_config_row(&conn)
+            .map(|config| config.chat_model)
+            .unwrap_or_default();
+        start_agent_run(&conn, task_id, &model)
+            .ok()
+            .map(|run_id| (run_id, before_message_id))
+    } else {
+        None
+    };
     let cancel = begin_cancel(state, task_id);
     let paused = begin_pause(state, task_id);
     let result = run_model_step(state, app, task_id, &cancel, &paused).await;
     finish_pause(state, task_id, &paused);
     finish_cancel(state, task_id, &cancel);
-    if cancel.load(Ordering::SeqCst) && result.is_err() {
-        return mark_task_cancelled(state, task_id);
+    let final_result = if cancel.load(Ordering::SeqCst) && result.is_err() {
+        mark_task_cancelled(state, task_id)
+    } else {
+        result
+    };
+    if let Some((run_id, before_message_id)) = run_info
+        && let Ok(conn) = lock_db(state)
+    {
+        let (status, error) = match &final_result {
+            Ok(view) => (view.status.clone(), None),
+            Err(error) => ("error".to_string(), Some(error.as_str())),
+        };
+        let _ = finish_agent_run(&conn, run_id, task_id, before_message_id, &status, error);
     }
-    result
+    final_result
 }
 
 fn require_model_config(
@@ -4368,5 +4607,65 @@ mod tests {
             |_, _| {},
         ));
         assert_eq!(outcome.unwrap_err(), "已取消");
+    }
+
+    #[test]
+    fn agent_run_records_estimated_tokens_tools_and_redacts_errors() {
+        let conn = Connection::open_in_memory().unwrap();
+        init_schema(&conn).unwrap();
+        let task = crate::tasks::insert_task(
+            &conn,
+            crate::tasks::CreateTaskInput {
+                title: "诊断测试".into(),
+                working_dir: None,
+            },
+        )
+        .unwrap();
+        let run_id = start_agent_run(&conn, &task.id, "test-model").unwrap();
+        let ts = now();
+        conn.execute(
+            "INSERT INTO agent_messages(task_id, role, content, created_at) VALUES (?1, 'assistant', ?2, ?3)",
+            params![task.id, "这是不会出现在诊断包里的机密消息正文", ts],
+        )
+        .unwrap();
+        let calls = json!([{
+            "id": "call_1",
+            "type": "function",
+            "function": {"name": "run_terminal", "arguments": "{}"}
+        }])
+        .to_string();
+        conn.execute(
+            "INSERT INTO agent_messages(task_id, role, content, tool_calls_json, created_at) VALUES (?1, 'assistant', '下一歩', ?2, ?3)",
+            params![task.id, calls, ts],
+        )
+        .unwrap();
+        finish_agent_run(
+            &conn,
+            run_id,
+            &task.id,
+            0,
+            "error",
+            Some("request failed with sk-1234567890abcdefghijkl"),
+        )
+        .unwrap();
+
+        let runs = list_agent_run_rows(&conn, 10).unwrap();
+        assert_eq!(runs.len(), 1);
+        assert_eq!(runs[0].task_title.as_deref(), Some("诊断测试"));
+        assert!(runs[0].trace_id.starts_with("tr-"));
+        assert_eq!(runs[0].model, "test-model");
+        assert_eq!(runs[0].status, "error");
+        assert_eq!(runs[0].message_count, 2);
+        assert_eq!(runs[0].tools, vec!["run_terminal"]);
+        assert!(runs[0].estimated_tokens > 0);
+        assert!(runs[0].error.as_deref().unwrap().contains("已省略"));
+
+        let payload = diagnostics_payload(&conn, "2026-12-20T00:00:00Z").unwrap();
+        assert_eq!(payload["schema"], "polaris/diagnostics-v1");
+        let text = payload.to_string();
+        assert!(text.contains("诊断测试"));
+        assert!(text.contains("tr-"));
+        assert!(!text.contains("机密消息正文"));
+        assert!(!text.contains("sk-1234567890abcdefghijkl"));
     }
 }

@@ -74,6 +74,13 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
   written hash; a file changed afterwards is refused instead of being clobbered.
   Restores append a `file.backup.restore` audit entry. Overwrites above 5 MB of
   prior content are refused so an undo record always exists.
+- **Run diagnostics**: every model run records a trace id (`tr-…`), model,
+  start/finish time, status, message count, estimated tokens and the tool names
+  used in the new `agent_runs` table (schema 6). Settings → 数据与审计 →
+  运行诊断 lists recent runs and “导出诊断包” writes
+  `exports/diagnostics-*.json` (`polaris/diagnostics-v1`) with a redacted error
+  summary. Exports intentionally omit message bodies, tool arguments, API keys
+  and audit details.
 - **Memory export**: “导出记忆” writes a timestamped JSON export
   (`memories-*.json`, marked `desktop-agent-platform/memories-v1`) under the app
   data `exports/` directory and shows the path.
@@ -108,7 +115,7 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
   downloads and installs with the Windows `passive` mode. The password-protected
   private signing key and its password are stored by the user in the GitHub
   Actions repository secrets `TAURI_SIGNING_PRIVATE_KEY` and
-  `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`; the public v0.1.12 release contains the
+  `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`; the public v0.1.13 release contains the
   installer, its `.sig`, and `latest.json`. Verified end-to-end on 2026-12-20:
   a 0.1.0 install updated through 0.1.1 to 0.1.2 via the real UI; later
   versions were installed from their signed NSIS builds.

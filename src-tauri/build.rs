@@ -8,6 +8,8 @@ const APP_COMMANDS: &[&str] = &[
     "agent_get_state",
     "list_file_backups",
     "restore_file_backup",
+    "list_agent_runs",
+    "export_diagnostics",
     "list_capabilities",
     "update_capability",
     "create_capability",

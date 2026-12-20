@@ -250,6 +250,28 @@ type FileBackupRestoreResult = {
   restoredExistingFile: boolean;
 };
 
+type AgentRunView = {
+  id: number;
+  taskId: string;
+  taskTitle: string | null;
+  traceId: string;
+  model: string;
+  startedAt: string;
+  finishedAt: string | null;
+  status: string;
+  estimatedTokens: number;
+  messageCount: number;
+  tools: string[];
+  error: string | null;
+};
+
+type DiagnosticExportReport = {
+  fileName: string;
+  path: string;
+  runCount: number;
+  exportedAt: string;
+};
+
 type AgentToolCall = {
   id: string;
   name: string;
@@ -2837,6 +2859,9 @@ function DataSettingsPage({
   const [fileBackups, setFileBackups] = useState<FileBackupInfo[]>([]);
   const [fileRestoreBusy, setFileRestoreBusy] = useState<number | null>(null);
   const [fileRestoreNotice, setFileRestoreNotice] = useState<string | null>(null);
+  const [runs, setRuns] = useState<AgentRunView[]>([]);
+  const [diagnosticBusy, setDiagnosticBusy] = useState(false);
+  const [diagnosticNotice, setDiagnosticNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [updateState, setUpdateState] = useState<
     "idle" | "checking" | "latest" | "available" | "installing" | "installed" | "error"
@@ -2853,14 +2878,16 @@ function DataSettingsPage({
 
   const loadData = useCallback(async () => {
     try {
-      const [auditEntries, backupEntries, fileBackupEntries] = await Promise.all([
+      const [auditEntries, backupEntries, fileBackupEntries, runEntries] = await Promise.all([
         invoke<AuditEntry[]>("list_audit_log", { limit: 40 }),
         invoke<BackupInfo[]>("list_backups"),
         invoke<FileBackupInfo[]>("list_file_backups", { limit: 20 }),
+        invoke<AgentRunView[]>("list_agent_runs", { limit: 20 }),
       ]);
       setAudit(auditEntries);
       setBackups(backupEntries);
       setFileBackups(fileBackupEntries);
+      setRuns(runEntries);
       setError(null);
     } catch (err) {
       setError(errorText(err));
@@ -2933,6 +2960,37 @@ function DataSettingsPage({
       setFileRestoreBusy(null);
     }
   };
+
+  const exportDiagnostics = async () => {
+    if (diagnosticBusy) return;
+    setDiagnosticBusy(true);
+    setError(null);
+    setDiagnosticNotice(null);
+    try {
+      const report = await invoke<DiagnosticExportReport>("export_diagnostics");
+      setDiagnosticNotice(
+        `已导出诊断包：${report.fileName}（${report.runCount} 条运行记录，不含消息正文与密钥）。`,
+      );
+      await loadData();
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setDiagnosticBusy(false);
+    }
+  };
+
+  const runStatusLabel = (status: string) =>
+    status === "completed"
+      ? "已完成"
+      : status === "awaiting_approval"
+        ? "等待批准"
+        : status === "cancelled"
+          ? "已取消"
+          : status === "error"
+            ? "失败"
+            : status === "running"
+              ? "运行中"
+              : status;
 
   const checkUpdates = async () => {
     if (updateState === "checking" || updateState === "installing") return;
@@ -3040,6 +3098,62 @@ function DataSettingsPage({
           <Notice tone="ok">{updateNotice}</Notice>
         ) : null}
         {updateError ? <Notice tone="error">{updateError}</Notice> : null}
+      </section>
+
+      <section className="panel">
+        <div className="panel-header">
+          <div>
+            <h3>运行诊断</h3>
+            <p className="muted">
+              每次模型运行记录 trace id、时间、状态、估算 token 与所用工具；导出包不含消息正文、工具参数、密钥或审计明细。
+            </p>
+          </div>
+          <button
+            className="button button-small"
+            type="button"
+            disabled={diagnosticBusy}
+            onClick={() => void exportDiagnostics()}
+          >
+            <HardDriveDownload size={14} />
+            {diagnosticBusy ? "导出中……" : "导出诊断包"}
+          </button>
+        </div>
+        {diagnosticNotice ? (
+          <div className="export-notice">
+            <Notice tone="ok">{diagnosticNotice}</Notice>
+          </div>
+        ) : null}
+        {runs.length === 0 ? (
+          <Empty title="还没有运行记录">发送消息后，每一次模型运行会生成一条 trace 记录。</Empty>
+        ) : (
+          <div className="backup-list">
+            {runs.map((run) => (
+              <div className="backup-row" key={run.id}>
+                <div className="backup-copy">
+                  <strong className="mono">{run.traceId}</strong>
+                  <span className="small muted">
+                    {run.taskTitle || "未命名对话"} · {formatDate(run.startedAt)}
+                    {run.finishedAt ? ` → ${formatDate(run.finishedAt)}` : ""} · 估算{" "}
+                    {run.estimatedTokens} tokens · {run.messageCount} 条消息
+                    {run.tools.length > 0 ? ` · 工具 ${run.tools.join("、")}` : ""}
+                  </span>
+                  {run.error ? <span className="small muted">错误：{run.error}</span> : null}
+                </div>
+                <Tag
+                  tone={
+                    run.status === "completed"
+                      ? "ok"
+                      : run.status === "error"
+                        ? "warn"
+                        : "neutral"
+                  }
+                >
+                  {runStatusLabel(run.status)}
+                </Tag>
+              </div>
+            ))}
+          </div>
+        )}
       </section>
 
       <section className="panel">
