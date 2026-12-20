@@ -77,10 +77,10 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
   downloads and installs with the Windows `passive` mode. The password-protected
   private signing key and its password are stored by the user in the GitHub
   Actions repository secrets `TAURI_SIGNING_PRIVATE_KEY` and
-  `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`; the v0.1.0 release contains the
-  installer, its `.sig`, and `latest.json`. The repository is currently private, so anonymous
-  access to the update endpoint returns 404 until it is made public or an
-  anonymously readable update source is configured.
+  `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`; the public v0.1.1 release contains the
+  installer, its `.sig`, and `latest.json`. Verified end-to-end on 2026-12-20:
+  a temporary 0.1.0 install found 0.1.1 through the real UI, downloaded and
+  installed it, and restarted as product version 0.1.1.
 - **BYOK model chat + agent tool loop**: a conversation calls
   `/chat/completions`; the model can request terminal, memory, knowledge and
   workspace file tools. Write/process tools pause for explicit user approval;
