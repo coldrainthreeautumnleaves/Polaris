@@ -240,6 +240,9 @@ async function open(mocks) {
           pauseFlag = Boolean(args.paused);
           return true;
         }
+        if (cmd === "plugin:updater|check") {
+          return null;
+        }
         if (cmd === "agent_retry") {
           const nowIso = new Date().toISOString();
           return {
@@ -736,6 +739,27 @@ async function open(mocks) {
     loadedBody.includes("本地文件读取"),
     "cleared",
     afterTitle === "" && afterBody === "",
+    "errors:",
+    errors,
+  );
+  await browser.close();
+}
+
+// 13) The data settings page can check for updates (mock reports up-to-date).
+{
+  const { browser, page, errors } = await open(makeMocks());
+  await page.waitForTimeout(250);
+  await page.locator(".sidebar-settings-button").click();
+  await page.locator(".settings-tab").filter({ hasText: "数据与审计" }).click();
+  await page.waitForTimeout(150);
+  await page.getByRole("button", { name: "检查更新" }).click();
+  await page.waitForTimeout(200);
+  const updateText = (await page.locator(".update-panel").innerText()).replace(/\s+/g, " ").trim();
+  await page.screenshot({ path: path.join(outDir, "ui-17-update-panel.png") });
+  console.log(
+    "update-check:",
+    updateText.includes("当前已是最新版本"),
+    JSON.stringify(updateText.slice(0, 140)),
     "errors:",
     errors,
   );

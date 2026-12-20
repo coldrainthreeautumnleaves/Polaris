@@ -3,6 +3,7 @@ import type { ChangeEvent, FormEvent, KeyboardEvent as ReactKeyboardEvent, React
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { check as checkForUpdate } from "@tauri-apps/plugin-updater";
 import {
   BookOpen,
   BrainCircuit,
@@ -2302,6 +2303,18 @@ function DataSettingsPage({
   const [restoreBusy, setRestoreBusy] = useState<string | null>(null);
   const [backupNotice, setBackupNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [updateState, setUpdateState] = useState<
+    "idle" | "checking" | "latest" | "available" | "installing" | "installed" | "error"
+  >("idle");
+  const [updateInfo, setUpdateInfo] = useState<{
+    version: string;
+    currentVersion: string;
+    date?: string;
+    body?: string;
+  } | null>(null);
+  const [updateError, setUpdateError] = useState<string | null>(null);
+  const [updateNotice, setUpdateNotice] = useState<string | null>(null);
+  const pendingUpdateRef = useRef<Awaited<ReturnType<typeof checkForUpdate>>>(null);
 
   const loadData = useCallback(async () => {
     try {
@@ -2356,6 +2369,49 @@ function DataSettingsPage({
     }
   };
 
+  const checkUpdates = async () => {
+    if (updateState === "checking" || updateState === "installing") return;
+    setUpdateState("checking");
+    setUpdateError(null);
+    setUpdateNotice(null);
+    try {
+      const found = await checkForUpdate();
+      pendingUpdateRef.current = found;
+      if (found) {
+        setUpdateInfo({
+          version: found.version,
+          currentVersion: found.currentVersion,
+          date: found.date,
+          body: found.body,
+        });
+        setUpdateState("available");
+      } else {
+        setUpdateInfo(null);
+        setUpdateState("latest");
+      }
+    } catch (err) {
+      setUpdateInfo(null);
+      setUpdateState("error");
+      setUpdateError(errorText(err));
+    }
+  };
+
+  const installUpdate = async () => {
+    const update = pendingUpdateRef.current;
+    if (!update || updateState === "installing") return;
+    setUpdateState("installing");
+    setUpdateError(null);
+    setUpdateNotice(null);
+    try {
+      await update.downloadAndInstall();
+      setUpdateState("installed");
+      setUpdateNotice("更新已下载并安装。请关闭并重新打开 Polaris 完成更新。");
+    } catch (err) {
+      setUpdateState("available");
+      setUpdateError(errorText(err));
+    }
+  };
+
   return (
     <div className="page-stack">
       {overview ? (
@@ -2380,6 +2436,46 @@ function DataSettingsPage({
       ) : null}
 
       {error ? <Notice tone="error">{error}</Notice> : null}
+
+      <section className="panel update-panel">
+        <div className="panel-header">
+          <div>
+            <h3>应用更新</h3>
+            <p className="muted">从 GitHub Releases 检查已签名的 Polaris 更新。</p>
+          </div>
+          <button
+            className="button button-ghost"
+            type="button"
+            onClick={() => void checkUpdates()}
+            disabled={updateState === "checking" || updateState === "installing"}
+          >
+            {updateState === "checking" ? "检查中……" : "检查更新"}
+          </button>
+        </div>
+        {updateState === "latest" ? <p className="small muted">当前已是最新版本。</p> : null}
+        {updateState === "available" && updateInfo ? (
+          <div className="update-card">
+            <strong>发现新版本 {updateInfo.version}</strong>
+            <span className="small muted">
+              当前版本 {updateInfo.currentVersion}
+              {updateInfo.date ? ` · ${updateInfo.date}` : ""}
+            </span>
+            {updateInfo.body ? <p className="small muted">{updateInfo.body}</p> : null}
+            <button
+              className="button button-primary"
+              type="button"
+              onClick={() => void installUpdate()}
+            >
+              下载并安装更新
+            </button>
+          </div>
+        ) : null}
+        {updateState === "installing" ? <p className="small muted">正在下载并安装更新……</p> : null}
+        {updateState === "installed" && updateNotice ? (
+          <Notice tone="ok">{updateNotice}</Notice>
+        ) : null}
+        {updateError ? <Notice tone="error">{updateError}</Notice> : null}
+      </section>
 
       <section className="panel">
         <div className="panel-header">
