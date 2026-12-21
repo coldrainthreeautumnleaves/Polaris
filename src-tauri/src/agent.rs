@@ -2426,6 +2426,27 @@ fn anthropic_tools_payload(tools: &Value) -> Vec<Value> {
         .collect()
 }
 
+fn anthropic_thinking_budget(effort: &str) -> Option<u32> {
+    match effort.trim().to_lowercase().as_str() {
+        "minimal" | "low" => Some(1024),
+        "medium" => Some(4096),
+        "high" => Some(8192),
+        "max" => Some(16384),
+        _ => None,
+    }
+}
+
+fn gemini_thinking_budget(effort: &str) -> Option<u32> {
+    match effort.trim().to_lowercase().as_str() {
+        "minimal" => Some(512),
+        "low" => Some(1024),
+        "medium" => Some(4096),
+        "high" => Some(8192),
+        "max" => Some(16384),
+        _ => None,
+    }
+}
+
 fn gemini_tools_payload(tools: &Value) -> Vec<Value> {
     tools
         .as_array()
@@ -2562,14 +2583,18 @@ where
             }
         }
     }
+    let thinking_budget = anthropic_thinking_budget(&config.reasoning_effort);
     let mut body = json!({
         "model": config.chat_model,
-        "max_tokens": 4096,
+        "max_tokens": thinking_budget.map(|budget| budget + 4096).unwrap_or(4096),
         "stream": true,
         "messages": chat_messages
     });
     if !system_parts.is_empty() {
         body["system"] = json!(system_parts.join("\n\n"));
+    }
+    if let Some(budget) = thinking_budget {
+        body["thinking"] = json!({"type": "enabled", "budget_tokens": budget});
     }
     let anthropic_tools = anthropic_tools_payload(tools);
     if !anthropic_tools.is_empty() {
@@ -2948,6 +2973,10 @@ where
     let mut body = json!({"contents": contents});
     if !system_parts.is_empty() {
         body["systemInstruction"] = json!({"parts": [{"text": system_parts.join("\n\n")}]});
+    }
+    if let Some(budget) = gemini_thinking_budget(&config.reasoning_effort) {
+        body["generationConfig"] =
+            json!({"thinkingConfig": {"thinkingBudget": budget, "includeThoughts": true}});
     }
     let declarations = gemini_tools_payload(tools);
     if !declarations.is_empty() {
@@ -4354,6 +4383,18 @@ mod tests {
         )
         .unwrap();
         assert_eq!(arguments["command"], "echo hi");
+    }
+
+    #[test]
+    fn reasoning_effort_maps_to_provider_thinking_budgets() {
+        assert_eq!(anthropic_thinking_budget("low"), Some(1024));
+        assert_eq!(anthropic_thinking_budget("medium"), Some(4096));
+        assert_eq!(anthropic_thinking_budget("high"), Some(8192));
+        assert_eq!(anthropic_thinking_budget("max"), Some(16384));
+        assert_eq!(anthropic_thinking_budget(""), None);
+        assert_eq!(gemini_thinking_budget("minimal"), Some(512));
+        assert_eq!(gemini_thinking_budget("high"), Some(8192));
+        assert_eq!(gemini_thinking_budget(""), None);
     }
 
     #[test]

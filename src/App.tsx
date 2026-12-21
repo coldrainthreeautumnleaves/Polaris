@@ -2608,7 +2608,7 @@ function ProviderSettingsPage() {
                     <input type="password" value={apiKey} onChange={(event) => setApiKey(event.target.value)} placeholder={model?.hasApiKey
                     ? t("ui_261") : t("ui_262")} autoComplete="off" spellCheck={false}/>
                   </label>
-                  {apiFormat === "openai" ? (<label className="field span-2">
+                  <label className="field span-2">
                     <span>{t("ui_263")}</span>
                     <select value={reasoningEffort} onChange={(event) => setReasoningEffort(event.target.value)}>
                       <option value="">{t("ui_264")}</option>
@@ -2616,7 +2616,7 @@ function ProviderSettingsPage() {
                       <option value="high">high</option>
                       <option value="max">max</option>
                     </select>
-                  </label>) : (<p className="small muted span-2">{t("ui_389")}</p>)}
+                  </label>
                 </div>) : (<div className="form-grid api-form-fields provider-fields">
                   <label className="field span-2">
                     <span>{t("ui_265")}</span>

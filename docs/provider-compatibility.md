@@ -27,22 +27,24 @@ Polaris 现在支持 **OpenAI 兼容、Anthropic Messages、Google Gemini** 三�
 - 若 Provider 明确返回“tool/function 不支持”类 4xx，会为该 Base URL + model 记录标记并降级为无工具文本对话；不是所有拒绝文本都能被识别
 - **不支持**：`tools` 里带图片等多模态消息、OpenAI Responses API（Anthropic / Gemini 请选各自的接口类型）
 
-### Anthropic Messages（`anthropic`，原生）
+### Anthropic Messages（`anthropic`，兼容）
 
 - 请求：`POST {baseUrl}/messages`（也接受完整 `.../messages`）
 - 请求头：`x-api-key` + `anthropic-version: 2023-06-01`
 - 把 system 消息合并为 `system`；其余转成 `messages`；`max_tokens: 4096`、`stream: true`
 - SSE 读取 `content_block_delta` 的 `text_delta` / `thinking_delta`，`message_stop` 结束；也接受普通 JSON `content[]` 回退
 - 工具：OpenAI 工具定义转成 `name` / `description` / `input_schema`；流里累积 `tool_use` 块和 `input_json_delta` 的 `partial_json`，转回统一 tool_calls；历史 assistant `tool_calls` 转 `tool_use` block，`role: tool` 转 `user` 的 `tool_result` block
+- 思考强度：`reasoning_effort` 映射为 `thinking.budget_tokens`（minimal/low 1024、medium 4096、high 8192、max 16384；关闭时不传）；开启时 `max_tokens = budget + 4096`，关闭时 4096
 - Base URL 示例：`https://api.anthropic.com/v1`
 
-### Google Gemini（`gemini`，原生）
+### Google Gemini（`gemini`，兼容）
 
 - 请求：`POST {baseUrl}/models/{model}:streamGenerateContent?alt=sse`（模型名带 `models/` 前缀会自动去掉）
 - 请求头：`x-goog-api-key`
 - system 合并为 `systemInstruction`；消息转为 `contents`；`assistant` → `role: model`；也接受完整 `...:streamGenerateContent` 端点
 - SSE 读取 `candidates[].content.parts[]` 的 `text`；`thought: true` 作为思考增量；拒绝/错误显示
 - 工具：`tools` 转 `functionDeclarations`（`parameters` 递归去掉 `additionalProperties` / `$schema` / `title`），设置 `toolConfig.functionCallingConfig.mode = AUTO`；读取 `functionCall.name/args` 并转回统一 tool_calls；历史 assistant `tool_calls` 转 `functionCall` parts，`role: tool` 按 `tool_call_id` 找回函数名并转 `functionResponse` parts
+- 思考强度：`reasoning_effort` 映射为 `generationConfig.thinkingConfig`（minimal 512、low 1024、medium 4096、high 8192、max 16384，并设 `includeThoughts: true`；关闭时不传）
 - Base URL 示例：`https://generativelanguage.googleapis.com/v1beta`
 
 ## 向量模型
@@ -63,14 +65,14 @@ Polaris 现在支持 **OpenAI 兼容、Anthropic Messages、Google Gemini** 三�
 - 保留服务商要求的前缀（不少兼容网关需要 `/v1`）
 - 目前只支持 `http://` / `https://`，并按所选接口类型使用对应协议路径（Anthropic `/messages`、Gemini `:streamGenerateContent`）
 
-## 支持 / 不支持的原生 API
+## 支持 / 不支持的 API
 
 | API | 状态 |
 |---|---|
 | OpenAI-style Chat Completions | 支持（流式 + 非流式回退 + 工具调用） |
 | OpenAI-style Embeddings | 支持 |
-| Anthropic Messages `/v1/messages` | 支持原生文本流 + 工具调用 |
-| Google Gemini `generateContent` | 支持原生文本流 + 工具调用 |
+| Anthropic Messages `/v1/messages` | 兼容文本流 + 工具调用 |
+| Google Gemini `generateContent` | 兼容文本流 + 工具调用 |
 | OpenAI Responses API `/v1/responses` | 不支持 |
 | Azure OpenAI 原生 `api-key` / `api-version` | 不支持；需代理成标准 OpenAI 路径 |
 | 服务商自定义协议、OAuth / SigV4 等鉴权 | 不支持；目前只有 Bearer |

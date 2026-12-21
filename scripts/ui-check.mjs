@@ -1540,6 +1540,8 @@ async function open(mocks, viewport = { width: 1280, height: 820 }) {
   await page.waitForTimeout(120);
   const clearedOnChange = !(await dialog.innerText()).includes("连接成功");
   const anthropicPlaceholder = await dialog.locator(".provider-fields input").first().getAttribute("placeholder");
+  const anthropicThinkingVisible = (await dialog.locator(".provider-fields select").count()) >= 2
+    && (await dialog.innerText()).includes("思考强度");
   await dialog.getByRole("button", { name: "测试连接" }).click();
   await page.waitForTimeout(350);
   const sentAfterSwitch = await page.evaluate(() => window.__lastProviderTest);
@@ -1551,6 +1553,8 @@ async function open(mocks, viewport = { width: 1280, height: 820 }) {
     sentAfterSwitch?.apiFormat,
     "anthropicPlaceholder:",
     anthropicPlaceholder === "https://api.anthropic.com/v1",
+    "anthropicThinkingVisible:",
+    anthropicThinkingVisible,
     "errors:",
     errors,
   );
