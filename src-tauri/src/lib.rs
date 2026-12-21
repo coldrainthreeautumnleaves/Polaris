@@ -8,6 +8,7 @@ mod knowledge;
 mod memory;
 mod partner;
 mod pet;
+mod reminders;
 mod settings;
 mod tasks;
 mod terminal;
@@ -69,7 +70,10 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .on_permission_request(|_, kind| match kind {
-            tauri::webview::PermissionKind::Microphone => tauri::webview::PermissionResponse::Allow,
+            tauri::webview::PermissionKind::Microphone
+            | tauri::webview::PermissionKind::Notifications => {
+                tauri::webview::PermissionResponse::Allow
+            }
             _ => tauri::webview::PermissionResponse::Default,
         })
         .setup(|app| {
@@ -121,6 +125,10 @@ pub fn run() {
             memory::export_memories,
             partner::get_partner_profile,
             partner::save_partner_profile,
+            reminders::list_reminders,
+            reminders::create_reminder,
+            reminders::delete_reminder,
+            reminders::ack_reminder,
             embeddings::search_memories,
             knowledge::list_documents,
             knowledge::add_document,

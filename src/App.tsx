@@ -6,14 +6,14 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { check as checkForUpdate } from "@tauri-apps/plugin-updater";
 import { register as registerGlobalShortcut, unregister as unregisterGlobalShortcut } from "@tauri-apps/plugin-global-shortcut";
-import { BookOpen, BrainCircuit, Check, Copy, Database, Download, HardDriveDownload, Mic, Minus, Palette, Pause, Play, Plus, RefreshCw, RotateCcw, Save, Send, Server, Settings, Shapes, Sparkles, Square, SquareTerminal, Trash2, Upload, Volume2, VolumeX, X, } from "lucide-react";
+import { Bell, BookOpen, BrainCircuit, Check, Copy, Database, Download, HardDriveDownload, MessageCircle, Mic, Minus, Palette, Pause, Play, Plus, RefreshCw, RotateCcw, Save, Send, Server, Settings, Shapes, Sparkles, Square, SquareTerminal, Trash2, Upload, Volume2, VolumeX, X, } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { Terminal as XTerm } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
 import "./App.css";
 import "./visual-refresh.css";
-type SettingsTab = "provider" | "data" | "memory" | "knowledge" | "terminal" | "capabilities" | "appearance";
+type SettingsTab = "provider" | "data" | "memory" | "knowledge" | "terminal" | "capabilities" | "appearance" | "reminders";
 type ThemeId = "navy" | "mist" | "clay" | "ink" | "violet";
 type PetWindowState = { visible: boolean; size: number; clickThrough: boolean; moveFrequency: string };
 type ThemePreset = {
@@ -68,6 +68,7 @@ const SETTINGS_TABS: SettingsTabInfo[] = [
     { id: "terminal", label: t("ui_019"), icon: SquareTerminal, hint: t("ui_020") },
     { id: "capabilities", label: t("ui_021"), icon: Shapes, hint: t("ui_022") },
     { id: "appearance", label: t("ui_023"), icon: Palette, hint: t("ui_024") },
+    { id: "reminders", label: t("ui_441"), icon: Bell, hint: t("ui_442") },
 ];
 type Overview = {
     version: string;
@@ -320,6 +321,15 @@ function getSpeechRecognitionCtor(): SpeechRecognitionCtor | null {
     };
     return scope.SpeechRecognition ?? scope.webkitSpeechRecognition ?? null;
 }
+type Reminder = {
+    id: string;
+    text: string;
+    dueAt: string;
+    repeatKind: "once" | "daily";
+    createdAt: string;
+    status: "pending" | "done";
+    lastNotifiedAt: string | null;
+};
 type TaskSummary = {
     id: string;
     title: string;
@@ -328,6 +338,20 @@ type TaskSummary = {
     createdAt: string;
     updatedAt: string;
 };
+const COMPANION_TASK_STORAGE_KEY = "desktop-agent-platform.companion-task";
+type CompanionReport = { id: number; text: string; createdAt: string };
+function readCompanionTaskId(): string | null {
+    try {
+        return window.localStorage.getItem(COMPANION_TASK_STORAGE_KEY);
+    }
+    catch {
+        return null;
+    }
+}
+function withoutCompanionTask(rows: TaskSummary[]): TaskSummary[] {
+    const id = readCompanionTaskId();
+    return id ? rows.filter((task) => task.id !== id) : rows;
+}
 const KIND_LABEL: Record<string, string> = {
     fact: t("ui_025"),
     preference: t("ui_026"),
@@ -392,10 +416,168 @@ function prettyToolContent(value: string): string {
         return value;
     }
 }
-function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch, }: {
+function CompanionDialog({ onClose, reports, onSendToMain }: {
+    onClose: () => void;
+    reports: CompanionReport[];
+    onSendToMain: (text: string) => void;
+}) {
+    const [taskId, setTaskId] = useState<string | null>(null);
+    const [view, setView] = useState<AgentView | null>(null);
+    const [draft, setDraft] = useState("");
+    const [loading, setLoading] = useState(true);
+    const [sending, setSending] = useState(false);
+    const [decidingId, setDecidingId] = useState<string | null>(null);
+    const [error, setError] = useState<string | null>(null);
+    const logRef = useRef<HTMLDivElement | null>(null);
+    const initRef = useRef<Promise<{ taskId: string; view: AgentView | null }> | null>(null);
+    useEffect(() => {
+        let alive = true;
+        if (!initRef.current) {
+            initRef.current = (async () => {
+                const stored = readCompanionTaskId();
+                if (stored) {
+                    try {
+                        const state = await invoke<AgentView>("agent_get_state", { taskId: stored });
+                        if (state && Array.isArray(state.messages))
+                            return { taskId: stored, view: state };
+                    }
+                    catch {
+                        // The stored companion task may have been removed; create a fresh one below.
+                    }
+                }
+                const task = await invoke<TaskSummary>("create_task", { input: { title: t("ui_472"), workingDir: null } });
+                try {
+                    window.localStorage.setItem(COMPANION_TASK_STORAGE_KEY, task.id);
+                }
+                catch {
+                    // The dialog still works for this session if storage is unavailable.
+                }
+                return { taskId: task.id, view: null };
+            })();
+            initRef.current.catch(() => {
+                initRef.current = null;
+            });
+        }
+        void initRef.current.then(({ taskId: nextTaskId, view: nextView }) => {
+            if (!alive)
+                return;
+            setTaskId(nextTaskId);
+            setView(nextView);
+            setLoading(false);
+        }).catch((err) => {
+            if (alive) {
+                setError(errorText(err));
+                setLoading(false);
+            }
+        });
+        return () => {
+            alive = false;
+        };
+    }, []);
+    useEffect(() => {
+        const log = logRef.current;
+        if (log)
+            log.scrollTop = log.scrollHeight;
+    }, [view?.messages.length, sending]);
+    useEffect(() => {
+        const onKeyDown = (event: KeyboardEvent) => {
+            if (event.key === "Escape")
+                onClose();
+        };
+        window.addEventListener("keydown", onKeyDown);
+        return () => window.removeEventListener("keydown", onKeyDown);
+    }, [onClose]);
+    const send = async (event: FormEvent) => {
+        event.preventDefault();
+        const text = draft.trim();
+        if (!text || !taskId || sending)
+            return;
+        setSending(true);
+        setError(null);
+        setDraft("");
+        try {
+            setView(await invoke<AgentView>("agent_send", { taskId, content: text }));
+        }
+        catch (err) {
+            setError(errorText(err));
+            setDraft(text);
+        }
+        finally {
+            setSending(false);
+        }
+    };
+    const decide = async (callId: string, approve: boolean) => {
+        if (!taskId || decidingId)
+            return;
+        setDecidingId(callId);
+        setError(null);
+        try {
+            setView(await invoke<AgentView>("agent_decide_tool", { taskId, callId, approve }));
+        }
+        catch (err) {
+            setError(errorText(err));
+        }
+        finally {
+            setDecidingId(null);
+        }
+    };
+    const messages = (view?.messages ?? []).filter((message) => (message.role === "assistant" || message.role === "user") && message.content.trim().length > 0);
+    const pending = view?.pending ?? [];
+    return (<div className="companion-backdrop" onClick={(event) => {
+            if (event.target === event.currentTarget)
+                onClose();
+        }}>
+      <section className="companion-dialog" role="dialog" aria-modal="true" aria-label={t("ui_471")}>
+        <header className="companion-head">
+          <div>
+            <span className="eyebrow">COMPANION</span>
+            <h2>{t("ui_471")}</h2>
+            <p className="small muted">{t("ui_473")}</p>
+          </div>
+          <button className="button button-ghost" type="button" onClick={onClose} aria-label={t("ui_484")} title={t("ui_484")}>
+            <X size={16}/>
+          </button>
+        </header>
+        <div className="companion-log" ref={logRef}>
+          {loading ? <div className="loading-line">{t("ui_113")}</div> : messages.length === 0 && reports.length === 0 ? (<Empty title={t("ui_474")}>{t("ui_475")}</Empty>) : (<>
+            {messages.map((message) => (<article className={`companion-message companion-message-${message.role}`} key={message.id}>
+                <span>{message.role === "user" ? t("ui_476") : t("ui_477")}</span>
+                <p>{message.content}</p>
+                {message.role === "user" ? (<button className="companion-to-main" type="button" onClick={() => onSendToMain(message.content)}>{t("ui_486")}</button>) : null}
+              </article>))}
+            {reports.map((report) => (<article className="companion-message companion-message-report" key={`report-${report.id}`}>
+                <span>{t("ui_485")}</span>
+                <p>{report.text}</p>
+              </article>))}
+          </>)}
+          {pending.length > 0 ? (<div className="companion-pending">
+              <strong>{t("ui_481")}</strong>
+              {pending.map((call) => (<div className="companion-pending-row" key={call.callId}>
+                  <span>{call.name}</span>
+                  <div className="card-actions">
+                    <button className="button button-primary button-small" type="button" disabled={decidingId !== null} onClick={() => void decide(call.callId, true)}>{t("ui_482")}</button>
+                    <button className="button button-ghost button-small" type="button" disabled={decidingId !== null} onClick={() => void decide(call.callId, false)}>{t("ui_483")}</button>
+                  </div>
+                </div>))}
+            </div>) : null}
+        </div>
+        {error ? <Notice tone="error">{error}</Notice> : null}
+        <form className="companion-composer" onSubmit={(event) => void send(event)}>
+          <textarea rows={2} value={draft} disabled={loading || sending} onChange={(event) => setDraft(event.target.value)} placeholder={t("ui_478")} aria-label={t("ui_471")}/>
+          <button className="button button-primary" type="submit" disabled={sending || loading || draft.trim().length === 0}>
+            <Send size={15}/>{sending ? t("ui_479") : t("ui_480")}
+          </button>
+        </form>
+      </section>
+    </div>);
+}
+function ChatPage({ onOpenSettings, onOpenCompanion, refreshOverview, settingsEpoch, mainInjection, onMainReplyFinished }: {
     onOpenSettings: (tab?: SettingsTab) => void;
+    onOpenCompanion: () => void;
     refreshOverview: () => Promise<void>;
     settingsEpoch: number;
+    mainInjection: { id: number; text: string } | null;
+    onMainReplyFinished: (text: string) => void;
 }) {
     const [view, setView] = useState<AgentView | null>(null);
     const [draft, setDraft] = useState("");
@@ -434,6 +616,7 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch, }: {
     const voiceHotkeyStartRef = useRef<() => void>(() => { });
     const voiceHotkeyStopRef = useRef<() => void>(() => { });
     const lastAutoSpokenRef = useRef<number | null>(null);
+    const handledMainInjectionRef = useRef<number | null>(null);
     const deleteDialogRef = useRef<HTMLDivElement | null>(null);
     const deleteCancelRef = useRef<HTMLButtonElement | null>(null);
     useEffect(() => {
@@ -492,6 +675,8 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch, }: {
         void listen<AgentStreamEvent>("agent-stream", (event) => {
             const payload = event.payload;
             if (!alive)
+                return;
+            if (payload.taskId === readCompanionTaskId())
                 return;
             if (payload.kind === "start") {
                 setLive({
@@ -624,9 +809,15 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch, }: {
         lastAutoSpokenRef.current = message.id;
         speakText(message.content);
     }
+    function reportMainReply(next: AgentView | null) {
+        const message = [...(next?.messages ?? [])].reverse()
+            .find((item) => item.role === "assistant" && item.content.trim().length > 0);
+        if (message)
+            onMainReplyFinished(message.content);
+    }
     const refreshTasks = useCallback(async () => {
         try {
-            setTasks(await invoke<TaskSummary[]>("list_tasks", { limit: 30 }));
+            setTasks(withoutCompanionTask(await invoke<TaskSummary[]>("list_tasks", { limit: 30 })));
         }
         catch {
             // 任务列表刷新失败不影响当前对话
@@ -636,7 +827,7 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch, }: {
         let alive = true;
         void (async () => {
             try {
-                const list = await invoke<TaskSummary[]>("list_tasks", { limit: 30 });
+                const list = withoutCompanionTask(await invoke<TaskSummary[]>("list_tasks", { limit: 30 }));
                 if (!alive)
                     return;
                 setTasks(list);
@@ -739,9 +930,9 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch, }: {
             setDeletingTaskId(null);
         }
     };
-    const submit = async (event?: FormEvent) => {
+    const submit = async (event?: FormEvent, overrideText?: string) => {
         event?.preventDefault();
-        const text = draft.trim();
+        const text = (overrideText ?? draft).trim();
         if (!text || sending || pendingCount > 0)
             return;
         if (voiceListening) {
@@ -767,6 +958,7 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch, }: {
             });
             setView(next);
             autoSpeakLatest(next);
+            reportMainReply(next);
             setPendingUserText(null);
             setLive(null);
             await Promise.all([refreshOverview(), refreshTasks()]);
@@ -783,6 +975,14 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch, }: {
                 setOptimisticTaskTitle(null);
         }
     };
+    useEffect(() => {
+        if (!mainInjection || handledMainInjectionRef.current === mainInjection.id)
+            return;
+        if (sending || pendingCount > 0)
+            return;
+        handledMainInjectionRef.current = mainInjection.id;
+        void submit(undefined, mainInjection.text);
+    }, [mainInjection, sending, pendingCount]);
     const decide = async (callId: string, approve: boolean) => {
         if (!view || deciding)
             return;
@@ -798,6 +998,7 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch, }: {
             });
             setView(next);
             autoSpeakLatest(next);
+            reportMainReply(next);
             setLive(null);
             await Promise.all([refreshOverview(), refreshTasks()]);
         }
@@ -853,6 +1054,7 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch, }: {
             const next = await invoke<AgentView>("agent_retry", { taskId: view.taskId });
             setView(next);
             autoSpeakLatest(next);
+            reportMainReply(next);
             setLive(null);
             await Promise.all([refreshOverview(), refreshTasks()]);
         }
@@ -1020,6 +1222,9 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch, }: {
         </div>
         <button className="new-chat-button" type="button" onClick={newChat}>
           <Plus size={15} strokeWidth={2.2} aria-hidden="true"/>{t("ui_038")}</button>
+        <button className="new-chat-button companion-open-button" type="button" onClick={onOpenCompanion}>
+          <MessageCircle size={15} strokeWidth={2} aria-hidden="true"/>{t("ui_471")}
+        </button>
         <div className="session-list-head">
           <span>{t("ui_039")}</span>
           <span>{tasks.length + (optimisticTaskTitle ? 1 : 0)}</span>
@@ -1606,6 +1811,142 @@ function MemoryPage({ refreshOverview }: {
                       </div>
                     </div>
                   </>)}
+              </article>))}
+          </div>)}
+      </section>
+    </div>);
+}
+function localDateTimeInputValue(date: Date): string {
+    const pad = (value: number) => String(value).padStart(2, "0");
+    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+function defaultReminderDueLocal(): string {
+    return localDateTimeInputValue(new Date(Date.now() + 60 * 60 * 1000));
+}
+function RemindersPage() {
+    const [reminders, setReminders] = useState<Reminder[]>([]);
+    const [loading, setLoading] = useState(true);
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState<string | null>(null);
+    const [notice, setNotice] = useState<string | null>(null);
+    const [text, setText] = useState("");
+    const [dueLocal, setDueLocal] = useState(defaultReminderDueLocal);
+    const [repeatKind, setRepeatKind] = useState<"once" | "daily">("once");
+    const load = useCallback(async () => {
+        try {
+            setReminders(await invoke<Reminder[]>("list_reminders"));
+        }
+        catch (err) {
+            setError(errorText(err));
+        }
+        finally {
+            setLoading(false);
+        }
+    }, []);
+    useEffect(() => {
+        void load();
+        const timer = window.setInterval(() => void load(), 15000);
+        return () => window.clearInterval(timer);
+    }, [load]);
+    const add = async (event: FormEvent) => {
+        event.preventDefault();
+        if (busy)
+            return;
+        const value = text.trim();
+        if (!value) {
+            setError(t("ui_459"));
+            return;
+        }
+        const due = new Date(dueLocal);
+        if (Number.isNaN(due.getTime())) {
+            setError(t("ui_460"));
+            return;
+        }
+        setBusy(true);
+        setError(null);
+        setNotice(null);
+        try {
+            await invoke<Reminder>("create_reminder", { text: value, dueAt: due.toISOString(), repeatKind });
+            setText("");
+            setDueLocal(defaultReminderDueLocal());
+            setNotice(t("ui_465"));
+            await load();
+        }
+        catch (err) {
+            setError(errorText(err));
+        }
+        finally {
+            setBusy(false);
+        }
+    };
+    const remove = async (reminder: Reminder) => {
+        if (!window.confirm(t("ui_457")))
+            return;
+        setError(null);
+        try {
+            await invoke<boolean>("delete_reminder", { id: reminder.id });
+            setNotice(t("ui_457"));
+            await load();
+        }
+        catch (err) {
+            setError(errorText(err));
+        }
+    };
+    return (<div className="page-stack reminders-page">
+      <section className="panel reminders-panel">
+        <div className="panel-header">
+          <div>
+            <span className="eyebrow">REMINDERS</span>
+            <h2>{t("ui_442")}</h2>
+            <p className="muted">{t("ui_443")}</p>
+          </div>
+          <Tag tone="accent">{t("ui_441")}</Tag>
+        </div>
+        <form className="form-grid reminder-form" onSubmit={add}>
+          <label className="field span-2">
+            <span>{t("ui_444")}</span>
+            <input value={text} maxLength={200} onChange={(event) => setText(event.target.value)} placeholder={t("ui_444")}/>
+          </label>
+          <label className="field">
+            <span>{t("ui_445")}</span>
+            <input type="datetime-local" value={dueLocal} onChange={(event) => setDueLocal(event.target.value)}/>
+          </label>
+          <label className="field">
+            <span>{t("ui_446")}</span>
+            <select value={repeatKind} onChange={(event) => setRepeatKind(event.target.value as "once" | "daily")}>
+              <option value="once">{t("ui_447")}</option>
+              <option value="daily">{t("ui_448")}</option>
+            </select>
+          </label>
+          <div className="form-actions span-2">
+            <button className="button button-primary" type="submit" disabled={busy}>
+              <Plus size={14}/>{busy ? `${t("ui_449")}…` : t("ui_449")}
+            </button>
+          </div>
+        </form>
+        <p className="small muted">{t("ui_458")}</p>
+        {error ? <Notice tone="error">{error}</Notice> : null}
+        {notice ? <Notice tone="ok">{notice}</Notice> : null}
+      </section>
+      <section className="panel reminders-list-panel">
+        {loading ? <div className="loading-line">{t("ui_113")}</div> : reminders.length === 0 ? (<Empty title={t("ui_450")}>{t("ui_443")}</Empty>) : (<div className="card-list">
+            {reminders.map((reminder) => (<article className="data-card reminder-card" key={reminder.id}>
+                <div className="data-card-head">
+                  <div className="tag-row">
+                    <Tag tone="accent">{reminder.repeatKind === "daily" ? t("ui_448") : t("ui_447")}</Tag>
+                    {reminder.status === "done" ? <Tag tone="neutral">{t("ui_463")}</Tag> : null}
+                  </div>
+                  <span className="small muted">{t("ui_452", { p0: formatDate(reminder.dueAt) })}</span>
+                </div>
+                <p className="memory-content">{reminder.text}</p>
+                <div className="card-footer">
+                  <span className="small muted">{reminder.lastNotifiedAt ? t("ui_464", { p0: formatDate(reminder.lastNotifiedAt) }) : ""}</span>
+                  <div className="card-actions">
+                    <button className="button button-danger button-small" type="button" onClick={() => void remove(reminder)}>
+                      <Trash2 size={13}/>{t("ui_451")}
+                    </button>
+                  </div>
+                </div>
               </article>))}
           </div>)}
       </section>
@@ -3708,6 +4049,7 @@ function SettingsHub({ tab, onTabChange, overview, refreshOverview, theme, onThe
               {tab === "terminal" ? <TerminalPage defaultCwd={overview?.defaultCwd ?? ""}/> : null}
               {tab === "capabilities" ? <CapabilitiesPage /> : null}
               {tab === "appearance" ? <AppearancePage theme={theme} onThemeChange={onThemeChange}/> : null}
+              {tab === "reminders" ? <RemindersPage /> : null}
             </div>
           </section>
         </div>
@@ -3787,6 +4129,12 @@ export default function App() {
     const [theme, setTheme] = useState<ThemeId>(loadStoredTheme);
     const [overview, setOverview] = useState<Overview | null>(null);
     const [bootError, setBootError] = useState<string | null>(null);
+    const [companionOpen, setCompanionOpen] = useState(false);
+    const [mainInjection, setMainInjection] = useState<{ id: number; text: string } | null>(null);
+    const [companionReports, setCompanionReports] = useState<CompanionReport[]>([]);
+    const [reminderBanner, setReminderBanner] = useState<string | null>(null);
+    const reminderCheckRef = useRef(false);
+    const reminderBannerTimerRef = useRef<number | null>(null);
     const refreshOverview = useCallback(async () => {
         try {
             const next = await invoke<Overview>("get_overview");
@@ -3800,6 +4148,78 @@ export default function App() {
     useEffect(() => {
         void refreshOverview();
     }, [refreshOverview]);
+    useEffect(() => {
+        let alive = true;
+        const check = async () => {
+            if (reminderCheckRef.current)
+                return;
+            reminderCheckRef.current = true;
+            try {
+                const rows = await invoke<Reminder[]>("list_reminders");
+                if (!alive)
+                    return;
+                for (const reminder of rows) {
+                    if (reminder.status === "done")
+                        continue;
+                    const due = Date.parse(reminder.dueAt);
+                    if (!Number.isFinite(due) || due > Date.now())
+                        continue;
+                    const message = t("ui_455", { p0: reminder.text });
+                    let notified = false;
+                    try {
+                        if (typeof Notification !== "undefined") {
+                            if (Notification.permission === "granted") {
+                                new Notification(t("ui_442"), { body: reminder.text });
+                                notified = true;
+                            }
+                            else if (Notification.permission !== "denied") {
+                                const permission = await Notification.requestPermission();
+                                if (permission === "granted") {
+                                    new Notification(t("ui_442"), { body: reminder.text });
+                                    notified = true;
+                                }
+                            }
+                        }
+                    }
+                    catch {
+                        // The in-app banner below remains available if a system notification fails.
+                    }
+                    if (!alive)
+                        return;
+                    setReminderBanner(notified ? message : `${message} · ${t("ui_462")}`);
+                    if (reminderBannerTimerRef.current !== null)
+                        window.clearTimeout(reminderBannerTimerRef.current);
+                    reminderBannerTimerRef.current = window.setTimeout(() => {
+                        if (alive) {
+                            setReminderBanner(null);
+                            reminderBannerTimerRef.current = null;
+                        }
+                    }, 20000);
+                    try {
+                        await invoke<Reminder | null>("ack_reminder", { id: reminder.id, now: new Date().toISOString() });
+                    }
+                    catch {
+                        // Keep a daily reminder pending if the acknowledgement could not be saved.
+                    }
+                }
+            }
+            catch {
+                // Reminder polling is best-effort and must not affect the rest of the app.
+            }
+            finally {
+                reminderCheckRef.current = false;
+            }
+        };
+        void check();
+        const timer = window.setInterval(() => void check(), 5000);
+        return () => {
+            alive = false;
+            reminderCheckRef.current = false;
+            window.clearInterval(timer);
+            if (reminderBannerTimerRef.current !== null)
+                window.clearTimeout(reminderBannerTimerRef.current);
+        };
+    }, []);
     useEffect(() => {
         try {
             window.localStorage.setItem(THEME_STORAGE_KEY, theme);
@@ -3817,16 +4237,35 @@ export default function App() {
             setSettingsTab(tab);
         setSettingsOpen(true);
     };
+    const sendCompanionToMain = (text: string) => {
+        if (!text.trim())
+            return;
+        setMainInjection({ id: Date.now(), text: text.trim() });
+        setCompanionOpen(false);
+        setSettingsOpen(false);
+    };
+    const onMainReplyFinished = useCallback((text: string) => {
+        const clipped = text.length > 1200 ? `${text.slice(0, 1200)}…` : text;
+        setCompanionReports((current) => {
+            if (current.length > 0 && current[current.length - 1].text === clipped)
+                return current;
+            return [...current, { id: Date.now(), text: clipped, createdAt: new Date().toISOString() }].slice(-30);
+        });
+    }, []);
     return (<div className="app-shell app-shell-chat-first" data-theme={theme}>
       <WindowChrome />
       {bootError ? (<div className="boot-banner">
           <Notice tone="error">{t("ui_364")}{bootError}{t("ui_365")}</Notice>
         </div>) : null}
+      {reminderBanner ? (<div className="boot-banner reminder-banner">
+          <Notice tone="ok"><Bell size={14}/> {reminderBanner}</Notice>
+        </div>) : null}
 
       <main className="app-main">
-        <ChatPage onOpenSettings={openSettings} refreshOverview={refreshOverview} settingsEpoch={settingsEpoch}/>
+        <ChatPage onOpenSettings={openSettings} onOpenCompanion={() => setCompanionOpen(true)} refreshOverview={refreshOverview} settingsEpoch={settingsEpoch} mainInjection={mainInjection} onMainReplyFinished={onMainReplyFinished}/>
       </main>
 
       {settingsOpen ? (<SettingsHub tab={settingsTab} onTabChange={setSettingsTab} overview={overview} refreshOverview={refreshOverview} theme={theme} onThemeChange={setTheme} onClose={closeSettings}/>) : null}
+      {companionOpen ? <CompanionDialog onClose={() => setCompanionOpen(false)} reports={companionReports} onSendToMain={sendCompanionToMain}/> : null}
     </div>);
 }

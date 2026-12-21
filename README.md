@@ -109,6 +109,13 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
   system prompt on the next model request (up to 6,000 chars). The page states
   what is sent to the model: persona, top 5 matched memories, top 3 knowledge
   chunks, the latest task checkpoint and current chat history.
+- **Reminders and companion dialog (0.2.8)**: Settings → 提醒 creates one-time
+  or daily reminders, persists them in settings, and checks every 5 seconds;
+  due reminders raise a system Notification and an in-app banner, daily ones
+  advance 24 hours, and overdue ones are caught up on startup. A separate
+  伙伴对话 dialog in the sidebar has its own input and history (its task is
+  filtered out of the main session list); a user message can be forwarded to
+  the main chat and completed main-chat replies are reported back in the dialog.
 - **File overwrite backups + undo**: every `write_file` stores the previous file
   content, path, task, previous-existence flag and the SHA-256 of the written
   content in the `file_backups` table before touching the file. Settings → 数据与审计
@@ -173,7 +180,7 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
   downloads and installs with the Windows `passive` mode. The password-protected
   private signing key and its password are stored by the user in the GitHub
   Actions repository secrets `TAURI_SIGNING_PRIVATE_KEY` and
-  `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`; the public v0.2.7 release contains the
+  `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`; the public v0.2.8 release contains the
   installer, its `.sig`, and `latest.json`. Verified end-to-end on 2026-12-20:
   a 0.1.0 install updated through 0.1.1 to 0.1.2 via the real UI; later
   versions were installed from their signed NSIS builds.

@@ -197,6 +197,19 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
     }
     window.SpeechRecognition = MockSpeechRecognition;
     window.webkitSpeechRecognition = MockSpeechRecognition;
+    window.__notifications = [];
+    try {
+      Object.defineProperty(window, "Notification", {
+        configurable: true,
+        value: class MockNotification {
+          static permission = "granted";
+          static requestPermission = async () => "granted";
+          constructor(title, options = {}) {
+            window.__notifications.push({ title, body: String(options.body ?? "") });
+          }
+        },
+      });
+    } catch { /* keep the browser's Notification if it cannot be replaced */ }
     if (!window.speechSynthesis) {
       Object.defineProperty(window, "speechSynthesis", { value: { speak() { }, cancel() { } }, configurable: true });
     }
@@ -529,6 +542,65 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
         if (cmd === "save_partner_profile") {
           window.__partnerProfile = String(args.content ?? "");
           return window.__partnerProfile;
+        }
+        if (cmd === "list_reminders") {
+          if (!Array.isArray(window.__reminders)) {
+            window.__reminders = Array.isArray(mockData.reminders) ? mockData.reminders.map((item) => ({ ...item })) : [];
+          }
+          return window.__reminders.map((item) => ({ ...item }));
+        }
+        if (cmd === "create_reminder") {
+          if (!Array.isArray(window.__reminders)) window.__reminders = [];
+          const reminder = {
+            id: `rem-${window.__reminders.length + 1}`,
+            text: String(args.text ?? ""),
+            dueAt: String(args.dueAt ?? ""),
+            repeatKind: args.repeatKind === "daily" ? "daily" : "once",
+            createdAt: new Date().toISOString(),
+            status: "pending",
+            lastNotifiedAt: null,
+          };
+          window.__reminders.push(reminder);
+          return { ...reminder };
+        }
+        if (cmd === "delete_reminder") {
+          if (!Array.isArray(window.__reminders)) window.__reminders = [];
+          const before = window.__reminders.length;
+          window.__reminders = window.__reminders.filter((item) => item.id !== args.id);
+          return window.__reminders.length !== before;
+        }
+        if (cmd === "ack_reminder") {
+          if (!Array.isArray(window.__reminders)) window.__reminders = [];
+          const reminder = window.__reminders.find((item) => item.id === args.id);
+          if (!reminder) return null;
+          const nowMs = Date.parse(args.now ?? new Date().toISOString());
+          if (reminder.repeatKind === "daily") {
+            let dueMs = Date.parse(reminder.dueAt);
+            if (dueMs <= nowMs) dueMs += Math.ceil((nowMs - dueMs + 1) / 86400000) * 86400000;
+            reminder.dueAt = new Date(dueMs).toISOString();
+            reminder.status = "pending";
+          } else {
+            reminder.status = "done";
+          }
+          reminder.lastNotifiedAt = args.now;
+          return { ...reminder };
+        }
+        if (cmd === "create_task") {
+          const task = {
+            id: `companion-task-${Date.now()}`,
+            title: args.input?.title ?? "伙伴",
+            status: "active",
+            workingDir: args.input?.workingDir ?? null,
+            createdAt: new Date().toISOString(),
+            updatedAt: new Date().toISOString(),
+          };
+          window.__companionTaskId = task.id;
+          window.__companionView = { taskId: task.id, status: "idle", messages: [], pending: [], memoryReferences: [], knowledgeReferences: [] };
+          mockData.list_tasks = Array.isArray(mockData.list_tasks) ? [task, ...mockData.list_tasks] : [task];
+          return task;
+        }
+        if (cmd === "agent_get_state" && args.taskId === window.__companionTaskId) {
+          return window.__companionView ?? null;
         }
         if (cmd === "list_tasks" && Array.isArray(mockData.list_tasks) && mockData.list_tasks.length === 0 && mockData.agent_get_state) {
           return [];
@@ -1795,6 +1867,101 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
     "errors:", errors,
   );
   await page.screenshot({ path: path.join(outDir, "ui-33-partner-profile.png") });
+  await browser.close();
+}
+
+// 29) Reminders: due catch-up sets a notification/banner and advances a daily alarm; settings can create one.
+{
+  const nowMs = Date.now();
+  const overdue = {
+    id: "rem-due",
+    text: "喝水时间",
+    dueAt: new Date(nowMs - 60000).toISOString(),
+    repeatKind: "daily",
+    createdAt: new Date(nowMs - 3600000).toISOString(),
+    status: "pending",
+    lastNotifiedAt: null,
+  };
+  const { browser, page, errors } = await open(makeMocks({ reminders: [overdue] }));
+  await page.waitForTimeout(500);
+  const notification = await page.evaluate(() => window.__notifications?.[0] ?? null);
+  const reminderBannerText = await page.locator(".reminder-banner").allInnerTexts();
+  const acked = await page.evaluate(() => window.__reminders?.[0] ?? null);
+  console.log(
+    "reminder-due:",
+    "notification:", notification?.body === "喝水时间",
+    "banner:", reminderBannerText.join(" ").includes("喝水时间"),
+    "dailyAdvanced:", acked?.status === "pending" && Date.parse(acked.dueAt) > Date.now(),
+    "errors:", errors,
+  );
+  await page.locator(".sidebar-settings-button").click();
+  await page.waitForTimeout(150);
+  await page.locator(".settings-tab").filter({ hasText: "提醒" }).click();
+  await page.waitForTimeout(250);
+  const reminderPanel = page.locator(".reminders-panel");
+  await reminderPanel.waitFor();
+  await reminderPanel.locator('input:not([type="datetime-local"])').first().fill("站起来休息");
+  await reminderPanel.getByRole("button", { name: "创建提醒" }).click();
+  await page.waitForTimeout(250);
+  const reminderCount = await page.evaluate(() => window.__reminders.length);
+  const reminderList = await page.locator(".reminders-page").innerText();
+  console.log(
+    "reminder-create:",
+    "count:", reminderCount,
+    "hasNew:", reminderList.includes("站起来休息"),
+    "errors:", errors,
+  );
+  await page.screenshot({ path: path.join(outDir, "ui-34-reminders.png") });
+  await browser.close();
+}
+
+// 30) The companion chat is a separate dialog and its task stays out of the main session list.
+{
+  const { browser, page, errors } = await open(makeMocks());
+  await page.waitForTimeout(250);
+  await page.getByRole("button", { name: "伙伴对话" }).click();
+  const companionDialog = page.locator(".companion-dialog");
+  await companionDialog.waitFor();
+  await companionDialog.locator(".companion-composer textarea").fill("你好，伙伴");
+  await companionDialog.getByRole("button", { name: "发送" }).click();
+  await page.waitForTimeout(1600);
+  const companionAnswered = (await companionDialog.locator(".companion-message-assistant").count()) > 0;
+  const companionTaskId = await page.evaluate(() => window.localStorage.getItem("desktop-agent-platform.companion-task"));
+  const backendTasks = await page.evaluate(() => window.__TAURI_INTERNALS__.invoke("list_tasks", { limit: 30 }));
+  const companionTaskExists = backendTasks.some((task) => task.id === companionTaskId);
+  await page.screenshot({ path: path.join(outDir, "ui-35-companion-dialog.png") });
+  await companionDialog.locator(".companion-to-main").first().click();
+  await page.waitForTimeout(1700);
+  const dialogClosedAfterForward = (await page.locator(".companion-dialog").count()) === 0;
+  const mainTextAfterForward = await page.locator(".app-main").innerText();
+  const forwardedToMain = mainTextAfterForward.includes("你好，伙伴") && mainTextAfterForward.includes("流式输出");
+  await page.getByRole("button", { name: "伙伴对话" }).click();
+  const reopenedDialog = page.locator(".companion-dialog");
+  await reopenedDialog.waitFor();
+  await page.waitForTimeout(200);
+  const reportShown = (await reopenedDialog.locator(".companion-message-report").count()) > 0;
+  await page.screenshot({ path: path.join(outDir, "ui-36-companion-linked.png") });
+  await reopenedDialog.getByRole("button", { name: "关闭" }).click();
+  await page.waitForTimeout(100);
+  const companionDialogClosed = (await page.locator(".companion-dialog").count()) === 0;
+  await page.locator(".sidebar-settings-button").click();
+  await page.waitForTimeout(150);
+  await page.locator(".settings-close-button").click();
+  await page.waitForTimeout(250);
+  const visibleSessions = await page.locator(".session-item").count();
+  const visibleTitles = await page.locator(".session-item strong").allInnerTexts();
+  console.log(
+    "companion-dialog:",
+    "answered:", companionAnswered,
+    "taskSeparate:", companionTaskExists,
+    "forwardedToMain:", forwardedToMain && dialogClosedAfterForward,
+    "reportShown:", reportShown,
+    "dialogClosed:", companionDialogClosed,
+    "visibleSessions:", visibleSessions,
+    "visibleTitles:", JSON.stringify(visibleTitles),
+    "onlyMainTaskVisible:", visibleSessions === 1 && visibleTitles[0] === "你好，伙伴",
+    "errors:", errors,
+  );
   await browser.close();
 }
 
