@@ -392,6 +392,19 @@ export const zhCN: Record<string, string> = {
   "ui_387": "Anthropic Messages（兼容）",
   "ui_388": "Google Gemini（兼容 generateContent）",
   "ui_389": "Anthropic / Gemini 接口兼容流式文本与工具调用；切换接口后建议先点“测试连接”确认。",
+  "ui_390": "嗯？",
+  "ui_391": "我在这儿。",
+  "ui_392": "今天也一起加油。",
+  "ui_393": "要聊点什么？",
+  "ui_394": "隐藏桌宠",
+  "ui_395": "小极星",
+  "ui_396": "可以拖动小极星换位置；点一下和它互动，鼠标移到它身上时右上角会出现隐藏按钮。",
+  "ui_397": "正在读取桌宠状态……",
+  "ui_399": "桌宠大小",
+  "ui_402": "桌宠设置失败：{p0}",
+  "ui_405": "桌面伙伴",
+  "ui_406": "在屏幕右下角放一只自己的桌面伙伴，可以拖动、点击互动、调整大小。",
+  "ui_407": "显示桌宠",
 };
 
 export function t(key: string, params?: Record<string, unknown>): string {

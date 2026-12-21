@@ -6,6 +6,7 @@ mod db;
 mod embeddings;
 mod knowledge;
 mod memory;
+mod pet;
 mod settings;
 mod tasks;
 mod terminal;
@@ -81,6 +82,9 @@ pub fn run() {
                 background_terminals: Mutex::new(HashMap::new()),
                 interactive_terminal: Mutex::new(None),
             });
+            if let Err(error) = pet::restore_on_startup(app.handle()) {
+                eprintln!("{error}");
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -120,6 +124,10 @@ pub fn run() {
             settings::save_model_config,
             settings::clear_model_api_key,
             settings::test_model_provider,
+            pet::pet_get_state,
+            pet::pet_set_visible,
+            pet::pet_set_size,
+            pet::pet_save_position,
             tasks::list_tasks,
             tasks::create_task,
             tasks::update_task_status,

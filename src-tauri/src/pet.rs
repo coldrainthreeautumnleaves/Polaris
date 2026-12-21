@@ -1,0 +1,329 @@
+use crate::AppState;
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::{Deserialize, Serialize};
+use tauri::{
+    AppHandle, LogicalSize, Manager, PhysicalPosition, State, WebviewUrl, WebviewWindow,
+    WebviewWindowBuilder,
+};
+
+const PET_STATE_KEY: &str = "pet_window_state";
+const PET_WINDOW_LABEL: &str = "pet";
+const DEFAULT_PET_SIZE: u32 = 176;
+const MIN_PET_SIZE: u32 = 112;
+const MAX_PET_SIZE: u32 = 320;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PetWindowPrefs {
+    #[serde(default = "default_pet_size")]
+    pub size: u32,
+    #[serde(default)]
+    pub visible: bool,
+    #[serde(default)]
+    pub x: Option<i32>,
+    #[serde(default)]
+    pub y: Option<i32>,
+}
+
+fn default_pet_size() -> u32 {
+    DEFAULT_PET_SIZE
+}
+
+impl Default for PetWindowPrefs {
+    fn default() -> Self {
+        Self {
+            size: DEFAULT_PET_SIZE,
+            visible: false,
+            x: None,
+            y: None,
+        }
+    }
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PetWindowState {
+    pub visible: bool,
+    pub size: u32,
+}
+
+fn read_prefs(conn: &Connection) -> Result<PetWindowPrefs, String> {
+    let raw: Option<String> = conn
+        .query_row(
+            "SELECT value FROM settings WHERE key = ?1",
+            params![PET_STATE_KEY],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?;
+    let Some(raw) = raw else {
+        return Ok(PetWindowPrefs::default());
+    };
+    let mut prefs: PetWindowPrefs = serde_json::from_str(&raw).unwrap_or_default();
+    prefs.size = prefs.size.clamp(MIN_PET_SIZE, MAX_PET_SIZE);
+    Ok(prefs)
+}
+
+fn write_prefs(conn: &Connection, prefs: &PetWindowPrefs) -> Result<(), String> {
+    let value = serde_json::to_string(prefs).map_err(|e| e.to_string())?;
+    conn.execute(
+        "INSERT INTO settings(key, value) VALUES (?1, ?2)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        params![PET_STATE_KEY, value],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+fn lock_db<'a>(
+    state: &'a State<'a, AppState>,
+) -> Result<std::sync::MutexGuard<'a, Connection>, String> {
+    state
+        .db
+        .lock()
+        .map_err(|_| "数据库状态已损坏（锁被污染）".to_string())
+}
+
+fn default_pet_position(app: &AppHandle, size: u32) -> PhysicalPosition<i32> {
+    if let Ok(Some(monitor)) = app.primary_monitor() {
+        let scale = monitor.scale_factor();
+        let pixel_size = (size as f64 * scale).round() as i32;
+        let area = monitor.size();
+        let origin = monitor.position();
+        return PhysicalPosition::new(
+            origin.x + area.width as i32 - pixel_size - (24.0 * scale) as i32,
+            origin.y + area.height as i32 - pixel_size - (72.0 * scale) as i32,
+        );
+    }
+    PhysicalPosition::new(960, 640)
+}
+
+fn clamp_pet_position(
+    monitor: &tauri::Monitor,
+    width: i32,
+    height: i32,
+    mut position: PhysicalPosition<i32>,
+) -> PhysicalPosition<i32> {
+    let origin = monitor.position();
+    let area = monitor.size();
+    let margin = (12.0 * monitor.scale_factor()).round() as i32;
+    let min_x = origin.x + margin;
+    let min_y = origin.y + margin;
+    let max_x = origin.x + area.width as i32 - width - margin;
+    let max_y = origin.y + area.height as i32 - height - margin;
+    position.x = if max_x >= min_x {
+        position.x.clamp(min_x, max_x)
+    } else {
+        origin.x
+    };
+    position.y = if max_y >= min_y {
+        position.y.clamp(min_y, max_y)
+    } else {
+        origin.y
+    };
+    position
+}
+
+fn ensure_pet_window(app: &AppHandle, prefs: &PetWindowPrefs) -> Result<WebviewWindow, String> {
+    if let Some(window) = app.get_webview_window(PET_WINDOW_LABEL) {
+        return Ok(window);
+    }
+    let window =
+        WebviewWindowBuilder::new(app, PET_WINDOW_LABEL, WebviewUrl::App("pet.html".into()))
+            .title("Polaris Pet")
+            .inner_size(prefs.size as f64, prefs.size as f64)
+            .min_inner_size(MIN_PET_SIZE as f64, MIN_PET_SIZE as f64)
+            .resizable(false)
+            .decorations(false)
+            .transparent(true)
+            .always_on_top(true)
+            .skip_taskbar(true)
+            .shadow(false)
+            .visible(false)
+            .focused(false)
+            .build()
+            .map_err(|e| format!("创建桌宠窗口失败：{e}"))?;
+    let mut position = match (prefs.x, prefs.y) {
+        (Some(x), Some(y)) => PhysicalPosition::new(x, y),
+        _ => default_pet_position(app, prefs.size),
+    };
+    if let Ok(Some(monitor)) = app.primary_monitor() {
+        let pixel_size = (prefs.size as f64 * monitor.scale_factor()).round() as i32;
+        position = clamp_pet_position(&monitor, pixel_size, pixel_size, position);
+    }
+    window
+        .set_position(position)
+        .map_err(|e| format!("设置桌宠位置失败：{e}"))?;
+    Ok(window)
+}
+
+fn current_state(app: &AppHandle, prefs: &PetWindowPrefs) -> PetWindowState {
+    let visible = app
+        .get_webview_window(PET_WINDOW_LABEL)
+        .map(|window| window.is_visible().unwrap_or(false))
+        .unwrap_or(false);
+    PetWindowState {
+        visible,
+        size: prefs.size,
+    }
+}
+
+#[tauri::command]
+pub async fn pet_get_state(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<PetWindowState, String> {
+    let prefs = {
+        let conn = lock_db(&state)?;
+        read_prefs(&conn)?
+    };
+    Ok(current_state(&app, &prefs))
+}
+
+#[tauri::command]
+pub async fn pet_set_visible(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    visible: bool,
+) -> Result<PetWindowState, String> {
+    let mut prefs = {
+        let conn = lock_db(&state)?;
+        read_prefs(&conn)?
+    };
+    if visible {
+        let window = ensure_pet_window(&app, &prefs)?;
+        window
+            .show()
+            .map_err(|e| format!("显示桌宠窗口失败：{e}"))?;
+        let _ = window.set_focus();
+    } else if let Some(window) = app.get_webview_window(PET_WINDOW_LABEL) {
+        window
+            .hide()
+            .map_err(|e| format!("隐藏桌宠窗口失败：{e}"))?;
+    }
+    prefs.visible = visible;
+    {
+        let conn = lock_db(&state)?;
+        write_prefs(&conn, &prefs)?;
+    }
+    Ok(current_state(&app, &prefs))
+}
+
+#[tauri::command]
+pub async fn pet_set_size(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    size: u32,
+) -> Result<PetWindowState, String> {
+    let size = size.clamp(MIN_PET_SIZE, MAX_PET_SIZE);
+    let mut prefs = {
+        let conn = lock_db(&state)?;
+        read_prefs(&conn)?
+    };
+    prefs.size = size;
+    if let Some(window) = app.get_webview_window(PET_WINDOW_LABEL) {
+        window
+            .set_size(LogicalSize::new(size as f64, size as f64))
+            .map_err(|e| format!("调整桌宠大小失败：{e}"))?;
+        if let (Ok(Some(monitor)), Ok(position), Ok(outer)) = (
+            window.current_monitor(),
+            window.outer_position(),
+            window.outer_size(),
+        ) {
+            let origin = monitor.position();
+            let area = monitor.size();
+            let margin = (12.0 * monitor.scale_factor()).round() as i32;
+            let max_right = origin.x + area.width as i32 - margin;
+            let max_bottom = origin.y + area.height as i32 - margin;
+            let mut x = position.x;
+            let mut y = position.y;
+            if x + outer.width as i32 > max_right {
+                x = max_right - outer.width as i32;
+            }
+            if y + outer.height as i32 > max_bottom {
+                y = max_bottom - outer.height as i32;
+            }
+            if x != position.x || y != position.y {
+                window
+                    .set_position(PhysicalPosition::new(x, y))
+                    .map_err(|e| format!("修正桌宠位置失败：{e}"))?;
+                prefs.x = Some(x);
+                prefs.y = Some(y);
+            }
+        }
+    }
+    {
+        let conn = lock_db(&state)?;
+        write_prefs(&conn, &prefs)?;
+    }
+    Ok(current_state(&app, &prefs))
+}
+
+#[tauri::command]
+pub async fn pet_save_position(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    let Some(window) = app.get_webview_window(PET_WINDOW_LABEL) else {
+        return Ok(());
+    };
+    let position = window
+        .outer_position()
+        .map_err(|e| format!("读取桌宠位置失败：{e}"))?;
+    let position = if let Ok(Some(monitor)) = window.current_monitor()
+        && let Ok(outer) = window.outer_size()
+    {
+        let clamped =
+            clamp_pet_position(&monitor, outer.width as i32, outer.height as i32, position);
+        if clamped.x != position.x || clamped.y != position.y {
+            window
+                .set_position(clamped)
+                .map_err(|e| format!("修正桌宠位置失败：{e}"))?;
+        }
+        clamped
+    } else {
+        position
+    };
+    let mut prefs = {
+        let conn = lock_db(&state)?;
+        read_prefs(&conn)?
+    };
+    prefs.x = Some(position.x);
+    prefs.y = Some(position.y);
+    {
+        let conn = lock_db(&state)?;
+        write_prefs(&conn, &prefs)?;
+    }
+    Ok(())
+}
+
+pub fn restore_on_startup(app: &AppHandle) -> Result<(), String> {
+    let prefs = {
+        let state = app.state::<AppState>();
+        let conn = lock_db(&state)?;
+        read_prefs(&conn)?
+    };
+    if !prefs.visible {
+        return Ok(());
+    }
+    let window = ensure_pet_window(app, &prefs)?;
+    window
+        .show()
+        .map_err(|e| format!("恢复桌宠窗口失败：{e}"))?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pet_preferences_default_and_clamp() {
+        let default = PetWindowPrefs::default();
+        assert_eq!(default.size, DEFAULT_PET_SIZE);
+        assert!(!default.visible);
+        let mut prefs = PetWindowPrefs {
+            size: 8,
+            ..Default::default()
+        };
+        prefs.size = prefs.size.clamp(MIN_PET_SIZE, MAX_PET_SIZE);
+        assert_eq!(prefs.size, MIN_PET_SIZE);
+    }
+}

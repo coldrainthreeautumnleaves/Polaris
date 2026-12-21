@@ -14,6 +14,7 @@ import "./App.css";
 import "./visual-refresh.css";
 type SettingsTab = "provider" | "data" | "memory" | "knowledge" | "terminal" | "capabilities" | "appearance";
 type ThemeId = "navy" | "mist" | "clay" | "ink" | "violet";
+type PetWindowState = { visible: boolean; size: number };
 type ThemePreset = {
     id: ThemeId;
     name: string;
@@ -3081,6 +3082,53 @@ function AppearancePage({ theme, onThemeChange, }: {
     onThemeChange: (theme: ThemeId) => void;
 }) {
     const current = THEME_PRESETS.find((preset) => preset.id === theme) ?? THEME_PRESETS[0];
+    const [petState, setPetState] = useState<PetWindowState | null>(null);
+    const [petError, setPetError] = useState<string | null>(null);
+    const [petBusy, setPetBusy] = useState(false);
+    const petSizeTimer = useRef<number | null>(null);
+    useEffect(() => {
+        let active = true;
+        invoke<PetWindowState>("pet_get_state").then((next) => {
+            if (active) {
+                setPetState(next);
+                setPetError(null);
+            }
+        }).catch((err) => {
+            if (active)
+                setPetError(errorText(err));
+        });
+        return () => {
+            active = false;
+            if (petSizeTimer.current !== null)
+                window.clearTimeout(petSizeTimer.current);
+        };
+    }, []);
+    const togglePet = async () => {
+        if (!petState || petBusy)
+            return;
+        setPetBusy(true);
+        setPetError(null);
+        try {
+            setPetState(await invoke<PetWindowState>("pet_set_visible", { visible: !petState.visible }));
+        }
+        catch (err) {
+            setPetError(errorText(err));
+        }
+        finally {
+            setPetBusy(false);
+        }
+    };
+    const changePetSize = (size: number) => {
+        setPetState((prev) => prev ? { ...prev, size } : prev);
+        if (petSizeTimer.current !== null)
+            window.clearTimeout(petSizeTimer.current);
+        petSizeTimer.current = window.setTimeout(() => {
+            void invoke<PetWindowState>("pet_set_size", { size }).then((next) => {
+                setPetState(next);
+                setPetError(null);
+            }).catch((err) => setPetError(errorText(err)));
+        }, 160);
+    };
     return (<div className="page-stack appearance-page">
       <section className="panel">
         <div className="panel-header">
@@ -3113,6 +3161,29 @@ function AppearancePage({ theme, onThemeChange, }: {
               </button>);
         })}
         </div>
+      </section>
+      <section className="panel pet-settings-panel">
+        <div className="panel-header">
+          <div>
+            <span className="eyebrow">DESKTOP COMPANION</span>
+            <h3>{t("ui_405")}</h3>
+            <p className="muted">{t("ui_406")}</p>
+          </div>
+          <Tag tone={petState?.visible ? "accent" : undefined}>{petState ? (petState.visible ? t("ui_395") : t("ui_407")) : t("ui_397")}</Tag>
+        </div>
+        <div className="pet-settings-row">
+          <button type="button" className="button button-primary" disabled={!petState || petBusy} onClick={() => void togglePet()}>
+            <Sparkles size={15}/>
+            {petState?.visible ? t("ui_394") : t("ui_407")}
+          </button>
+          <label className="pet-size-control">
+            <span>{t("ui_399")}</span>
+            <input type="range" min={112} max={320} step={8} value={petState?.size ?? 176} disabled={!petState} onChange={(event) => changePetSize(Number(event.target.value))}/>
+            <strong>{petState?.size ?? 176}px</strong>
+          </label>
+        </div>
+        <p className="small muted">{t("ui_396")}</p>
+        {petError ? (<Notice tone="error">{t("ui_402", { p0: petError })}</Notice>) : null}
       </section>
       <section className="panel">
         <div className="panel-header">

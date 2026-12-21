@@ -1440,3 +1440,36 @@ select:focus-visible {
 .chat-main .chat-panel::-webkit-scrollbar-corner {
   background: transparent;
 }
+
+.pet-settings-panel .panel-header {
+  margin-bottom: 10px;
+}
+
+.pet-settings-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px 18px;
+  margin: 10px 0 8px;
+}
+
+.pet-size-control {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex: 1 1 250px;
+  min-width: 0;
+  font-size: 13px;
+}
+
+.pet-size-control input[type="range"] {
+  flex: 1;
+  min-width: 80px;
+  accent-color: var(--accent, #4568d8);
+}
+
+.pet-size-control strong {
+  min-width: 42px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}

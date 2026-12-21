@@ -147,7 +147,7 @@ function makeMocks(overrides = {}) {
   };
 }
 
-async function open(mocks, viewport = { width: 1280, height: 820 }) {
+async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") {
   const browser = await chromium.launch({ executablePath: edge, headless: true });
   const page = await browser.newPage({ viewport });
   const errors = [];
@@ -189,6 +189,20 @@ async function open(mocks, viewport = { width: 1280, height: 820 }) {
         }
         if (cmd === "plugin:event|unlisten") {
           eventListeners.delete(args.eventId);
+          return null;
+        }
+        if (cmd === "pet_get_state") {
+          return { visible: Boolean(window.__petVisible), size: Number(window.__petSize ?? 176) };
+        }
+        if (cmd === "pet_set_visible") {
+          window.__petVisible = Boolean(args.visible);
+          return { visible: window.__petVisible, size: Number(window.__petSize ?? 176) };
+        }
+        if (cmd === "pet_set_size") {
+          window.__petSize = Number(args.size);
+          return { visible: Boolean(window.__petVisible), size: window.__petSize };
+        }
+        if (cmd === "pet_save_position") {
           return null;
         }
         if (cmd === "agent_send") {
@@ -469,7 +483,7 @@ async function open(mocks, viewport = { width: 1280, height: 820 }) {
     };
     window.__tauriMockEmit = emitTauri;
   }, mocks);
-  await page.goto("http://localhost:1420/", { waitUntil: "networkidle" });
+  await page.goto(`http://localhost:1420${path}`, { waitUntil: "networkidle" });
   console.log("window controls:", await page.locator(".window-control").count());
   return { browser, page, errors };
 }
@@ -1558,6 +1572,60 @@ async function open(mocks, viewport = { width: 1280, height: 820 }) {
     "errors:",
     errors,
   );
+  await browser.close();
+}
+
+// 26) Desktop pet settings panel and the standalone pet window page.
+{
+  const { browser, page, errors } = await open(makeMocks());
+  await page.waitForTimeout(300);
+  await page.locator(".sidebar-settings-button").click();
+  await page.waitForTimeout(200);
+  await page.locator(".settings-tab").filter({ hasText: "外观" }).click();
+  await page.waitForTimeout(200);
+  const petPanel = page.locator(".pet-settings-panel");
+  await petPanel.waitFor();
+  await petPanel.getByRole("button", { name: "显示桌宠" }).click();
+  await page.waitForTimeout(250);
+  const petStateAfterShow = await page.evaluate(() => ({ visible: window.__petVisible, size: window.__petSize ?? 176 }));
+  const hideButtonShown = (await petPanel.getByRole("button", { name: "隐藏桌宠" }).count()) === 1;
+  await petPanel.locator('input[type="range"]').evaluate((element) => {
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set;
+    setter?.call(element, "240");
+    element.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await page.waitForTimeout(350);
+  const petSizeAfter = await page.evaluate(() => window.__petSize);
+  console.log(
+    "pet-settings:",
+    "shown:",
+    petStateAfterShow.visible,
+    "hideButton:",
+    hideButtonShown,
+    "size:",
+    petSizeAfter,
+    "errors:",
+    errors,
+  );
+  await page.screenshot({ path: path.join(outDir, "ui-30-pet-settings.png") });
+  await browser.close();
+}
+
+{
+  const { browser, page, errors } = await open(makeMocks(), { width: 176, height: 176 }, "/pet.html");
+  await page.waitForTimeout(250);
+  const petShell = page.locator(".pet-shell");
+  await petShell.waitFor();
+  const art = await page.locator(".pet-art").count();
+  await page.locator(".pet-sprite").click();
+  await page.waitForTimeout(120);
+  const bubble = (await page.locator(".pet-bubble").innerText()).trim();
+  const bubbleShown = await page.locator(".pet-bubble.pet-bubble-show").count() === 1;
+  console.log("pet-window:", "art:", art, "bubbleShown:", bubbleShown, "bubble:", bubble, "errors:", errors);
+  await page.screenshot({ path: path.join(outDir, "ui-31-pet-window.png") });
+  await page.locator(".pet-hide").click({ force: true });
+  await page.waitForTimeout(100);
+  console.log("pet-hide:", "visibleAfter:", await page.evaluate(() => window.__petVisible), "errors:", errors);
   await browser.close();
 }
 

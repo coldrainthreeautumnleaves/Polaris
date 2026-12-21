@@ -29,4 +29,9 @@ export default defineConfig(() => ({
       ignored: ["**/src-tauri/**"],
     },
   },
+  build: {
+    rollupOptions: {
+      input: ["index.html", "pet.html"],
+    },
+  },
 }));
