@@ -123,10 +123,10 @@ struct AgentStreamEvent {
 }
 
 #[derive(Debug, Default)]
-struct StreamOutcome {
-    content: String,
-    reasoning_content: String,
-    tool_calls: Vec<Value>,
+pub(crate) struct StreamOutcome {
+    pub(crate) content: String,
+    pub(crate) reasoning_content: String,
+    pub(crate) tool_calls: Vec<Value>,
 }
 
 #[derive(Debug, Default)]
@@ -2366,7 +2366,7 @@ fn process_sse_data<F: FnMut(&str, &str)>(
     Ok(false)
 }
 
-async fn call_chat_completion_stream<F>(
+pub(crate) async fn call_chat_completion_stream<F>(
     config: &ModelConfig,
     api_key: &str,
     messages: &[Value],
@@ -2382,7 +2382,12 @@ where
         return Err("已取消".into());
     }
     wait_while_paused(cancel, paused).await?;
-    let url = format!("{}/chat/completions", config.base_url.trim_end_matches('/'));
+    let base_url = config.base_url.trim().trim_end_matches('/');
+    let url = if base_url.ends_with("/chat/completions") {
+        base_url.to_string()
+    } else {
+        format!("{base_url}/chat/completions")
+    };
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(300))
         .build()

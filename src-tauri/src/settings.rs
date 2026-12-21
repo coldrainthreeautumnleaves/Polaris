@@ -2,6 +2,8 @@ use crate::AppState;
 use keyring::Entry;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
+use std::sync::atomic::AtomicBool;
+use std::time::{Duration, Instant};
 
 const MODEL_CONFIG_KEY: &str = "model_config";
 const KEYRING_SERVICE: &str = "com.desktopagent.platform";
@@ -59,6 +61,26 @@ pub struct ModelConfigInput {
     pub api_key: Option<String>,
     pub embedding_api_key: Option<String>,
     pub reasoning_effort: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderTestInput {
+    pub kind: String,
+    pub base_url: String,
+    pub model: String,
+    pub api_key: Option<String>,
+    pub reasoning_effort: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderTestReport {
+    pub ok: bool,
+    pub kind: String,
+    pub model: String,
+    pub latency_ms: u64,
+    pub detail: String,
 }
 
 fn keyring_entry_for(username: &str) -> Result<Entry, String> {
@@ -222,6 +244,110 @@ pub fn save_model_config(
         }
     }
     view(&conn)
+}
+
+#[tauri::command]
+pub async fn test_model_provider(input: ProviderTestInput) -> Result<ProviderTestReport, String> {
+    let kind = input.kind.trim().to_lowercase();
+    let base_url = input.base_url.trim().trim_end_matches('/').to_string();
+    let model = input.model.trim().to_string();
+    if base_url.is_empty() {
+        return Err("请先填写 Base URL".into());
+    }
+    if !(base_url.starts_with("http://") || base_url.starts_with("https://")) {
+        return Err("Base URL 必须以 http:// 或 https:// 开头".into());
+    }
+    if model.is_empty() {
+        return Err("请先填写模型名".into());
+    }
+    if !matches!(kind.as_str(), "chat" | "embedding") {
+        return Err("未知的测试类型".into());
+    }
+    let api_key = input
+        .api_key
+        .map(|key| key.trim().to_string())
+        .filter(|key| !key.is_empty())
+        .or_else(|| {
+            if kind == "chat" {
+                get_api_key()
+            } else {
+                get_embedding_api_key()
+            }
+        })
+        .ok_or_else(|| "还没有填写 API Key，也没有保存过 Key".to_string())?;
+    let started = Instant::now();
+    let detail = if kind == "chat" {
+        let reasoning_effort = input
+            .reasoning_effort
+            .unwrap_or_default()
+            .trim()
+            .to_lowercase();
+        let config = ModelConfig {
+            base_url: base_url.clone(),
+            chat_model: model.clone(),
+            embedding_model: String::new(),
+            embedding_base_url: String::new(),
+            reasoning_effort,
+        };
+        let messages = vec![serde_json::json!({
+            "role": "user", "content": "Reply with OK only. Do not call tools."
+        })];
+        let tools = serde_json::json!([]);
+        let cancel = AtomicBool::new(false);
+        let paused = AtomicBool::new(false);
+        let outcome = tokio::time::timeout(
+            Duration::from_secs(45),
+            crate::agent::call_chat_completion_stream(
+                &config,
+                &api_key,
+                &messages,
+                &tools,
+                &cancel,
+                &paused,
+                |_, _| {},
+            ),
+        )
+        .await
+        .map_err(|_| "连接测试超时（45 秒）".to_string())??;
+        if outcome.content.trim().is_empty() && outcome.reasoning_content.trim().is_empty() {
+            return Err("接口返回成功，但没有文本内容".into());
+        }
+        if outcome.content.trim().is_empty() {
+            format!(
+                "连接成功：模型只返回了思考内容（{} 字符）",
+                outcome.reasoning_content.chars().count()
+            )
+        } else {
+            format!(
+                "连接成功：模型返回了 {} 个字符",
+                outcome.content.chars().count()
+            )
+        }
+    } else {
+        let vectors = tokio::time::timeout(
+            Duration::from_secs(45),
+            crate::embeddings::call_embeddings(
+                &base_url,
+                &api_key,
+                &model,
+                &["connection test".to_string()],
+            ),
+        )
+        .await
+        .map_err(|_| "连接测试超时（45 秒）".to_string())??;
+        let dimension = vectors.first().map(Vec::len).unwrap_or(0);
+        if dimension == 0 {
+            return Err("接口返回成功，但没有向量数据".into());
+        }
+        format!("连接成功：返回向量维度 {dimension}")
+    };
+    Ok(ProviderTestReport {
+        ok: true,
+        kind,
+        model,
+        latency_ms: started.elapsed().as_millis() as u64,
+        detail,
+    })
 }
 
 #[tauri::command]

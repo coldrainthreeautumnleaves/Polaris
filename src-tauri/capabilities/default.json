@@ -48,6 +48,7 @@
     "allow-get-model-config",
     "allow-save-model-config",
     "allow-clear-model-api-key",
+    "allow-test-model-provider",
     "allow-list-tasks",
     "allow-create-task",
     "allow-update-task-status",

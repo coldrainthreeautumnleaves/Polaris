@@ -382,6 +382,11 @@ export const zhCN: Record<string, string> = {
   "ui_377": "交互式终端已退出。点击“启动终端”重新连接。",
   "ui_378": "当前 Shell：{p0} · 工作目录：{p1}",
   "ui_379": "终端尚未启动。启动后可与系统 Shell 持续交互，支持 Tab 补全、方向键历史与 ANSI/TUI 程序。",
+  "ui_380": "测试中……",
+  "ui_381": "测试连接",
+  "ui_382": "连接成功：{p0} · {p1} ms · {p2}",
+  "ui_383": "连接测试失败：{p0}",
+  "ui_384": "会发送一条很小的测试请求，可能消耗少量 Token；API Key 未填写时使用已保存的 Key。",
 };
 
 export function t(key: string, params?: Record<string, unknown>): string {

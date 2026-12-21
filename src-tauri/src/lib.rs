@@ -119,6 +119,7 @@ pub fn run() {
             settings::get_model_config,
             settings::save_model_config,
             settings::clear_model_api_key,
+            settings::test_model_provider,
             tasks::list_tasks,
             tasks::create_task,
             tasks::update_task_status,

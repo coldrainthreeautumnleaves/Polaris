@@ -34,6 +34,7 @@ const APP_COMMANDS: &[&str] = &[
     "get_model_config",
     "save_model_config",
     "clear_model_api_key",
+    "test_model_provider",
     "list_tasks",
     "create_task",
     "update_task_status",

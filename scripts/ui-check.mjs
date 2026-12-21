@@ -441,6 +441,19 @@ async function open(mocks, viewport = { width: 1280, height: 820 }) {
           };
           return mockData.get_model_config;
         }
+        if (cmd === "test_model_provider") {
+          window.__lastProviderTest = args.input;
+          const kind = args.input?.kind ?? "chat";
+          return {
+            ok: true,
+            kind,
+            model: args.input?.model ?? "",
+            latencyMs: kind === "embedding" ? 87 : 123,
+            detail: kind === "embedding"
+              ? "连接成功：返回向量维度 1536"
+              : "连接成功：模型返回了 2 个字符",
+          };
+        }
         if (cmd === "list_tasks" && Array.isArray(mockData.list_tasks) && mockData.list_tasks.length === 0 && mockData.agent_get_state) {
           return [];
         }
@@ -1488,6 +1501,39 @@ async function open(mocks, viewport = { width: 1280, height: 820 }) {
     "errors:",
     errors,
   );
+  await browser.close();
+}
+
+// 25) Provider dialog test-connection sends the draft values and reports success.
+{
+  const { browser, page, errors } = await open(makeMocks());
+  await page.waitForTimeout(300);
+  await page.locator(".sidebar-settings-button").click();
+  await page.waitForTimeout(200);
+  await page.locator(".provider-list-item").first().click();
+  const dialog = page.locator(".provider-dialog");
+  await dialog.waitFor();
+  await dialog.locator('.provider-fields input[type="password"]').fill("sk-draft-test-key");
+  await dialog.getByRole("button", { name: "测试连接" }).click();
+  await page.waitForTimeout(350);
+  const dialogText = (await dialog.innerText()).replace(/\s+/g, " ");
+  const sent = await page.evaluate(() => window.__lastProviderTest);
+  console.log(
+    "provider-test:",
+    "success:",
+    dialogText.includes("连接成功：deepseek-chat · 123 ms"),
+    "sentKind:",
+    sent?.kind,
+    "sentModel:",
+    sent?.model,
+    "sentBaseUrl:",
+    sent?.baseUrl,
+    "draftKeyUsed:",
+    sent?.apiKey === "sk-draft-test-key",
+    "errors:",
+    errors,
+  );
+  await page.screenshot({ path: path.join(outDir, "ui-29-provider-test.png") });
   await browser.close();
 }
 

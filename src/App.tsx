@@ -176,6 +176,13 @@ type ModelConfigView = {
     keyringAvailable: boolean;
     reasoningEffort: string;
 };
+type ProviderTestReport = {
+    ok: boolean;
+    kind: string;
+    model: string;
+    latencyMs: number;
+    detail: string;
+};
 type EmbeddingStatus = {
     configured: boolean;
     embeddingModel: string;
@@ -2199,6 +2206,9 @@ function ProviderSettingsPage() {
     const [building, setBuilding] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const [report, setReport] = useState<string | null>(null);
+    const [testing, setTesting] = useState(false);
+    const [testReport, setTestReport] = useState<ProviderTestReport | null>(null);
+    const [testError, setTestError] = useState<string | null>(null);
     const [providerKind, setProviderKind] = useState<"chat" | "embedding">("chat");
     const providerKindInitialized = useRef(false);
     const [dialogOpen, setDialogOpen] = useState(false);
@@ -2232,6 +2242,12 @@ function ProviderSettingsPage() {
     useEffect(() => {
         void loadSettings();
     }, [loadSettings]);
+    useEffect(() => {
+        if (!dialogOpen)
+            return;
+        setTestReport(null);
+        setTestError(null);
+    }, [dialogOpen, providerKind, baseUrl, embeddingBaseUrl, chatModel, embeddingModel, apiKey, embeddingApiKey, reasoningEffort]);
     useEffect(() => {
         if (!dialogOpen)
             return;
@@ -2314,6 +2330,31 @@ function ProviderSettingsPage() {
         }
         finally {
             setSaving(false);
+        }
+    };
+    const testProvider = async () => {
+        if (testing)
+            return;
+        setTesting(true);
+        setTestError(null);
+        setTestReport(null);
+        try {
+            const report = await invoke<ProviderTestReport>("test_model_provider", {
+                input: {
+                    kind: providerKind,
+                    baseUrl: providerKind === "chat" ? baseUrl : embeddingBaseUrl,
+                    model: providerKind === "chat" ? chatModel : embeddingModel,
+                    apiKey: (providerKind === "chat" ? apiKey : embeddingApiKey).trim() || null,
+                    reasoningEffort: providerKind === "chat" ? reasoningEffort : null,
+                },
+            });
+            setTestReport(report);
+        }
+        catch (err) {
+            setTestError(errorText(err));
+        }
+        finally {
+            setTesting(false);
         }
     };
     const rebuildEmbeddings = async () => {
@@ -2572,14 +2613,22 @@ function ProviderSettingsPage() {
                     ? t("ui_261") : t("ui_269")} autoComplete="off" spellCheck={false}/>
                   </label>
                 </div>)}
+              {testReport ? (<Notice tone="ok">
+                  {t("ui_382", { p0: testReport.model, p1: testReport.latencyMs, p2: testReport.detail })}
+                </Notice>) : null}
+              {testError ? (<Notice tone="error">{t("ui_383", { p0: testError })}</Notice>) : null}
               <div className="provider-dialog-actions">
                 <span className="small muted">
                   {model && !model.keyringAvailable
                 ? t("ui_270") : t("ui_271")}
                 </span>
                 <div className="provider-dialog-buttons">
+                  <button className="button button-ghost" type="button" title={t("ui_384")} disabled={saving || testing} onClick={() => void testProvider()}>
+                    <RefreshCw size={14} className={testing ? "spin" : ""}/>
+                    {testing ? t("ui_380") : t("ui_381")}
+                  </button>
                   <button className="button button-ghost" type="button" onClick={closeProviderDialog}>{t("ui_120")}</button>
-                  <button className="button button-primary" type="submit" disabled={saving}>
+                  <button className="button button-primary" type="submit" disabled={saving || testing}>
                     <Save size={15}/>
                     {saving ? t("ui_207") : t("ui_272")}
                   </button>

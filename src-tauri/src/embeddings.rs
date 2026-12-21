@@ -92,7 +92,7 @@ fn embedding_credentials(
     Ok((config, key))
 }
 
-async fn call_embeddings(
+pub(crate) async fn call_embeddings(
     base_url: &str,
     api_key: &str,
     model: &str,
@@ -101,7 +101,12 @@ async fn call_embeddings(
     if inputs.is_empty() {
         return Ok(Vec::new());
     }
-    let url = format!("{}/embeddings", base_url.trim_end_matches('/'));
+    let base_url = base_url.trim().trim_end_matches('/');
+    let url = if base_url.ends_with("/embeddings") {
+        base_url.to_string()
+    } else {
+        format!("{base_url}/embeddings")
+    };
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(90))
         .build()
