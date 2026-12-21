@@ -205,6 +205,10 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
         if (cmd === "pet_save_position") {
           return null;
         }
+        if (cmd === "pet_walk_step") {
+          window.__petWalks = Number(window.__petWalks ?? 0) + 1;
+          return args.direction ?? 1;
+        }
         if (cmd === "agent_send") {
           const taskId = args.taskId ?? "stream-task";
           const streamId = `stream-${Date.now()}`;
@@ -1621,7 +1625,8 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
   await page.waitForTimeout(120);
   const bubble = (await page.locator(".pet-bubble").innerText()).trim();
   const bubbleShown = await page.locator(".pet-bubble.pet-bubble-show").count() === 1;
-  console.log("pet-window:", "art:", art, "bubbleShown:", bubbleShown, "bubble:", bubble, "errors:", errors);
+  const walks = await page.evaluate(() => window.__petWalks ?? 0);
+  console.log("pet-window:", "art:", art, "bubbleShown:", bubbleShown, "bubble:", bubble, "walks:", walks, "errors:", errors);
   await page.screenshot({ path: path.join(outDir, "ui-31-pet-window.png") });
   await page.locator(".pet-hide").click({ force: true });
   await page.waitForTimeout(100);

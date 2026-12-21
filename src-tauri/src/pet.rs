@@ -294,6 +294,50 @@ pub async fn pet_save_position(app: AppHandle, state: State<'_, AppState>) -> Re
     Ok(())
 }
 
+fn next_walk_x(x: i32, min_x: i32, max_x: i32, direction: i32, step: i32) -> (i32, i32) {
+    let direction = if direction < 0 { -1 } else { 1 };
+    let mut next_x = x + direction * step;
+    if next_x <= min_x {
+        next_x = min_x;
+        return (next_x, 1);
+    }
+    if next_x >= max_x {
+        next_x = max_x;
+        return (next_x, -1);
+    }
+    (next_x, direction)
+}
+
+#[tauri::command]
+pub async fn pet_walk_step(app: AppHandle, direction: i32) -> Result<i32, String> {
+    let Some(window) = app.get_webview_window(PET_WINDOW_LABEL) else {
+        return Ok(direction);
+    };
+    if !window.is_visible().unwrap_or(false) {
+        return Ok(direction);
+    }
+    let Some(monitor) = window.current_monitor().ok().flatten() else {
+        return Ok(direction);
+    };
+    if let (Ok(position), Ok(outer)) = (window.outer_position(), window.outer_size()) {
+        let origin = monitor.position();
+        let area = monitor.size();
+        let scale = monitor.scale_factor();
+        let margin = (12.0 * scale).round() as i32;
+        let min_x = origin.x + margin;
+        let max_x = origin.x + area.width as i32 - outer.width as i32 - margin;
+        let step = (2.0 * scale).round().max(1.0) as i32;
+        let (next_x, next_direction) = next_walk_x(position.x, min_x, max_x, direction, step);
+        if next_x != position.x {
+            window
+                .set_position(PhysicalPosition::new(next_x, position.y))
+                .map_err(|e| format!("桌宠走动失败：{e}"))?;
+        }
+        return Ok(next_direction);
+    }
+    Ok(direction)
+}
+
 pub fn restore_on_startup(app: &AppHandle) -> Result<(), String> {
     let prefs = {
         let state = app.state::<AppState>();
@@ -325,5 +369,13 @@ mod tests {
         };
         prefs.size = prefs.size.clamp(MIN_PET_SIZE, MAX_PET_SIZE);
         assert_eq!(prefs.size, MIN_PET_SIZE);
+    }
+
+    #[test]
+    fn pet_walk_reverses_at_monitor_edges() {
+        assert_eq!(next_walk_x(100, 12, 1000, 1, 3), (103, 1));
+        assert_eq!(next_walk_x(100, 12, 1000, -1, 3), (97, -1));
+        assert_eq!(next_walk_x(999, 12, 1000, 1, 3), (1000, -1));
+        assert_eq!(next_walk_x(12, 12, 1000, -1, 3), (12, 1));
     }
 }

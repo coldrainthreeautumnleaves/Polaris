@@ -83,7 +83,9 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
 - **Desktop pet (0.2.0, first self-developed shell)**: Settings → 外观 → 桌面伙伴
   can show/hide a separate always-on-top transparent pet window. The original
   SVG star character can be dragged, clicked to poke (with a speech bubble),
-  hidden from its hover close button, and resized with a slider. Visibility,
+  hidden from its hover close button, resized with a slider, and (0.2.1) walks
+  slowly left/right after a drag ends, reversing at the monitor edges.
+  Visibility,
   size and position are stored in the `settings` table under
   `pet_window_state` and restored on the next launch. This is Polaris-owned
   code and art; no Coopanion source or assets are used.
@@ -151,7 +153,7 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
   downloads and installs with the Windows `passive` mode. The password-protected
   private signing key and its password are stored by the user in the GitHub
   Actions repository secrets `TAURI_SIGNING_PRIVATE_KEY` and
-  `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`; the public v0.2.0 release contains the
+  `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`; the public v0.2.1 release contains the
   installer, its `.sig`, and `latest.json`. Verified end-to-end on 2026-12-20:
   a 0.1.0 install updated through 0.1.1 to 0.1.2 via the real UI; later
   versions were installed from their signed NSIS builds.

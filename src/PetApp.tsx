@@ -44,6 +44,7 @@ export default function PetApp() {
         let disposed = false;
         let unlisten: (() => void) | null = null;
         let saveTimer: number | null = null;
+        let dragEndTimer: number | null = null;
         void (async () => {
             try {
                 unlisten = await getCurrentWindow().onMoved(() => {
@@ -54,6 +55,11 @@ export default function PetApp() {
                     saveTimer = window.setTimeout(() => {
                         void invoke("pet_save_position").catch(() => { });
                     }, 220);
+                    if (dragEndTimer !== null)
+                        window.clearTimeout(dragEndTimer);
+                    dragEndTimer = window.setTimeout(() => {
+                        draggingRef.current = false;
+                    }, 1200);
                 });
             }
             catch {
@@ -65,6 +71,37 @@ export default function PetApp() {
             unlisten?.();
             if (saveTimer !== null)
                 window.clearTimeout(saveTimer);
+            if (dragEndTimer !== null)
+                window.clearTimeout(dragEndTimer);
+        };
+    }, []);
+
+    useEffect(() => {
+        let disposed = false;
+        let direction = 1;
+        let busy = false;
+        const tick = async () => {
+            if (disposed || busy || draggingRef.current || document.visibilityState !== "visible")
+                return;
+            busy = true;
+            try {
+                const nextDirection = await invoke<number>("pet_walk_step", { direction });
+                if (nextDirection !== null && nextDirection !== undefined)
+                    direction = nextDirection;
+            }
+            catch {
+                // Walking is optional; the pet stays usable if the window cannot move.
+            }
+            finally {
+                busy = false;
+            }
+        };
+        const timer = window.setInterval(() => {
+            void tick();
+        }, 80);
+        return () => {
+            disposed = true;
+            window.clearInterval(timer);
         };
     }, []);
 

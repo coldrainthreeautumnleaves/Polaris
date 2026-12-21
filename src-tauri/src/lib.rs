@@ -128,6 +128,7 @@ pub fn run() {
             pet::pet_set_visible,
             pet::pet_set_size,
             pet::pet_save_position,
+            pet::pet_walk_step,
             tasks::list_tasks,
             tasks::create_task,
             tasks::update_task_status,
