@@ -1,6 +1,6 @@
-# 服务商接口兼容说明（0.1.22）
+# 服务商接口兼容说明（0.1.23）
 
-Polaris 现在支持 **OpenAI 兼容、Anthropic Messages、Google Gemini** 三种对话接口，可在“接口类型”下拉框切换；向量接口仍只实现 OpenAI 风格 `/embeddings`。  
+Polaris 现在支持 **OpenAI 兼容、Anthropic Messages、Google Gemini** 三种对话接口，均支持流式文本与工具调用，可在“接口类型”下拉框切换；向量接口仍只实现 OpenAI 风格 `/embeddings`。  
 依据：`src-tauri/src/agent.rs` 的 `call_chat_completion_stream`、`src-tauri/src/embeddings.rs` 的 `call_embeddings`、`src-tauri/src/settings.rs` 的 `ModelConfig` / `test_model_provider`。
 
 ## 对话模型
@@ -33,8 +33,8 @@ Polaris 现在支持 **OpenAI 兼容、Anthropic Messages、Google Gemini** 三�
 - 请求头：`x-api-key` + `anthropic-version: 2023-06-01`
 - 把 system 消息合并为 `system`；其余转成 `messages`；`max_tokens: 4096`、`stream: true`
 - SSE 读取 `content_block_delta` 的 `text_delta` / `thinking_delta`，`message_stop` 结束；也接受普通 JSON `content[]` 回退
+- 工具：OpenAI 工具定义转成 `name` / `description` / `input_schema`；流里累积 `tool_use` 块和 `input_json_delta` 的 `partial_json`，转回统一 tool_calls；历史 assistant `tool_calls` 转 `tool_use` block，`role: tool` 转 `user` 的 `tool_result` block
 - Base URL 示例：`https://api.anthropic.com/v1`
-- **当前限制：只支持文本对话**。不发送 Anthropic 的 `tools` 定义，不解析 `tool_use`；历史里的工具消息会作为普通文本上下文传入。需要 Agent 工具调用请用 OpenAI 兼容接口
 
 ### Google Gemini（`gemini`，原生）
 
@@ -42,8 +42,8 @@ Polaris 现在支持 **OpenAI 兼容、Anthropic Messages、Google Gemini** 三�
 - 请求头：`x-goog-api-key`
 - system 合并为 `systemInstruction`；消息转为 `contents`；`assistant` → `role: model`；也接受完整 `...:streamGenerateContent` 端点
 - SSE 读取 `candidates[].content.parts[]` 的 `text`；`thought: true` 作为思考增量；拒绝/错误显示
+- 工具：`tools` 转 `functionDeclarations`（`parameters` 递归去掉 `additionalProperties` / `$schema` / `title`），设置 `toolConfig.functionCallingConfig.mode = AUTO`；读取 `functionCall.name/args` 并转回统一 tool_calls；历史 assistant `tool_calls` 转 `functionCall` parts，`role: tool` 按 `tool_call_id` 找回函数名并转 `functionResponse` parts
 - Base URL 示例：`https://generativelanguage.googleapis.com/v1beta`
-- **当前限制：只支持文本对话**，不发送 `functionDeclarations` 也不解析 `functionCall`；需要工具调用请用 OpenAI 兼容接口
 
 ## 向量模型
 
@@ -61,7 +61,7 @@ Polaris 现在支持 **OpenAI 兼容、Anthropic Messages、Google Gemini** 三�
 - 推荐写接口根路径，例如 `https://api.example.com/v1` 或 `https://api.example.com`
 - 也兼容已经写成完整端点的配置：结尾是 `/chat/completions` 或 `/embeddings` 时直接使用，**不会重复拼接**成 `.../embeddings/embeddings`（0.1.21 实测发现原向量配置是完整端点，已修复）
 - 保留服务商要求的前缀（不少兼容网关需要 `/v1`）
-- 目前只支持 `http://` / `https://`，且协议固定为 OpenAI 的路径结构
+- 目前只支持 `http://` / `https://`，并按所选接口类型使用对应协议路径（Anthropic `/messages`、Gemini `:streamGenerateContent`）
 
 ## 支持 / 不支持的原生 API
 
@@ -69,8 +69,8 @@ Polaris 现在支持 **OpenAI 兼容、Anthropic Messages、Google Gemini** 三�
 |---|---|
 | OpenAI-style Chat Completions | 支持（流式 + 非流式回退 + 工具调用） |
 | OpenAI-style Embeddings | 支持 |
-| Anthropic Messages `/v1/messages` | 支持原生文本流（不支持工具调用） |
-| Google Gemini `generateContent` | 支持原生文本流（不支持工具调用） |
+| Anthropic Messages `/v1/messages` | 支持原生文本流 + 工具调用 |
+| Google Gemini `generateContent` | 支持原生文本流 + 工具调用 |
 | OpenAI Responses API `/v1/responses` | 不支持 |
 | Azure OpenAI 原生 `api-key` / `api-version` | 不支持；需代理成标准 OpenAI 路径 |
 | 服务商自定义协议、OAuth / SigV4 等鉴权 | 不支持；目前只有 Bearer |

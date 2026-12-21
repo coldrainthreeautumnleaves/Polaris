@@ -2406,10 +2406,68 @@ fn anthropic_event_text(event: &Value, field: &str, kind: &str) -> Option<(Strin
         })
 }
 
+fn anthropic_tools_payload(tools: &Value) -> Vec<Value> {
+    tools
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|tool| {
+            let function = tool.get("function")?;
+            let name = function.get("name")?.as_str()?;
+            Some(json!({
+                "name": name,
+                "description": function.get("description").and_then(Value::as_str).unwrap_or_default(),
+                "input_schema": function
+                    .get("parameters")
+                    .cloned()
+                    .unwrap_or_else(|| json!({"type": "object", "properties": {}}))
+            }))
+        })
+        .collect()
+}
+
+fn gemini_tools_payload(tools: &Value) -> Vec<Value> {
+    tools
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|tool| {
+            let function = tool.get("function")?;
+            let name = function.get("name")?.as_str()?;
+            let parameters = function
+                .get("parameters")
+                .map(sanitize_gemini_schema)
+                .unwrap_or_else(|| json!({"type": "object", "properties": {}}));
+            Some(json!({
+                "name": name,
+                "description": function.get("description").and_then(Value::as_str).unwrap_or_default(),
+                "parameters": parameters
+            }))
+        })
+        .collect()
+}
+
+fn sanitize_gemini_schema(value: &Value) -> Value {
+    match value {
+        Value::Object(object) => Value::Object(
+            object
+                .iter()
+                .filter(|(key, _)| {
+                    !matches!(key.as_str(), "additionalProperties" | "$schema" | "title")
+                })
+                .map(|(key, value)| (key.clone(), sanitize_gemini_schema(value)))
+                .collect(),
+        ),
+        Value::Array(values) => Value::Array(values.iter().map(sanitize_gemini_schema).collect()),
+        _ => value.clone(),
+    }
+}
+
 async fn call_anthropic_chat_stream<F>(
     config: &ModelConfig,
     api_key: &str,
     messages: &[Value],
+    tools: &Value,
     cancel: &AtomicBool,
     paused: &AtomicBool,
     mut on_delta: F,
@@ -2432,25 +2490,76 @@ where
             .get("content")
             .and_then(Value::as_str)
             .unwrap_or_default();
-        if content.is_empty() {
-            continue;
-        }
         match role {
-            "system" => system_parts.push(content.to_string()),
+            "system" => {
+                if !content.is_empty() {
+                    system_parts.push(content.to_string());
+                }
+            }
             "assistant" => {
-                chat_messages.push(json!({"role": "assistant", "content": content}));
+                let mut blocks: Vec<Value> = Vec::new();
+                if !content.is_empty() {
+                    blocks.push(json!({"type": "text", "text": content}));
+                }
+                if let Some(calls) = message.get("tool_calls").and_then(Value::as_array) {
+                    for call in calls {
+                        let Some(function) = call.get("function") else {
+                            continue;
+                        };
+                        let name = function
+                            .get("name")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default();
+                        if name.is_empty() {
+                            continue;
+                        }
+                        let raw_arguments = function
+                            .get("arguments")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default();
+                        let input = serde_json::from_str::<Value>(raw_arguments)
+                            .unwrap_or_else(|_| json!({}));
+                        let input = if input.is_object() {
+                            input
+                        } else {
+                            json!({"value": input})
+                        };
+                        blocks.push(json!({
+                            "type": "tool_use",
+                            "id": call.get("id").and_then(Value::as_str).unwrap_or_default(),
+                            "name": name,
+                            "input": input
+                        }));
+                    }
+                }
+                if !blocks.is_empty() {
+                    chat_messages.push(json!({"role": "assistant", "content": blocks}));
+                }
             }
             "tool" => {
                 let call_id = message
                     .get("tool_call_id")
                     .and_then(Value::as_str)
                     .unwrap_or_default();
-                chat_messages.push(json!({
-                    "role": "user",
-                    "content": format!("Tool result ({call_id}):\n{content}")
-                }));
+                let block = json!({
+                    "type": "tool_result",
+                    "tool_use_id": call_id,
+                    "content": content
+                });
+                if let Some(last) = chat_messages.last_mut()
+                    && last.get("role").and_then(Value::as_str) == Some("user")
+                    && let Some(blocks) = last.get_mut("content").and_then(Value::as_array_mut)
+                {
+                    blocks.push(block);
+                } else {
+                    chat_messages.push(json!({"role": "user", "content": [block]}));
+                }
             }
-            _ => chat_messages.push(json!({"role": "user", "content": content})),
+            _ => {
+                if !content.is_empty() {
+                    chat_messages.push(json!({"role": "user", "content": content}));
+                }
+            }
         }
     }
     let mut body = json!({
@@ -2461,6 +2570,11 @@ where
     });
     if !system_parts.is_empty() {
         body["system"] = json!(system_parts.join("\n\n"));
+    }
+    let anthropic_tools = anthropic_tools_payload(tools);
+    if !anthropic_tools.is_empty() {
+        body["tools"] = Value::Array(anthropic_tools);
+        body["tool_choice"] = json!({"type": "auto"});
     }
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(300))
@@ -2483,6 +2597,7 @@ where
         ));
     }
     let mut outcome = StreamOutcome::default();
+    let mut tool_blocks: BTreeMap<usize, StreamToolCall> = BTreeMap::new();
     let mut buffer: Vec<u8> = Vec::new();
     let mut raw: Vec<u8> = Vec::new();
     let mut done = false;
@@ -2525,15 +2640,49 @@ where
                     {
                         outcome.reasoning_content.push_str(&text);
                         on_delta(&kind, &text);
+                    } else if let Some(delta) = event.get("delta")
+                        && delta.get("type").and_then(Value::as_str) == Some("input_json_delta")
+                        && let Some(index) = event
+                            .get("index")
+                            .and_then(Value::as_u64)
+                            .map(|value| value as usize)
+                        && let Some(call) = tool_blocks.get_mut(&index)
+                        && let Some(partial) = delta.get("partial_json").and_then(Value::as_str)
+                    {
+                        call.arguments.push_str(partial);
                     }
                 }
                 Some("content_block_start") => {
-                    if let Some(block) = event.get("content_block")
-                        && let Some(text) = block.get("text").and_then(Value::as_str)
-                        && !text.is_empty()
-                    {
-                        outcome.content.push_str(text);
-                        on_delta("content_delta", text);
+                    if let Some(block) = event.get("content_block") {
+                        if let Some(text) = block.get("text").and_then(Value::as_str)
+                            && !text.is_empty()
+                        {
+                            outcome.content.push_str(text);
+                            on_delta("content_delta", text);
+                        }
+                        if block.get("type").and_then(Value::as_str) == Some("tool_use")
+                            && let Some(index) = event
+                                .get("index")
+                                .and_then(Value::as_u64)
+                                .map(|value| value as usize)
+                        {
+                            tool_blocks.insert(
+                                index,
+                                StreamToolCall {
+                                    id: block
+                                        .get("id")
+                                        .and_then(Value::as_str)
+                                        .unwrap_or_default()
+                                        .to_string(),
+                                    name: block
+                                        .get("name")
+                                        .and_then(Value::as_str)
+                                        .unwrap_or_default()
+                                        .to_string(),
+                                    arguments: String::new(),
+                                },
+                            );
+                        }
                     }
                 }
                 Some("message_stop") => done = true,
@@ -2550,12 +2699,38 @@ where
             }
         }
     }
+    for call in tool_blocks.into_values() {
+        if call.name.is_empty() {
+            continue;
+        }
+        outcome.tool_calls.push(json!({
+            "id": if call.id.is_empty() { format!("call_{}", Uuid::new_v4().simple()) } else { call.id },
+            "type": "function",
+            "function": {
+                "name": call.name,
+                "arguments": if call.arguments.is_empty() { "{}".to_string() } else { call.arguments }
+            }
+        }));
+    }
     if outcome.content.is_empty()
         && outcome.reasoning_content.is_empty()
+        && outcome.tool_calls.is_empty()
         && let Ok(value) = serde_json::from_slice::<Value>(&raw)
     {
         if let Some(blocks) = value.get("content").and_then(Value::as_array) {
             for block in blocks {
+                if block.get("type").and_then(Value::as_str) == Some("tool_use") {
+                    let arguments = block.get("input").cloned().unwrap_or_else(|| json!({}));
+                    outcome.tool_calls.push(json!({
+                        "id": block.get("id").and_then(Value::as_str).unwrap_or_default(),
+                        "type": "function",
+                        "function": {
+                            "name": block.get("name").and_then(Value::as_str).unwrap_or_default(),
+                            "arguments": arguments.to_string()
+                        }
+                    }));
+                    continue;
+                }
                 let text = block
                     .get("text")
                     .and_then(Value::as_str)
@@ -2576,7 +2751,10 @@ where
             return Err(format!("Anthropic 错误：{error}"));
         }
     }
-    if outcome.content.is_empty() && outcome.reasoning_content.is_empty() {
+    if outcome.content.is_empty()
+        && outcome.reasoning_content.is_empty()
+        && outcome.tool_calls.is_empty()
+    {
         return Err("服务商未返回有效内容".into());
     }
     Ok(outcome)
@@ -2608,22 +2786,53 @@ where
         .and_then(Value::as_array)
     {
         for part in parts {
-            let Some(text) = part.get("text").and_then(Value::as_str) else {
-                continue;
-            };
-            if text.is_empty() {
-                continue;
-            }
-            if part
-                .get("thought")
-                .and_then(Value::as_bool)
-                .unwrap_or(false)
+            if let Some(text) = part.get("text").and_then(Value::as_str)
+                && !text.is_empty()
             {
-                outcome.reasoning_content.push_str(text);
-                on_delta("reasoning_delta", text);
-            } else {
-                outcome.content.push_str(text);
-                on_delta("content_delta", text);
+                if part
+                    .get("thought")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false)
+                {
+                    outcome.reasoning_content.push_str(text);
+                    on_delta("reasoning_delta", text);
+                } else {
+                    outcome.content.push_str(text);
+                    on_delta("content_delta", text);
+                }
+            }
+            if let Some(call) = part.get("functionCall")
+                && let Some(name) = call
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .filter(|name| !name.is_empty())
+            {
+                let arguments = call.get("args").cloned().unwrap_or_else(|| json!({}));
+                let arguments = if arguments.is_object() {
+                    arguments
+                } else {
+                    json!({"value": arguments})
+                };
+                let tool_call = json!({
+                    "id": call
+                        .get("id")
+                        .and_then(Value::as_str)
+                        .filter(|id| !id.is_empty())
+                        .map(str::to_string)
+                        .unwrap_or_else(|| format!("call_{}", Uuid::new_v4().simple())),
+                    "type": "function",
+                    "function": {
+                        "name": name,
+                        "arguments": arguments.to_string()
+                    }
+                });
+                if !outcome
+                    .tool_calls
+                    .iter()
+                    .any(|existing| existing.get("function") == tool_call.get("function"))
+                {
+                    outcome.tool_calls.push(tool_call);
+                }
             }
         }
     }
@@ -2634,6 +2843,7 @@ async fn call_gemini_chat_stream<F>(
     config: &ModelConfig,
     api_key: &str,
     messages: &[Value],
+    tools: &Value,
     cancel: &AtomicBool,
     paused: &AtomicBool,
     mut on_delta: F,
@@ -2647,6 +2857,7 @@ where
     wait_while_paused(cancel, paused).await?;
     let mut system_parts: Vec<String> = Vec::new();
     let mut contents: Vec<Value> = Vec::new();
+    let mut call_names: BTreeMap<String, String> = BTreeMap::new();
     for message in messages {
         let role = message
             .get("role")
@@ -2656,24 +2867,92 @@ where
             .get("content")
             .and_then(Value::as_str)
             .unwrap_or_default();
-        if content.is_empty() {
-            continue;
-        }
         match role {
-            "system" => system_parts.push(content.to_string()),
-            "assistant" => {
-                contents.push(json!({"role": "model", "parts": [{"text": content}]}));
+            "system" => {
+                if !content.is_empty() {
+                    system_parts.push(content.to_string());
+                }
             }
-            "tool" => contents.push(json!({
-                "role": "user",
-                "parts": [{"text": format!("Tool result:\n{content}")}]
-            })),
-            _ => contents.push(json!({"role": "user", "parts": [{"text": content}]})),
+            "assistant" => {
+                let mut parts: Vec<Value> = Vec::new();
+                if !content.is_empty() {
+                    parts.push(json!({"text": content}));
+                }
+                if let Some(calls) = message.get("tool_calls").and_then(Value::as_array) {
+                    for call in calls {
+                        let Some(function) = call.get("function") else {
+                            continue;
+                        };
+                        let name = function
+                            .get("name")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default();
+                        if name.is_empty() {
+                            continue;
+                        }
+                        if let Some(id) = call
+                            .get("id")
+                            .and_then(Value::as_str)
+                            .filter(|id| !id.is_empty())
+                        {
+                            call_names.insert(id.to_string(), name.to_string());
+                        }
+                        let raw_arguments = function
+                            .get("arguments")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default();
+                        let args = serde_json::from_str::<Value>(raw_arguments)
+                            .unwrap_or_else(|_| json!({}));
+                        let args = if args.is_object() {
+                            args
+                        } else {
+                            json!({"value": args})
+                        };
+                        parts.push(json!({"functionCall": {"name": name, "args": args}}));
+                    }
+                }
+                if !parts.is_empty() {
+                    contents.push(json!({"role": "model", "parts": parts}));
+                }
+            }
+            "tool" => {
+                let call_id = message
+                    .get("tool_call_id")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                let name = call_names
+                    .get(call_id)
+                    .cloned()
+                    .unwrap_or_else(|| call_id.to_string());
+                let response = serde_json::from_str::<Value>(content)
+                    .ok()
+                    .filter(|value| value.is_object())
+                    .unwrap_or_else(|| json!({"content": content}));
+                let part = json!({"functionResponse": {"name": name, "response": response}});
+                if let Some(last) = contents.last_mut()
+                    && last.get("role").and_then(Value::as_str) == Some("user")
+                    && let Some(parts) = last.get_mut("parts").and_then(Value::as_array_mut)
+                {
+                    parts.push(part);
+                } else {
+                    contents.push(json!({"role": "user", "parts": [part]}));
+                }
+            }
+            _ => {
+                if !content.is_empty() {
+                    contents.push(json!({"role": "user", "parts": [{"text": content}]}));
+                }
+            }
         }
     }
     let mut body = json!({"contents": contents});
     if !system_parts.is_empty() {
         body["systemInstruction"] = json!({"parts": [{"text": system_parts.join("\n\n")}]});
+    }
+    let declarations = gemini_tools_payload(tools);
+    if !declarations.is_empty() {
+        body["tools"] = json!([{"functionDeclarations": declarations}]);
+        body["toolConfig"] = json!({"functionCallingConfig": {"mode": "AUTO"}});
     }
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(300))
@@ -2722,11 +3001,15 @@ where
     }
     if outcome.content.is_empty()
         && outcome.reasoning_content.is_empty()
+        && outcome.tool_calls.is_empty()
         && let Ok(value) = serde_json::from_slice::<Value>(&raw)
     {
         apply_gemini_event(&value, &mut outcome, &mut on_delta)?;
     }
-    if outcome.content.is_empty() && outcome.reasoning_content.is_empty() {
+    if outcome.content.is_empty()
+        && outcome.reasoning_content.is_empty()
+        && outcome.tool_calls.is_empty()
+    {
         return Err("服务商未返回有效内容".into());
     }
     Ok(outcome)
@@ -2746,12 +3029,16 @@ where
 {
     match config.api_format.as_str() {
         "anthropic" => {
-            return call_anthropic_chat_stream(config, api_key, messages, cancel, paused, on_delta)
-                .await;
+            return call_anthropic_chat_stream(
+                config, api_key, messages, tools, cancel, paused, on_delta,
+            )
+            .await;
         }
         "gemini" => {
-            return call_gemini_chat_stream(config, api_key, messages, cancel, paused, on_delta)
-                .await;
+            return call_gemini_chat_stream(
+                config, api_key, messages, tools, cancel, paused, on_delta,
+            )
+            .await;
         }
         _ => {}
     }
@@ -3970,6 +4257,132 @@ mod tests {
         assert_eq!(view.status, "awaiting_approval");
         assert_eq!(view.pending[0].call_id, "c1");
         assert_eq!(view.pending[0].arguments["command"], "echo hi");
+    }
+
+    fn read_test_request(stream: &mut std::net::TcpStream) -> String {
+        let mut buf = Vec::new();
+        let mut tmp = [0u8; 4096];
+        let mut header_end: Option<usize> = None;
+        let mut content_length = 0usize;
+        loop {
+            let n = stream.read(&mut tmp).unwrap();
+            if n == 0 {
+                break;
+            }
+            buf.extend_from_slice(&tmp[..n]);
+            if header_end.is_none()
+                && let Some(position) = buf.windows(4).position(|window| window == b"\r\n\r\n")
+            {
+                header_end = Some(position + 4);
+                let headers = String::from_utf8_lossy(&buf[..position]).to_lowercase();
+                for line in headers.lines() {
+                    if let Some(value) = line.strip_prefix("content-length:") {
+                        content_length = value.trim().parse().unwrap_or(0);
+                    }
+                }
+            }
+            if let Some(end) = header_end
+                && buf.len() >= end + content_length
+            {
+                break;
+            }
+        }
+        String::from_utf8_lossy(&buf).into_owned()
+    }
+
+    #[test]
+    fn anthropic_stream_parses_tool_use_blocks() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let request = read_test_request(&mut stream);
+            assert!(request.contains("\"tools\""));
+            assert!(request.contains("\"input_schema\""));
+            assert!(request.contains("run_terminal"));
+            assert!(request.to_lowercase().contains("anthropic-version"));
+            let events = [
+                json!({"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu_1","name":"run_terminal"}}),
+                json!({"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\"command\":\"echo "}}),
+                json!({"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"hi\"}"}}),
+                json!({"type":"message_stop"}),
+            ];
+            let body = events
+                .iter()
+                .map(|event| format!("data: {event}\n\n"))
+                .collect::<String>();
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            stream.write_all(response.as_bytes()).unwrap();
+        });
+        let config = ModelConfig {
+            base_url: format!("http://127.0.0.1:{port}/anthropic/v1"),
+            chat_model: "claude-test".into(),
+            embedding_model: String::new(),
+            embedding_base_url: String::new(),
+            reasoning_effort: "high".into(),
+            api_format: "anthropic".into(),
+        };
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let cancel = AtomicBool::new(false);
+        let paused = AtomicBool::new(false);
+        let outcome = runtime
+            .block_on(call_chat_completion_stream(
+                &config,
+                "test-key",
+                &[json!({"role": "user", "content": "hi"})],
+                &tools_json(),
+                &cancel,
+                &paused,
+                |_, _| {},
+            ))
+            .unwrap();
+        server.join().unwrap();
+        assert_eq!(outcome.tool_calls.len(), 1);
+        assert_eq!(outcome.tool_calls[0]["id"], "toolu_1");
+        assert_eq!(outcome.tool_calls[0]["function"]["name"], "run_terminal");
+        let arguments: Value = serde_json::from_str(
+            outcome.tool_calls[0]["function"]["arguments"]
+                .as_str()
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(arguments["command"], "echo hi");
+    }
+
+    #[test]
+    fn gemini_event_accumulates_tool_calls_and_sanitizes_schema() {
+        let declarations = gemini_tools_payload(&tools_json());
+        assert!(!declarations.is_empty());
+        let declarations_json = Value::Array(declarations).to_string();
+        assert!(declarations_json.contains("\"name\":\"run_terminal\""));
+        assert!(!declarations_json.contains("additionalProperties"));
+        let mut outcome = StreamOutcome::default();
+        let mut deltas = Vec::new();
+        let event = json!({"candidates":[{"content":{"parts":[
+            {"text":"先查"},
+            {"functionCall":{"name":"run_terminal","args":{"command":"echo hi"}}}
+        ]}}]});
+        apply_gemini_event(&event, &mut outcome, &mut |kind, text| {
+            deltas.push((kind.to_string(), text.to_string()));
+        })
+        .unwrap();
+        assert_eq!(outcome.content, "先查");
+        assert_eq!(outcome.tool_calls.len(), 1);
+        assert_eq!(outcome.tool_calls[0]["function"]["name"], "run_terminal");
+        let arguments: Value = serde_json::from_str(
+            outcome.tool_calls[0]["function"]["arguments"]
+                .as_str()
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(arguments["command"], "echo hi");
     }
 
     #[test]

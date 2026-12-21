@@ -391,7 +391,7 @@ export const zhCN: Record<string, string> = {
   "ui_386": "OpenAI 兼容 · Chat Completions",
   "ui_387": "Anthropic Messages（原生）",
   "ui_388": "Google Gemini（原生 generateContent）",
-  "ui_389": "原生 Anthropic / Gemini 目前只支持文本对话，不发送工具定义；需要 Agent 工具调用请用 OpenAI 兼容接口。",
+  "ui_389": "原生 Anthropic / Gemini 支持流式文本与工具调用；切换接口后建议先点“测试连接”确认。",
 };
 
 export function t(key: string, params?: Record<string, unknown>): string {

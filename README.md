@@ -144,7 +144,7 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
   downloads and installs with the Windows `passive` mode. The password-protected
   private signing key and its password are stored by the user in the GitHub
   Actions repository secrets `TAURI_SIGNING_PRIVATE_KEY` and
-  `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`; the public v0.1.22 release contains the
+  `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`; the public v0.1.23 release contains the
   installer, its `.sig`, and `latest.json`. Verified end-to-end on 2026-12-20:
   a 0.1.0 install updated through 0.1.1 to 0.1.2 via the real UI; later
   versions were installed from their signed NSIS builds.
@@ -239,8 +239,8 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
   saved key, reasoning effort) against the real chat streaming or embedding
   endpoint without saving it. A chat “接口类型” selector switches between
   OpenAI-compatible Chat Completions, native Anthropic Messages and native
-  Google Gemini streaming; the latter two are text-only for now (no tool
-  declarations). See `docs/provider-compatibility.md` for request/SSE details
+  Google Gemini streaming, all with text and tool calls. See
+  `docs/provider-compatibility.md` for request/SSE details
   and unsupported APIs. The tab also holds
   the vector index panel, plus tabs for 数据与审计, 记忆,
   知识库, 终端 and 能力. Closing supports the close button, backdrop click, and
