@@ -171,6 +171,46 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
     let cancelFlag = false;
     let pauseFlag = false;
     let terminalCancelled = false;
+    window.__speechTranscript = "这是语音测试";
+    window.__spoken = [];
+    class MockSpeechRecognition {
+      constructor() {
+        this.lang = "";
+        this.continuous = false;
+        this.interimResults = false;
+        this.onresult = null;
+        this.onerror = null;
+        this.onend = null;
+      }
+      start() {
+        window.__speechStarted = Number(window.__speechStarted ?? 0) + 1;
+        setTimeout(() => {
+          this.onresult?.({
+            resultIndex: 0,
+            results: [{ isFinal: true, 0: { transcript: window.__speechTranscript } }],
+          });
+          this.onend?.();
+        }, 20);
+      }
+      stop() { this.onend?.(); }
+      abort() { this.onend?.(); }
+    }
+    window.SpeechRecognition = MockSpeechRecognition;
+    window.webkitSpeechRecognition = MockSpeechRecognition;
+    if (!window.speechSynthesis) {
+      Object.defineProperty(window, "speechSynthesis", { value: { speak() { }, cancel() { } }, configurable: true });
+    }
+    if (typeof window.SpeechSynthesisUtterance === "undefined") {
+      window.SpeechSynthesisUtterance = class {
+        constructor(text) { this.text = text; this.lang = ""; }
+      };
+    }
+    if (window.speechSynthesis) {
+      window.speechSynthesis.speak = (utterance) => {
+        window.__spoken.push(utterance.text);
+      };
+      window.speechSynthesis.cancel = () => { };
+    }
     window.__TAURI_INTERNALS__ = {
       metadata: { currentWindow: { label: "main" } },
       transformCallback: (callback) => {
@@ -1642,6 +1682,40 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
   await page.locator(".pet-hide").click({ force: true });
   await page.waitForTimeout(100);
   console.log("pet-hide:", "visibleAfter:", await page.evaluate(() => window.__petVisible), "errors:", errors);
+  await browser.close();
+}
+
+// 27) Voice input fills the composer; reading the latest assistant reply uses speechSynthesis.
+{
+  const nowIso = new Date().toISOString();
+  const taskId = "33333333-3333-4333-8333-333333333333";
+  const voiceView = {
+    taskId,
+    status: "completed",
+    messages: [
+      { id: 501, role: "user", content: "你好", reasoningContent: "", toolCalls: [], toolCallId: null, name: null, createdAt: nowIso },
+      { id: 502, role: "assistant", content: "你好，这是朗读测试。", reasoningContent: "", toolCalls: [], toolCallId: null, name: null, createdAt: nowIso },
+    ],
+    pending: [],
+    memoryReferences: [],
+    knowledgeReferences: [],
+  };
+  const voiceMocks = makeMocks({
+    list_tasks: [{ id: taskId, title: "语音测试", status: "completed", workingDir: null, createdAt: nowIso, updatedAt: nowIso }],
+    agent_get_state: voiceView,
+  });
+  const { browser, page, errors } = await open(voiceMocks);
+  await page.waitForTimeout(350);
+  await page.getByRole("button", { name: "语音输入" }).click();
+  await page.waitForTimeout(150);
+  const voiceDraft = await page.locator(".composer textarea").inputValue();
+  const speechStarted = await page.evaluate(() => window.__speechStarted ?? 0);
+  console.log("voice-input:", "draft:", voiceDraft, "started:", speechStarted, "filled:", voiceDraft === "这是语音测试", "errors:", errors);
+  await page.getByRole("button", { name: "朗读回复" }).click();
+  await page.waitForTimeout(100);
+  const spoken = await page.evaluate(() => window.__spoken ?? []);
+  console.log("voice-speak:", "spoken:", JSON.stringify(spoken), "ok:", spoken.includes("你好，这是朗读测试。"), "errors:", errors);
+  await page.screenshot({ path: path.join(outDir, "ui-32-voice-input.png") });
   await browser.close();
 }
 

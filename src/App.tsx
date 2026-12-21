@@ -5,7 +5,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { check as checkForUpdate } from "@tauri-apps/plugin-updater";
-import { BookOpen, BrainCircuit, Check, Copy, Database, Download, HardDriveDownload, Minus, Palette, Pause, Play, Plus, RefreshCw, RotateCcw, Save, Send, Server, Settings, Shapes, Sparkles, Square, SquareTerminal, Trash2, Upload, X, } from "lucide-react";
+import { BookOpen, BrainCircuit, Check, Copy, Database, Download, HardDriveDownload, Mic, Minus, Palette, Pause, Play, Plus, RefreshCw, RotateCcw, Save, Send, Server, Settings, Shapes, Sparkles, Square, SquareTerminal, Trash2, Upload, Volume2, VolumeX, X, } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { Terminal as XTerm } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
@@ -281,6 +281,33 @@ type AgentView = {
     memoryReferences: Memory[];
     knowledgeReferences: KnowledgeHit[];
 };
+type SpeechRecognitionResultLike = {
+    isFinal: boolean;
+    0: { transcript: string };
+};
+type SpeechRecognitionEventLike = {
+    resultIndex: number;
+    results: ArrayLike<SpeechRecognitionResultLike>;
+};
+type SpeechRecognitionLike = {
+    lang: string;
+    continuous: boolean;
+    interimResults: boolean;
+    onresult: ((event: SpeechRecognitionEventLike) => void) | null;
+    onerror: ((event: { error: string }) => void) | null;
+    onend: (() => void) | null;
+    start: () => void;
+    stop: () => void;
+    abort: () => void;
+};
+type SpeechRecognitionCtor = new () => SpeechRecognitionLike;
+function getSpeechRecognitionCtor(): SpeechRecognitionCtor | null {
+    const scope = window as unknown as {
+        SpeechRecognition?: SpeechRecognitionCtor;
+        webkitSpeechRecognition?: SpeechRecognitionCtor;
+    };
+    return scope.SpeechRecognition ?? scope.webkitSpeechRecognition ?? null;
+}
 type TaskSummary = {
     id: string;
     title: string;
@@ -385,12 +412,33 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch, }: {
     const composerRef = useRef<HTMLTextAreaElement | null>(null);
     const enterHoldTimerRef = useRef<number | null>(null);
     const enterHeldRef = useRef(false);
+    const [voiceListening, setVoiceListening] = useState(false);
+    const [voiceError, setVoiceError] = useState<string | null>(null);
+    const [voiceInputSupported, setVoiceInputSupported] = useState(false);
+    const [voiceOutputSupported, setVoiceOutputSupported] = useState(false);
+    const [speaking, setSpeaking] = useState(false);
+    const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
+    const voiceBaseRef = useRef("");
     const deleteDialogRef = useRef<HTMLDivElement | null>(null);
     const deleteCancelRef = useRef<HTMLButtonElement | null>(null);
     useEffect(() => {
         if (live === null)
             setPaused(false);
     }, [live]);
+    useEffect(() => {
+        setVoiceInputSupported(getSpeechRecognitionCtor() !== null);
+        setVoiceOutputSupported(typeof window !== "undefined" && "speechSynthesis" in window);
+        return () => {
+            recognitionRef.current?.abort();
+            if (typeof window !== "undefined" && "speechSynthesis" in window)
+                window.speechSynthesis.cancel();
+        };
+    }, []);
+    useEffect(() => {
+        if (typeof window !== "undefined" && "speechSynthesis" in window)
+            window.speechSynthesis.cancel();
+        setSpeaking(false);
+    }, [view?.taskId]);
     useEffect(() => {
         let alive = true;
         let unlisten: (() => void) | undefined;
@@ -627,6 +675,11 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch, }: {
         const text = draft.trim();
         if (!text || sending || pendingCount > 0)
             return;
+        if (voiceListening) {
+            recognitionRef.current?.abort();
+            recognitionRef.current = null;
+            setVoiceListening(false);
+        }
         const creatingTask = !view?.taskId;
         if (creatingTask) {
             const firstLine = text.split(/\r?\n/, 1)[0]?.trim() || t("ui_032");
@@ -793,9 +846,76 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch, }: {
         }
         enterHeldRef.current = false;
     };
+    const toggleVoiceInput = () => {
+        if (voiceListening) {
+            recognitionRef.current?.stop();
+            return;
+        }
+        const Recognition = getSpeechRecognitionCtor();
+        if (!Recognition) {
+            setVoiceError(t("ui_410"));
+            return;
+        }
+        try {
+            const recognition = new Recognition();
+            recognition.lang = "zh-CN";
+            recognition.continuous = false;
+            recognition.interimResults = true;
+            const base = draft;
+            voiceBaseRef.current = base.length > 0 && !/\s$/.test(base) ? `${base} ` : base;
+            recognition.onresult = (event) => {
+                let transcript = "";
+                for (let index = 0; index < event.results.length; index += 1)
+                    transcript += event.results[index][0]?.transcript ?? "";
+                setDraft(voiceBaseRef.current + transcript);
+            };
+            recognition.onerror = (event) => {
+                if (event.error !== "aborted")
+                    setVoiceError(t("ui_411", { p0: event.error }));
+                setVoiceListening(false);
+                recognitionRef.current = null;
+            };
+            recognition.onend = () => {
+                setVoiceListening(false);
+                recognitionRef.current = null;
+            };
+            recognitionRef.current = recognition;
+            setVoiceError(null);
+            setVoiceListening(true);
+            recognition.start();
+        }
+        catch (err) {
+            setVoiceListening(false);
+            recognitionRef.current = null;
+            setVoiceError(t("ui_411", { p0: errorText(err) }));
+        }
+    };
+    const speakLatestReply = () => {
+        if (typeof window === "undefined" || !("speechSynthesis" in window))
+            return;
+        const synthesis = window.speechSynthesis;
+        if (speaking) {
+            synthesis.cancel();
+            setSpeaking(false);
+            return;
+        }
+        const message = [...(view?.messages ?? [])].reverse()
+            .find((item) => item.role === "assistant" && item.content.trim().length > 0);
+        if (!message)
+            return;
+        synthesis.cancel();
+        const utterance = new SpeechSynthesisUtterance(message.content);
+        utterance.lang = "zh-CN";
+        utterance.onend = () => setSpeaking(false);
+        utterance.onerror = () => setSpeaking(false);
+        setSpeaking(true);
+        synthesis.speak(utterance);
+    };
     const activeTask = view ? tasks.find((task) => task.id === view.taskId) : undefined;
     const sessionActionsLocked = sending || deciding !== null || cancelling || live !== null;
     const messages = view?.messages ?? [];
+    const latestAssistant = [...messages].reverse()
+        .find((message) => message.role === "assistant" && message.content.trim().length > 0);
     const hasConversation = messages.length > 0 || pendingCount > 0 || live !== null || pendingUserText !== null;
     const activeRunTaskId = live?.taskId ?? view?.taskId ?? null;
     const decidingTerminal = deciding !== null &&
@@ -1039,6 +1159,7 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch, }: {
           </div>
 
           {error ? <div className="chat-error"><Notice tone="error">{error}</Notice></div> : null}
+          {voiceError ? <div className="chat-error"><Notice tone="error">{voiceError}</Notice></div> : null}
           {pendingCount > 0 ? (<div className="chat-pending-note">{t("ui_082")}{pendingCount}{t("ui_083")}</div>) : null}
           <form className="composer" onSubmit={submit}>
             <textarea value={draft} aria-label={t("ui_084")} disabled={pendingCount > 0} ref={composerRef} onChange={(event) => setDraft(event.target.value)} onKeyDown={handleComposerKeyDown} onKeyUp={handleComposerKeyUp} onBlur={handleComposerBlur} placeholder={modelReady === false
@@ -1047,6 +1168,14 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch, }: {
             <div className="composer-row">
               <span className="small muted">{t("ui_088")}</span>
               <div className="composer-actions">
+                <button className={`button button-small composer-voice${voiceListening ? " is-listening" : ""}`} type="button" disabled={!voiceInputSupported || sending || pendingCount > 0 || deciding !== null} aria-label={voiceListening ? t("ui_413") : t("ui_412")} aria-pressed={voiceListening} onClick={toggleVoiceInput}>
+                  {voiceListening ? <Square size={11}/> : <Mic size={14}/>}
+                  {voiceListening ? t("ui_414") : t("ui_412")}
+                </button>
+                <button className="button button-small composer-speak" type="button" disabled={!latestAssistant || !voiceOutputSupported || sending} aria-label={speaking ? t("ui_416") : t("ui_415")} aria-pressed={speaking} onClick={speakLatestReply} title={latestAssistant ? (speaking ? t("ui_416") : t("ui_415")) : t("ui_418")}>
+                  {speaking ? <VolumeX size={14}/> : <Volume2 size={14}/>}
+                  {speaking ? t("ui_416") : t("ui_415")}
+                </button>
                 {live !== null ? (<button className="button button-small composer-pause" type="button" disabled={pausing || cancelling || !activeRunTaskId} onClick={() => void togglePause()}>
                     {paused ? <Play size={13}/> : <Pause size={13}/>}
                     {pausing ? t("ui_089") : paused ? t("ui_090") : t("ui_091")}

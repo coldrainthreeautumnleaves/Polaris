@@ -1486,3 +1486,14 @@ select:focus-visible {
 .pet-click-through-toggle input {
   accent-color: var(--accent, #4568d8);
 }
+
+.chat-panel .composer-actions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.chat-panel .composer-actions .composer-voice.is-listening {
+  color: #a5342b;
+  background: #fff2f0;
+  border-color: #f0c6c0;
+}
