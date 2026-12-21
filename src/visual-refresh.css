@@ -1473,3 +1473,16 @@ select:focus-visible {
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
+
+.pet-click-through-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.pet-click-through-toggle input {
+  accent-color: var(--accent, #4568d8);
+}

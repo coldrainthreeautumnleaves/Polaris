@@ -23,6 +23,8 @@ pub struct PetWindowPrefs {
     pub x: Option<i32>,
     #[serde(default)]
     pub y: Option<i32>,
+    #[serde(default)]
+    pub click_through: bool,
 }
 
 fn default_pet_size() -> u32 {
@@ -36,6 +38,7 @@ impl Default for PetWindowPrefs {
             visible: false,
             x: None,
             y: None,
+            click_through: false,
         }
     }
 }
@@ -45,6 +48,7 @@ impl Default for PetWindowPrefs {
 pub struct PetWindowState {
     pub visible: bool,
     pub size: u32,
+    pub click_through: bool,
 }
 
 fn read_prefs(conn: &Connection) -> Result<PetWindowPrefs, String> {
@@ -124,6 +128,33 @@ fn clamp_pet_position(
     position
 }
 
+fn contains_point(origin_x: i32, origin_y: i32, width: i32, height: i32, x: i32, y: i32) -> bool {
+    x >= origin_x && x < origin_x + width && y >= origin_y && y < origin_y + height
+}
+
+fn monitor_for_position(
+    app: &AppHandle,
+    position: PhysicalPosition<i32>,
+) -> Option<tauri::Monitor> {
+    if let Ok(monitors) = app.available_monitors() {
+        for monitor in monitors {
+            let origin = monitor.position();
+            let area = monitor.size();
+            if contains_point(
+                origin.x,
+                origin.y,
+                area.width as i32,
+                area.height as i32,
+                position.x,
+                position.y,
+            ) {
+                return Some(monitor);
+            }
+        }
+    }
+    app.primary_monitor().ok().flatten()
+}
+
 fn ensure_pet_window(app: &AppHandle, prefs: &PetWindowPrefs) -> Result<WebviewWindow, String> {
     if let Some(window) = app.get_webview_window(PET_WINDOW_LABEL) {
         return Ok(window);
@@ -147,13 +178,16 @@ fn ensure_pet_window(app: &AppHandle, prefs: &PetWindowPrefs) -> Result<WebviewW
         (Some(x), Some(y)) => PhysicalPosition::new(x, y),
         _ => default_pet_position(app, prefs.size),
     };
-    if let Ok(Some(monitor)) = app.primary_monitor() {
+    if let Some(monitor) = monitor_for_position(app, position) {
         let pixel_size = (prefs.size as f64 * monitor.scale_factor()).round() as i32;
         position = clamp_pet_position(&monitor, pixel_size, pixel_size, position);
     }
     window
         .set_position(position)
         .map_err(|e| format!("设置桌宠位置失败：{e}"))?;
+    window
+        .set_ignore_cursor_events(prefs.click_through)
+        .map_err(|e| format!("设置桌宠鼠标穿透失败：{e}"))?;
     Ok(window)
 }
 
@@ -165,6 +199,7 @@ fn current_state(app: &AppHandle, prefs: &PetWindowPrefs) -> PetWindowState {
     PetWindowState {
         visible,
         size: prefs.size,
+        click_through: prefs.click_through,
     }
 }
 
@@ -294,6 +329,29 @@ pub async fn pet_save_position(app: AppHandle, state: State<'_, AppState>) -> Re
     Ok(())
 }
 
+#[tauri::command]
+pub async fn pet_set_click_through(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    enabled: bool,
+) -> Result<PetWindowState, String> {
+    let mut prefs = {
+        let conn = lock_db(&state)?;
+        read_prefs(&conn)?
+    };
+    if let Some(window) = app.get_webview_window(PET_WINDOW_LABEL) {
+        window
+            .set_ignore_cursor_events(enabled)
+            .map_err(|e| format!("设置桌宠鼠标穿透失败：{e}"))?;
+    }
+    prefs.click_through = enabled;
+    {
+        let conn = lock_db(&state)?;
+        write_prefs(&conn, &prefs)?;
+    }
+    Ok(current_state(&app, &prefs))
+}
+
 fn next_walk_x(x: i32, min_x: i32, max_x: i32, direction: i32, step: i32) -> (i32, i32) {
     let direction = if direction < 0 { -1 } else { 1 };
     let mut next_x = x + direction * step;
@@ -377,5 +435,13 @@ mod tests {
         assert_eq!(next_walk_x(100, 12, 1000, -1, 3), (97, -1));
         assert_eq!(next_walk_x(999, 12, 1000, 1, 3), (1000, -1));
         assert_eq!(next_walk_x(12, 12, 1000, -1, 3), (12, 1));
+    }
+
+    #[test]
+    fn monitor_point_matching_supports_left_side_monitors() {
+        assert!(contains_point(-1920, 0, 1920, 1080, -100, 50));
+        assert!(contains_point(0, 0, 2560, 1600, 2559, 1599));
+        assert!(!contains_point(0, 0, 2560, 1600, 2560, 1599));
+        assert!(!contains_point(0, 0, 2560, 1600, 100, -1));
     }
 }

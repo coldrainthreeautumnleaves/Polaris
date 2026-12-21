@@ -14,7 +14,7 @@ import "./App.css";
 import "./visual-refresh.css";
 type SettingsTab = "provider" | "data" | "memory" | "knowledge" | "terminal" | "capabilities" | "appearance";
 type ThemeId = "navy" | "mist" | "clay" | "ink" | "violet";
-type PetWindowState = { visible: boolean; size: number };
+type PetWindowState = { visible: boolean; size: number; clickThrough: boolean };
 type ThemePreset = {
     id: ThemeId;
     name: string;
@@ -3129,6 +3129,21 @@ function AppearancePage({ theme, onThemeChange, }: {
             }).catch((err) => setPetError(errorText(err)));
         }, 160);
     };
+    const setPetClickThrough = async (enabled: boolean) => {
+        if (!petState || petBusy)
+            return;
+        setPetBusy(true);
+        setPetError(null);
+        try {
+            setPetState(await invoke<PetWindowState>("pet_set_click_through", { enabled }));
+        }
+        catch (err) {
+            setPetError(errorText(err));
+        }
+        finally {
+            setPetBusy(false);
+        }
+    };
     return (<div className="page-stack appearance-page">
       <section className="panel">
         <div className="panel-header">
@@ -3183,6 +3198,11 @@ function AppearancePage({ theme, onThemeChange, }: {
           </label>
         </div>
         <p className="small muted">{t("ui_396")}</p>
+        <label className="pet-click-through-toggle">
+          <input type="checkbox" checked={Boolean(petState?.clickThrough)} disabled={!petState || petBusy} onChange={(event) => void setPetClickThrough(event.target.checked)}/>
+          <span>{t("ui_408")}</span>
+        </label>
+        <p className="small muted">{t("ui_409")}</p>
         {petError ? (<Notice tone="error">{t("ui_402", { p0: petError })}</Notice>) : null}
       </section>
       <section className="panel">

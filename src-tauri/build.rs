@@ -40,6 +40,7 @@ const APP_COMMANDS: &[&str] = &[
     "pet_set_size",
     "pet_save_position",
     "pet_walk_step",
+    "pet_set_click_through",
     "list_tasks",
     "create_task",
     "update_task_status",

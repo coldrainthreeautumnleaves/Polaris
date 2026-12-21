@@ -405,6 +405,8 @@ export const zhCN: Record<string, string> = {
   "ui_405": "桌面伙伴",
   "ui_406": "在屏幕右下角放一只自己的桌面伙伴，可以拖动、点击互动、调整大小。",
   "ui_407": "显示桌宠",
+  "ui_408": "鼠标穿透（点击穿过桌宠）",
+  "ui_409": "开启后桌宠不再响应点击、拖动和隐藏按钮，需要回到这里关闭鼠标穿透。",
 };
 
 export function t(key: string, params?: Record<string, unknown>): string {

@@ -192,15 +192,19 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
           return null;
         }
         if (cmd === "pet_get_state") {
-          return { visible: Boolean(window.__petVisible), size: Number(window.__petSize ?? 176) };
+          return { visible: Boolean(window.__petVisible), size: Number(window.__petSize ?? 176), clickThrough: Boolean(window.__petClickThrough) };
         }
         if (cmd === "pet_set_visible") {
           window.__petVisible = Boolean(args.visible);
-          return { visible: window.__petVisible, size: Number(window.__petSize ?? 176) };
+          return { visible: window.__petVisible, size: Number(window.__petSize ?? 176), clickThrough: Boolean(window.__petClickThrough) };
         }
         if (cmd === "pet_set_size") {
           window.__petSize = Number(args.size);
-          return { visible: Boolean(window.__petVisible), size: window.__petSize };
+          return { visible: Boolean(window.__petVisible), size: window.__petSize, clickThrough: Boolean(window.__petClickThrough) };
+        }
+        if (cmd === "pet_set_click_through") {
+          window.__petClickThrough = Boolean(args.enabled);
+          return { visible: Boolean(window.__petVisible), size: Number(window.__petSize ?? 176), clickThrough: window.__petClickThrough };
         }
         if (cmd === "pet_save_position") {
           return null;
@@ -1600,6 +1604,11 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
   });
   await page.waitForTimeout(350);
   const petSizeAfter = await page.evaluate(() => window.__petSize);
+  const clickThroughToggle = petPanel.locator(".pet-click-through-toggle input");
+  await clickThroughToggle.check();
+  await page.waitForTimeout(120);
+  const clickThroughOn = await page.evaluate(() => Boolean(window.__petClickThrough));
+  const clickThroughChecked = await clickThroughToggle.isChecked();
   console.log(
     "pet-settings:",
     "shown:",
@@ -1608,6 +1617,8 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
     hideButtonShown,
     "size:",
     petSizeAfter,
+    "clickThrough:",
+    clickThroughOn && clickThroughChecked,
     "errors:",
     errors,
   );
