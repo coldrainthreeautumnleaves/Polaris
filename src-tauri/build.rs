@@ -24,6 +24,8 @@ const APP_COMMANDS: &[&str] = &[
     "update_memory",
     "delete_memory",
     "export_memories",
+    "get_partner_profile",
+    "save_partner_profile",
     "search_memories",
     "list_documents",
     "add_document",

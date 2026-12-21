@@ -40,6 +40,8 @@
     "allow-update-memory",
     "allow-delete-memory",
     "allow-export-memories",
+    "allow-get-partner-profile",
+    "allow-save-partner-profile",
     "allow-search-memories",
     "allow-list-documents",
     "allow-add-document",

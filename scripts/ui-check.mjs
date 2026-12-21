@@ -518,6 +518,14 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
               : "连接成功：模型返回了 2 个字符",
           };
         }
+        if (cmd === "get_partner_profile") {
+          if (window.__partnerProfile === undefined) window.__partnerProfile = String(mockData.partner_profile ?? "");
+          return window.__partnerProfile;
+        }
+        if (cmd === "save_partner_profile") {
+          window.__partnerProfile = String(args.content ?? "");
+          return window.__partnerProfile;
+        }
         if (cmd === "list_tasks" && Array.isArray(mockData.list_tasks) && mockData.list_tasks.length === 0 && mockData.agent_get_state) {
           return [];
         }
@@ -1728,6 +1736,54 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
   const autoSpoken = await page.evaluate(() => window.__spoken.slice(-1)[0] ?? "");
   console.log("voice-autospeak:", "ok:", autoSpoken.length > 0 && autoSpoken !== "你好，这是朗读测试。", "errors:", errors);
   await page.screenshot({ path: path.join(outDir, "ui-32-voice-input.png") });
+  await browser.close();
+}
+
+// 28) PARTNER.md can be viewed, edited, saved, imported, and exported unchanged.
+{
+  const initialPartner = "# 初始人设\n称呼：小极星\n";
+  const importedPartner = "# 伙伴人设\n- 称呼：远航者\n- 风格：简洁、保留空行。\n\n";
+  const { browser, page, errors } = await open(makeMocks({ partner_profile: initialPartner }));
+  await page.waitForTimeout(300);
+  await page.locator(".sidebar-settings-button").click();
+  await page.waitForTimeout(150);
+  await page.locator(".settings-tab").filter({ hasText: "记忆" }).click();
+  await page.waitForTimeout(250);
+  const partnerPanel = page.locator(".partner-panel");
+  await partnerPanel.waitFor();
+  const editor = partnerPanel.locator(".partner-editor");
+  const partnerLoaded = (await editor.inputValue()) === initialPartner;
+  await editor.fill("# 新人设\n称呼：远航者\n");
+  await partnerPanel.getByRole("button", { name: "保存人设" }).click();
+  await page.waitForTimeout(150);
+  const savedPartner = await page.evaluate(() => window.__partnerProfile ?? "");
+  const saved = savedPartner === "# 新人设\n称呼：远航者\n";
+  const noticeText = await partnerPanel.innerText();
+  await partnerPanel.locator('input[type="file"]').setInputFiles({
+    name: "PARTNER.md",
+    mimeType: "text/markdown",
+    buffer: Buffer.from(importedPartner, "utf8"),
+  });
+  await page.waitForTimeout(120);
+  const importedDraft = await editor.inputValue();
+  await partnerPanel.getByRole("button", { name: "保存人设" }).click();
+  await page.waitForTimeout(120);
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    partnerPanel.getByRole("button", { name: "导出 PARTNER.md" }).click(),
+  ]);
+  const exported = await fs.readFile(await download.path(), "utf8");
+  console.log(
+    "partner-profile:",
+    "loaded:", partnerLoaded,
+    "saved:", saved,
+    "imported:", importedDraft === importedPartner && (await page.evaluate(() => window.__partnerProfile)) === importedPartner,
+    "exportRoundtrip:", exported === importedPartner,
+    "downloadName:", download.suggestedFilename(),
+    "contextNote:", noticeText.includes("会送进模型"),
+    "errors:", errors,
+  );
+  await page.screenshot({ path: path.join(outDir, "ui-33-partner-profile.png") });
   await browser.close();
 }
 

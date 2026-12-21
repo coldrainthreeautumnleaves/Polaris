@@ -6,6 +6,7 @@ mod db;
 mod embeddings;
 mod knowledge;
 mod memory;
+mod partner;
 mod pet;
 mod settings;
 mod tasks;
@@ -118,6 +119,8 @@ pub fn run() {
             memory::update_memory,
             memory::delete_memory,
             memory::export_memories,
+            partner::get_partner_profile,
+            partner::save_partner_profile,
             embeddings::search_memories,
             knowledge::list_documents,
             knowledge::add_document,

@@ -1497,3 +1497,38 @@ select:focus-visible {
   background: #fff2f0;
   border-color: #f0c6c0;
 }
+
+.partner-panel .partner-editor {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 190px;
+  margin-top: 12px;
+  padding: 12px 14px;
+  border: 1px solid #dce1eb;
+  border-radius: 12px;
+  background: #fff;
+  color: inherit;
+  font: inherit;
+  line-height: 1.55;
+  resize: vertical;
+}
+
+.partner-panel .partner-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 10px 0;
+}
+
+.partner-panel .partner-context-note {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border: 1px solid #e1e5ef;
+  border-radius: 12px;
+  background: #f7f8fc;
+}
+
+.partner-panel .partner-context-note p {
+  margin: 4px 0 0;
+}

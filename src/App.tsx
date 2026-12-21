@@ -1301,6 +1301,13 @@ function MemoryPage({ refreshOverview }: {
     const [editingId, setEditingId] = useState<string | null>(null);
     const [editContent, setEditContent] = useState("");
     const [exportNotice, setExportNotice] = useState<string | null>(null);
+    const [partner, setPartner] = useState("");
+    const [partnerDraft, setPartnerDraft] = useState("");
+    const [partnerLoading, setPartnerLoading] = useState(true);
+    const [partnerBusy, setPartnerBusy] = useState(false);
+    const [partnerNotice, setPartnerNotice] = useState<string | null>(null);
+    const [partnerError, setPartnerError] = useState<string | null>(null);
+    const partnerFileRef = useRef<HTMLInputElement | null>(null);
     const load = useCallback(async (q = "") => {
         setLoading(true);
         setError(null);
@@ -1320,6 +1327,24 @@ function MemoryPage({ refreshOverview }: {
     useEffect(() => {
         void load();
     }, [load]);
+    useEffect(() => {
+        let alive = true;
+        void invoke<string>("get_partner_profile").then((value) => {
+            if (!alive)
+                return;
+            setPartner(value ?? "");
+            setPartnerDraft(value ?? "");
+            setPartnerLoading(false);
+        }).catch((err) => {
+            if (alive) {
+                setPartnerError(errorText(err));
+                setPartnerLoading(false);
+            }
+        });
+        return () => {
+            alive = false;
+        };
+    }, []);
     const add = async (event: FormEvent) => {
         event.preventDefault();
         if (!content.trim() || busy)
@@ -1386,7 +1411,117 @@ function MemoryPage({ refreshOverview }: {
             setError(errorText(err));
         }
     };
+    const savePartner = async () => {
+        if (partnerBusy || partnerDraft === partner)
+            return;
+        setPartnerBusy(true);
+        setPartnerError(null);
+        setPartnerNotice(null);
+        try {
+            const saved = await invoke<string>("save_partner_profile", { content: partnerDraft });
+            setPartner(saved);
+            setPartnerDraft(saved);
+            setPartnerNotice(t("ui_428"));
+        }
+        catch (err) {
+            setPartnerError(errorText(err));
+        }
+        finally {
+            setPartnerBusy(false);
+        }
+    };
+    const importPartnerFile = async (event: ChangeEvent<HTMLInputElement>) => {
+        const file = event.target.files?.[0];
+        if (!file)
+            return;
+        setPartnerError(null);
+        try {
+            setPartnerDraft(await file.text());
+            setPartnerNotice(t("ui_439"));
+        }
+        catch (err) {
+            setPartnerError(t("ui_438", { p0: errorText(err) }));
+        }
+        finally {
+            event.target.value = "";
+        }
+    };
+    const exportPartner = () => {
+        setPartnerError(null);
+        try {
+            const url = URL.createObjectURL(new Blob([partnerDraft], { type: "text/markdown;charset=utf-8" }));
+            const anchor = document.createElement("a");
+            anchor.href = url;
+            anchor.download = "PARTNER.md";
+            anchor.click();
+            URL.revokeObjectURL(url);
+            setPartnerNotice(t("ui_433"));
+        }
+        catch (err) {
+            setPartnerError(errorText(err));
+        }
+    };
+    const copyPartner = async () => {
+        setPartnerError(null);
+        try {
+            if (navigator.clipboard?.writeText) {
+                await navigator.clipboard.writeText(partnerDraft);
+            }
+            else {
+                const scratch = document.createElement("textarea");
+                scratch.value = partnerDraft;
+                scratch.style.position = "fixed";
+                scratch.style.opacity = "0";
+                document.body.appendChild(scratch);
+                scratch.select();
+                const copied = document.execCommand("copy");
+                scratch.remove();
+                if (!copied)
+                    throw new Error("clipboard unavailable");
+            }
+            setPartnerNotice(t("ui_432"));
+        }
+        catch (err) {
+            setPartnerError(errorText(err));
+        }
+    };
     return (<div className="page-stack">
+      <section className="panel partner-panel">
+        <div className="panel-header">
+          <div>
+            <span className="eyebrow">PARTNER.MD</span>
+            <h2>{t("ui_425")}</h2>
+            <p className="muted">{t("ui_426")}</p>
+          </div>
+          <Tag tone="accent">PARTNER.md</Tag>
+        </div>
+        <textarea className="partner-editor" rows={10} value={partnerDraft} disabled={partnerLoading} aria-label={t("ui_425")} placeholder={t("ui_426")} onChange={(event) => {
+            setPartnerDraft(event.target.value);
+            setPartnerNotice(null);
+        }}/>
+        <div className="partner-actions">
+          <button className="button button-primary" type="button" disabled={partnerBusy || partnerLoading || partnerDraft === partner} onClick={() => void savePartner()}>
+            <Save size={14}/>{t("ui_427")}
+          </button>
+          <button className="button" type="button" disabled={partnerLoading} onClick={() => partnerFileRef.current?.click()}>
+            <Upload size={14}/>{t("ui_429")}
+          </button>
+          <input ref={partnerFileRef} type="file" accept=".md,.markdown,.txt,text/markdown,text/plain" aria-label={t("ui_437")} style={{ display: "none" }} onChange={(event) => void importPartnerFile(event)}/>
+          <button className="button" type="button" disabled={partnerLoading} onClick={exportPartner}>
+            <Download size={14}/>{t("ui_430")}
+          </button>
+          <button className="button" type="button" disabled={partnerLoading} onClick={() => void copyPartner()}>
+            <Copy size={14}/>{t("ui_431")}
+          </button>
+          <span className="small muted">{t("ui_436", { p0: "16000", p1: String(partnerDraft.length) })}</span>
+        </div>
+        {partnerError ? <Notice tone="error">{partnerError}</Notice> : null}
+        {partnerNotice ? <Notice tone="ok">{partnerNotice}</Notice> : null}
+        <div className="partner-context-note">
+          <strong>{t("ui_434")}</strong>
+          <p className="small muted">{t("ui_435")}</p>
+        </div>
+      </section>
       <section className="panel">
         <div className="panel-header">
           <div>
