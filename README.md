@@ -96,7 +96,10 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
   allowed only by the local Tauri shell), writing interim/final transcript to
   the draft. 朗读回复 / 停止朗读 reads the latest assistant answer through
   speechSynthesis. 0.2.4 adds a 外观 → 语音朗读 setting to auto-read each new
-  assistant reply once. Coopanion's local sherpa-onnx ASR is not bundled yet.
+  assistant reply once. 0.2.5 adds a global hold-to-talk shortcut (Ctrl+Alt+V):
+  the key-down starts speech recognition and key-up stops it even when the
+  window is in the background. Coopanion's local sherpa-onnx ASR is not
+  bundled yet.
 - **File overwrite backups + undo**: every `write_file` stores the previous file
   content, path, task, previous-existence flag and the SHA-256 of the written
   content in the `file_backups` table before touching the file. Settings → 数据与审计
@@ -161,7 +164,7 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
   downloads and installs with the Windows `passive` mode. The password-protected
   private signing key and its password are stored by the user in the GitHub
   Actions repository secrets `TAURI_SIGNING_PRIVATE_KEY` and
-  `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`; the public v0.2.4 release contains the
+  `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`; the public v0.2.5 release contains the
   installer, its `.sig`, and `latest.json`. Verified end-to-end on 2026-12-20:
   a 0.1.0 install updated through 0.1.1 to 0.1.2 via the real UI; later
   versions were installed from their signed NSIS builds.

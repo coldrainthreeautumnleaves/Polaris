@@ -419,6 +419,8 @@ export const zhCN: Record<string, string> = {
   "ui_420": "助手给出回复后自动用系统语音读出来。",
   "ui_421": "自动朗读最新回复",
   "ui_422": "使用系统语音（speechSynthesis）；回答过程中可点击“停止朗读”。如果系统没有可用语音，朗读不会生效。",
+  "ui_423": "全局语音热键：按住 {p0} 说话，松开结束（窗口不在前台也可用）。",
+  "ui_424": "全局语音热键注册失败：{p0}",
 };
 
 export function t(key: string, params?: Record<string, unknown>): string {

@@ -5,6 +5,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { check as checkForUpdate } from "@tauri-apps/plugin-updater";
+import { register as registerGlobalShortcut, unregister as unregisterGlobalShortcut } from "@tauri-apps/plugin-global-shortcut";
 import { BookOpen, BrainCircuit, Check, Copy, Database, Download, HardDriveDownload, Mic, Minus, Palette, Pause, Play, Plus, RefreshCw, RotateCcw, Save, Send, Server, Settings, Shapes, Sparkles, Square, SquareTerminal, Trash2, Upload, Volume2, VolumeX, X, } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { Terminal as XTerm } from "@xterm/xterm";
@@ -43,6 +44,8 @@ function loadStoredTheme(): ThemeId {
     return "navy";
 }
 const AUTO_SPEAK_STORAGE_KEY = "desktop-agent-platform.auto-speak";
+const VOICE_HOTKEY = "CommandOrControl+Alt+V";
+const VOICE_HOTKEY_LABEL = "Ctrl+Alt+V";
 function readAutoSpeakPreference(): boolean {
     try {
         return window.localStorage.getItem(AUTO_SPEAK_STORAGE_KEY) === "1";
@@ -428,6 +431,8 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch, }: {
     const [speaking, setSpeaking] = useState(false);
     const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
     const voiceBaseRef = useRef("");
+    const voiceHotkeyStartRef = useRef<() => void>(() => { });
+    const voiceHotkeyStopRef = useRef<() => void>(() => { });
     const lastAutoSpokenRef = useRef<number | null>(null);
     const deleteDialogRef = useRef<HTMLDivElement | null>(null);
     const deleteCancelRef = useRef<HTMLButtonElement | null>(null);
@@ -444,6 +449,38 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch, }: {
                 window.speechSynthesis.cancel();
         };
     }, []);
+    useEffect(() => {
+        if (!voiceInputSupported)
+            return;
+        let disposed = false;
+        let registered = false;
+        void (async () => {
+            try {
+                await registerGlobalShortcut(VOICE_HOTKEY, (event) => {
+                    if (disposed)
+                        return;
+                    if (event.state === "Pressed")
+                        voiceHotkeyStartRef.current();
+                    else if (event.state === "Released")
+                        voiceHotkeyStopRef.current();
+                });
+                if (disposed) {
+                    await unregisterGlobalShortcut(VOICE_HOTKEY).catch(() => { });
+                    return;
+                }
+                registered = true;
+            }
+            catch (err) {
+                if (!disposed)
+                    setVoiceError(t("ui_424", { p0: errorText(err) }));
+            }
+        })();
+        return () => {
+            disposed = true;
+            if (registered)
+                void unregisterGlobalShortcut(VOICE_HOTKEY).catch(() => { });
+        };
+    }, [voiceInputSupported]);
     useEffect(() => {
         if (typeof window !== "undefined" && "speechSynthesis" in window)
             window.speechSynthesis.cancel();
@@ -881,11 +918,9 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch, }: {
         }
         enterHeldRef.current = false;
     };
-    const toggleVoiceInput = () => {
-        if (voiceListening) {
-            recognitionRef.current?.stop();
+    const startVoiceInput = () => {
+        if (voiceListening)
             return;
-        }
         const Recognition = getSpeechRecognitionCtor();
         if (!Recognition) {
             setVoiceError(t("ui_410"));
@@ -925,6 +960,18 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch, }: {
             setVoiceError(t("ui_411", { p0: errorText(err) }));
         }
     };
+    const stopVoiceInput = () => {
+        recognitionRef.current?.stop();
+    };
+    const toggleVoiceInput = () => {
+        if (voiceListening) {
+            stopVoiceInput();
+            return;
+        }
+        startVoiceInput();
+    };
+    voiceHotkeyStartRef.current = startVoiceInput;
+    voiceHotkeyStopRef.current = stopVoiceInput;
     const speakLatestReply = () => {
         if (typeof window === "undefined" || !("speechSynthesis" in window))
             return;
@@ -3386,6 +3433,7 @@ function AppearancePage({ theme, onThemeChange, }: {
           <span>{t("ui_421")}</span>
         </label>
         <p className="small muted">{t("ui_422")}</p>
+        <p className="small muted">{t("ui_423", { p0: VOICE_HOTKEY_LABEL })}</p>
       </section>
       <section className="panel">
         <div className="panel-header">

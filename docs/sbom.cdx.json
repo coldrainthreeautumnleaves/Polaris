@@ -3,7 +3,7 @@
   "specVersion": "1.5",
   "version": 1,
   "metadata": {
-    "timestamp": "2026-12-21T10:50:07.451Z",
+    "timestamp": "2026-12-21T11:08:02.006Z",
     "tools": {
       "components": [
         {
@@ -16,7 +16,7 @@
     "component": {
       "type": "application",
       "name": "desktop-agent-platform",
-      "version": "0.2.4"
+      "version": "0.2.5"
     },
     "properties": [
       {
@@ -1974,6 +1974,20 @@
     },
     {
       "type": "library",
+      "bom-ref": "pkg:cargo/gethostname@1.1.0",
+      "name": "gethostname",
+      "version": "1.1.0",
+      "purl": "pkg:cargo/gethostname@1.1.0",
+      "licenses": [
+        {
+          "license": {
+            "name": "Apache-2.0"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
       "bom-ref": "pkg:cargo/getrandom@0.2.17",
       "name": "getrandom",
       "version": "0.2.17",
@@ -2818,6 +2832,20 @@
       "name": "jsonptr",
       "version": "0.8.2",
       "purl": "pkg:cargo/jsonptr@0.8.2",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT OR Apache-2.0"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:cargo/keyboard-types@0.7.0",
+      "name": "keyboard-types",
+      "version": "0.7.0",
+      "purl": "pkg:cargo/keyboard-types@0.7.0",
       "licenses": [
         {
           "license": {
@@ -5334,6 +5362,20 @@
     },
     {
       "type": "library",
+      "bom-ref": "pkg:cargo/tauri-plugin-global-shortcut@2.4.1",
+      "name": "tauri-plugin-global-shortcut",
+      "version": "2.4.1",
+      "purl": "pkg:cargo/tauri-plugin-global-shortcut@2.4.1",
+      "licenses": [
+        {
+          "license": {
+            "name": "Apache-2.0 OR MIT"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
       "bom-ref": "pkg:cargo/tauri-plugin-updater@2.14.1",
       "name": "tauri-plugin-updater",
       "version": "2.14.1",
@@ -6874,6 +6916,20 @@
     },
     {
       "type": "library",
+      "bom-ref": "pkg:cargo/windows-sys@0.59.0",
+      "name": "windows-sys",
+      "version": "0.59.0",
+      "purl": "pkg:cargo/windows-sys@0.59.0",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT OR Apache-2.0"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
       "bom-ref": "pkg:cargo/windows-sys@0.61.2",
       "name": "windows-sys",
       "version": "0.61.2",
@@ -7070,6 +7126,34 @@
     },
     {
       "type": "library",
+      "bom-ref": "pkg:cargo/x11rb-protocol@0.13.2",
+      "name": "x11rb-protocol",
+      "version": "0.13.2",
+      "purl": "pkg:cargo/x11rb-protocol@0.13.2",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT OR Apache-2.0"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:cargo/x11rb@0.13.2",
+      "name": "x11rb",
+      "version": "0.13.2",
+      "purl": "pkg:cargo/x11rb@0.13.2",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT OR Apache-2.0"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
       "bom-ref": "pkg:cargo/xattr@1.7.0",
       "name": "xattr",
       "version": "1.7.0",
@@ -7078,6 +7162,20 @@
         {
           "license": {
             "name": "MIT OR Apache-2.0"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:cargo/xkeysym@0.2.1",
+      "name": "xkeysym",
+      "version": "0.2.1",
+      "purl": "pkg:cargo/xkeysym@0.2.1",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT OR Apache-2.0 OR Zlib"
           }
         }
       ]
@@ -7372,6 +7470,20 @@
         {
           "license": {
             "name": "Apache-2.0 OR MIT"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/%40tauri-apps/plugin-global-shortcut@2.4.1",
+      "name": "@tauri-apps/plugin-global-shortcut",
+      "version": "2.4.1",
+      "purl": "pkg:npm/%40tauri-apps/plugin-global-shortcut@2.4.1",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT OR Apache-2.0"
           }
         }
       ]
