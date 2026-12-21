@@ -415,6 +415,10 @@ export const zhCN: Record<string, string> = {
   "ui_415": "朗读回复",
   "ui_416": "停止朗读",
   "ui_418": "当前没有可朗读的回复。",
+  "ui_419": "语音朗读",
+  "ui_420": "助手给出回复后自动用系统语音读出来。",
+  "ui_421": "自动朗读最新回复",
+  "ui_422": "使用系统语音（speechSynthesis）；回答过程中可点击“停止朗读”。如果系统没有可用语音，朗读不会生效。",
 };
 
 export function t(key: string, params?: Record<string, unknown>): string {

@@ -1649,6 +1649,10 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
   await page.waitForTimeout(120);
   const clickThroughOn = await page.evaluate(() => Boolean(window.__petClickThrough));
   const clickThroughChecked = await clickThroughToggle.isChecked();
+  const autoSpeakToggle = page.locator(".voice-settings-panel input");
+  await autoSpeakToggle.check();
+  await page.waitForTimeout(80);
+  const autoSpeakSaved = await page.evaluate(() => window.localStorage.getItem("desktop-agent-platform.auto-speak"));
   console.log(
     "pet-settings:",
     "shown:",
@@ -1659,6 +1663,8 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
     petSizeAfter,
     "clickThrough:",
     clickThroughOn && clickThroughChecked,
+    "autoSpeakSaved:",
+    autoSpeakSaved === "1",
     "errors:",
     errors,
   );
@@ -1715,6 +1721,12 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
   await page.waitForTimeout(100);
   const spoken = await page.evaluate(() => window.__spoken ?? []);
   console.log("voice-speak:", "spoken:", JSON.stringify(spoken), "ok:", spoken.includes("你好，这是朗读测试。"), "errors:", errors);
+  await page.evaluate(() => window.localStorage.setItem("desktop-agent-platform.auto-speak", "1"));
+  await page.locator(".composer textarea").fill("测试自动朗读");
+  await page.getByRole("button", { name: "发送" }).click();
+  await page.waitForTimeout(1500);
+  const autoSpoken = await page.evaluate(() => window.__spoken.slice(-1)[0] ?? "");
+  console.log("voice-autospeak:", "ok:", autoSpoken.length > 0 && autoSpoken !== "你好，这是朗读测试。", "errors:", errors);
   await page.screenshot({ path: path.join(outDir, "ui-32-voice-input.png") });
   await browser.close();
 }

@@ -42,6 +42,15 @@ function loadStoredTheme(): ThemeId {
     }
     return "navy";
 }
+const AUTO_SPEAK_STORAGE_KEY = "desktop-agent-platform.auto-speak";
+function readAutoSpeakPreference(): boolean {
+    try {
+        return window.localStorage.getItem(AUTO_SPEAK_STORAGE_KEY) === "1";
+    }
+    catch {
+        return false;
+    }
+}
 type SettingsTabInfo = {
     id: SettingsTab;
     label: string;
@@ -419,6 +428,7 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch, }: {
     const [speaking, setSpeaking] = useState(false);
     const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
     const voiceBaseRef = useRef("");
+    const lastAutoSpokenRef = useRef<number | null>(null);
     const deleteDialogRef = useRef<HTMLDivElement | null>(null);
     const deleteCancelRef = useRef<HTMLButtonElement | null>(null);
     useEffect(() => {
@@ -555,6 +565,28 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch, }: {
             previouslyFocused?.focus();
         };
     }, [deleteCandidate]);
+    function speakText(text: string) {
+        if (typeof window === "undefined" || !("speechSynthesis" in window))
+            return;
+        const synthesis = window.speechSynthesis;
+        synthesis.cancel();
+        const utterance = new SpeechSynthesisUtterance(text);
+        utterance.lang = "zh-CN";
+        utterance.onend = () => setSpeaking(false);
+        utterance.onerror = () => setSpeaking(false);
+        setSpeaking(true);
+        synthesis.speak(utterance);
+    }
+    function autoSpeakLatest(next: AgentView | null) {
+        if (!voiceOutputSupported || !readAutoSpeakPreference())
+            return;
+        const message = [...(next?.messages ?? [])].reverse()
+            .find((item) => item.role === "assistant" && item.content.trim().length > 0);
+        if (!message || message.id === lastAutoSpokenRef.current)
+            return;
+        lastAutoSpokenRef.current = message.id;
+        speakText(message.content);
+    }
     const refreshTasks = useCallback(async () => {
         try {
             setTasks(await invoke<TaskSummary[]>("list_tasks", { limit: 30 }));
@@ -697,6 +729,7 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch, }: {
                 content: text,
             });
             setView(next);
+            autoSpeakLatest(next);
             setPendingUserText(null);
             setLive(null);
             await Promise.all([refreshOverview(), refreshTasks()]);
@@ -727,6 +760,7 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch, }: {
                 approve,
             });
             setView(next);
+            autoSpeakLatest(next);
             setLive(null);
             await Promise.all([refreshOverview(), refreshTasks()]);
         }
@@ -781,6 +815,7 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch, }: {
         try {
             const next = await invoke<AgentView>("agent_retry", { taskId: view.taskId });
             setView(next);
+            autoSpeakLatest(next);
             setLive(null);
             await Promise.all([refreshOverview(), refreshTasks()]);
         }
@@ -903,13 +938,7 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch, }: {
             .find((item) => item.role === "assistant" && item.content.trim().length > 0);
         if (!message)
             return;
-        synthesis.cancel();
-        const utterance = new SpeechSynthesisUtterance(message.content);
-        utterance.lang = "zh-CN";
-        utterance.onend = () => setSpeaking(false);
-        utterance.onerror = () => setSpeaking(false);
-        setSpeaking(true);
-        synthesis.speak(utterance);
+        speakText(message.content);
     };
     const activeTask = view ? tasks.find((task) => task.id === view.taskId) : undefined;
     const sessionActionsLocked = sending || deciding !== null || cancelling || live !== null;
@@ -3211,6 +3240,7 @@ function AppearancePage({ theme, onThemeChange, }: {
     onThemeChange: (theme: ThemeId) => void;
 }) {
     const current = THEME_PRESETS.find((preset) => preset.id === theme) ?? THEME_PRESETS[0];
+    const [autoSpeak, setAutoSpeak] = useState(readAutoSpeakPreference);
     const [petState, setPetState] = useState<PetWindowState | null>(null);
     const [petError, setPetError] = useState<string | null>(null);
     const [petBusy, setPetBusy] = useState(false);
@@ -3273,6 +3303,15 @@ function AppearancePage({ theme, onThemeChange, }: {
             setPetBusy(false);
         }
     };
+    const changeAutoSpeak = (enabled: boolean) => {
+        setAutoSpeak(enabled);
+        try {
+            window.localStorage.setItem(AUTO_SPEAK_STORAGE_KEY, enabled ? "1" : "0");
+        }
+        catch {
+            // The checkbox still reflects the current session if storage is blocked.
+        }
+    };
     return (<div className="page-stack appearance-page">
       <section className="panel">
         <div className="panel-header">
@@ -3333,6 +3372,20 @@ function AppearancePage({ theme, onThemeChange, }: {
         </label>
         <p className="small muted">{t("ui_409")}</p>
         {petError ? (<Notice tone="error">{t("ui_402", { p0: petError })}</Notice>) : null}
+      </section>
+      <section className="panel voice-settings-panel">
+        <div className="panel-header">
+          <div>
+            <span className="eyebrow">VOICE</span>
+            <h3>{t("ui_419")}</h3>
+            <p className="muted">{t("ui_420")}</p>
+          </div>
+        </div>
+        <label className="pet-click-through-toggle">
+          <input type="checkbox" checked={autoSpeak} onChange={(event) => changeAutoSpeak(event.target.checked)}/>
+          <span>{t("ui_421")}</span>
+        </label>
+        <p className="small muted">{t("ui_422")}</p>
       </section>
       <section className="panel">
         <div className="panel-header">
