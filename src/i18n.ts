@@ -387,6 +387,11 @@ export const zhCN: Record<string, string> = {
   "ui_382": "连接成功：{p0} · {p1} ms · {p2}",
   "ui_383": "连接测试失败：{p0}",
   "ui_384": "会发送一条很小的测试请求，可能消耗少量 Token；API Key 未填写时使用已保存的 Key。",
+  "ui_385": "接口类型",
+  "ui_386": "OpenAI 兼容 · Chat Completions",
+  "ui_387": "Anthropic Messages（原生）",
+  "ui_388": "Google Gemini（原生 generateContent）",
+  "ui_389": "原生 Anthropic / Gemini 目前只支持文本对话，不发送工具定义；需要 Agent 工具调用请用 OpenAI 兼容接口。",
 };
 
 export function t(key: string, params?: Record<string, unknown>): string {

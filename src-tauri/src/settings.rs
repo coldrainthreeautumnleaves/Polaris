@@ -20,10 +20,16 @@ pub struct ModelConfig {
     pub embedding_base_url: String,
     #[serde(default = "default_reasoning_effort")]
     pub reasoning_effort: String,
+    #[serde(default = "default_api_format")]
+    pub api_format: String,
 }
 
 fn default_reasoning_effort() -> String {
     "high".into()
+}
+
+fn default_api_format() -> String {
+    "openai".into()
 }
 
 impl Default for ModelConfig {
@@ -34,6 +40,7 @@ impl Default for ModelConfig {
             embedding_model: String::new(),
             embedding_base_url: String::new(),
             reasoning_effort: default_reasoning_effort(),
+            api_format: default_api_format(),
         }
     }
 }
@@ -49,6 +56,7 @@ pub struct ModelConfigView {
     pub has_embedding_api_key: bool,
     pub keyring_available: bool,
     pub reasoning_effort: String,
+    pub api_format: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -61,6 +69,7 @@ pub struct ModelConfigInput {
     pub api_key: Option<String>,
     pub embedding_api_key: Option<String>,
     pub reasoning_effort: Option<String>,
+    pub api_format: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -71,6 +80,7 @@ pub struct ProviderTestInput {
     pub model: String,
     pub api_key: Option<String>,
     pub reasoning_effort: Option<String>,
+    pub api_format: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -163,7 +173,21 @@ fn view(conn: &Connection) -> Result<ModelConfigView, String> {
         has_embedding_api_key: get_embedding_api_key().is_some(),
         keyring_available: keyring_entry_for(CHAT_KEY_USER).is_ok(),
         reasoning_effort: config.reasoning_effort,
+        api_format: config.api_format,
     })
+}
+
+fn normalize_api_format(value: Option<&str>) -> Result<String, String> {
+    let normalized = value.unwrap_or_default().trim().to_lowercase();
+    let normalized = if normalized.is_empty() {
+        default_api_format()
+    } else {
+        normalized
+    };
+    if !matches!(normalized.as_str(), "openai" | "anthropic" | "gemini") {
+        return Err("对话接口类型只支持 openai / anthropic / gemini".into());
+    }
+    Ok(normalized)
 }
 
 fn lock_db<'a>(
@@ -213,6 +237,7 @@ pub fn save_model_config(
     ) {
         return Err("思考强度必须是 minimal / low / medium / high / max，或留空关闭".into());
     }
+    let api_format = normalize_api_format(input.api_format.as_deref())?;
     if chat_model.is_empty() && embedding_model.is_empty() {
         return Err("对话服务标识和向量检索服务标识至少填一个".into());
     }
@@ -228,6 +253,7 @@ pub fn save_model_config(
         embedding_model,
         embedding_base_url,
         reasoning_effort,
+        api_format,
     };
     let conn = lock_db(&state)?;
     save_config_row(&conn, &config)?;
@@ -263,6 +289,7 @@ pub async fn test_model_provider(input: ProviderTestInput) -> Result<ProviderTes
     if !matches!(kind.as_str(), "chat" | "embedding") {
         return Err("未知的测试类型".into());
     }
+    let api_format = normalize_api_format(input.api_format.as_deref())?;
     let api_key = input
         .api_key
         .map(|key| key.trim().to_string())
@@ -288,6 +315,7 @@ pub async fn test_model_provider(input: ProviderTestInput) -> Result<ProviderTes
             embedding_model: String::new(),
             embedding_base_url: String::new(),
             reasoning_effort,
+            api_format,
         };
         let messages = vec![serde_json::json!({
             "role": "user", "content": "Reply with OK only. Do not call tools."
@@ -377,6 +405,7 @@ mod tests {
             chat_model: "chat-model".into(),
             embedding_model: "embed-model".into(),
             reasoning_effort: "high".into(),
+            api_format: "openai".into(),
         };
         save_config_row(&conn, &cfg).unwrap();
         let loaded = get_config_row(&conn).unwrap();

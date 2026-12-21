@@ -1,11 +1,13 @@
-# 服务商接口兼容说明（0.1.21）
+# 服务商接口兼容说明（0.1.22）
 
-Polaris 目前只实现 **OpenAI 风格的 HTTP API**，不是“任何模型都能接”。  
+Polaris 现在支持 **OpenAI 兼容、Anthropic Messages、Google Gemini** 三种对话接口，可在“接口类型”下拉框切换；向量接口仍只实现 OpenAI 风格 `/embeddings`。  
 依据：`src-tauri/src/agent.rs` 的 `call_chat_completion_stream`、`src-tauri/src/embeddings.rs` 的 `call_embeddings`、`src-tauri/src/settings.rs` 的 `ModelConfig` / `test_model_provider`。
 
 ## 对话模型
 
 配置：`Base URL` + `model` + `API Key`（Windows 凭据管理器）+ 可选 `reasoning_effort`。
+
+### OpenAI 兼容（`openai`，默认）
 
 - 请求：`POST {baseUrl}/chat/completions`
 - 鉴权：`Authorization: Bearer <API Key>`
@@ -23,7 +25,25 @@ Polaris 目前只实现 **OpenAI 风格的 HTTP API**，不是“任何模型都
   - 全部为空会报“服务商未返回有效内容”
 - 非 2xx：把 HTTP 状态和最多 600 字响应预览显示出来
 - 若 Provider 明确返回“tool/function 不支持”类 4xx，会为该 Base URL + model 记录标记并降级为无工具文本对话；不是所有拒绝文本都能被识别
-- **不支持**：`tools` 里带图片等多模态消息、OpenAI Responses API、Anthropic/Gemini 原生协议
+- **不支持**：`tools` 里带图片等多模态消息、OpenAI Responses API（Anthropic / Gemini 请选各自的接口类型）
+
+### Anthropic Messages（`anthropic`，原生）
+
+- 请求：`POST {baseUrl}/messages`（也接受完整 `.../messages`）
+- 请求头：`x-api-key` + `anthropic-version: 2023-06-01`
+- 把 system 消息合并为 `system`；其余转成 `messages`；`max_tokens: 4096`、`stream: true`
+- SSE 读取 `content_block_delta` 的 `text_delta` / `thinking_delta`，`message_stop` 结束；也接受普通 JSON `content[]` 回退
+- Base URL 示例：`https://api.anthropic.com/v1`
+- **当前限制：只支持文本对话**。不发送 Anthropic 的 `tools` 定义，不解析 `tool_use`；历史里的工具消息会作为普通文本上下文传入。需要 Agent 工具调用请用 OpenAI 兼容接口
+
+### Google Gemini（`gemini`，原生）
+
+- 请求：`POST {baseUrl}/models/{model}:streamGenerateContent?alt=sse`（模型名带 `models/` 前缀会自动去掉）
+- 请求头：`x-goog-api-key`
+- system 合并为 `systemInstruction`；消息转为 `contents`；`assistant` → `role: model`；也接受完整 `...:streamGenerateContent` 端点
+- SSE 读取 `candidates[].content.parts[]` 的 `text`；`thought: true` 作为思考增量；拒绝/错误显示
+- Base URL 示例：`https://generativelanguage.googleapis.com/v1beta`
+- **当前限制：只支持文本对话**，不发送 `functionDeclarations` 也不解析 `functionCall`；需要工具调用请用 OpenAI 兼容接口
 
 ## 向量模型
 
@@ -49,8 +69,8 @@ Polaris 目前只实现 **OpenAI 风格的 HTTP API**，不是“任何模型都
 |---|---|
 | OpenAI-style Chat Completions | 支持（流式 + 非流式回退 + 工具调用） |
 | OpenAI-style Embeddings | 支持 |
-| Anthropic Messages `/v1/messages` | 不支持原生接入（需要 OpenAI 兼容网关） |
-| Google Gemini `generateContent` | 不支持原生接入 |
+| Anthropic Messages `/v1/messages` | 支持原生文本流（不支持工具调用） |
+| Google Gemini `generateContent` | 支持原生文本流（不支持工具调用） |
 | OpenAI Responses API `/v1/responses` | 不支持 |
 | Azure OpenAI 原生 `api-key` / `api-version` | 不支持；需代理成标准 OpenAI 路径 |
 | 服务商自定义协议、OAuth / SigV4 等鉴权 | 不支持；目前只有 Bearer |

@@ -175,6 +175,7 @@ type ModelConfigView = {
     hasEmbeddingApiKey: boolean;
     keyringAvailable: boolean;
     reasoningEffort: string;
+    apiFormat: string;
 };
 type ProviderTestReport = {
     ok: boolean;
@@ -2202,6 +2203,7 @@ function ProviderSettingsPage() {
     const [apiKey, setApiKey] = useState("");
     const [embeddingApiKey, setEmbeddingApiKey] = useState("");
     const [reasoningEffort, setReasoningEffort] = useState("high");
+    const [apiFormat, setApiFormat] = useState("openai");
     const [saving, setSaving] = useState(false);
     const [building, setBuilding] = useState(false);
     const [error, setError] = useState<string | null>(null);
@@ -2227,6 +2229,7 @@ function ProviderSettingsPage() {
             setChatModel(config.chatModel);
             setEmbeddingModel(config.embeddingModel);
             setReasoningEffort(config.reasoningEffort ?? "high");
+            setApiFormat(config.apiFormat || "openai");
             if (!providerKindInitialized.current) {
                 const hasChat = Boolean(config.baseUrl.trim() || config.chatModel.trim());
                 const hasEmbedding = Boolean(config.embeddingBaseUrl.trim() || config.embeddingModel.trim());
@@ -2247,7 +2250,7 @@ function ProviderSettingsPage() {
             return;
         setTestReport(null);
         setTestError(null);
-    }, [dialogOpen, providerKind, baseUrl, embeddingBaseUrl, chatModel, embeddingModel, apiKey, embeddingApiKey, reasoningEffort]);
+    }, [dialogOpen, providerKind, baseUrl, embeddingBaseUrl, chatModel, embeddingModel, apiKey, embeddingApiKey, reasoningEffort, apiFormat]);
     useEffect(() => {
         if (!dialogOpen)
             return;
@@ -2311,6 +2314,7 @@ function ProviderSettingsPage() {
                     apiKey: apiKey.trim() ? apiKey.trim() : null,
                     embeddingApiKey: embeddingApiKey.trim() ? embeddingApiKey.trim() : null,
                     reasoningEffort,
+                    apiFormat,
                 },
             });
             setModel(next);
@@ -2319,6 +2323,7 @@ function ProviderSettingsPage() {
             setChatModel(next.chatModel);
             setEmbeddingModel(next.embeddingModel);
             setReasoningEffort(next.reasoningEffort ?? "high");
+            setApiFormat(next.apiFormat || "openai");
             setApiKey("");
             setEmbeddingApiKey("");
             setEmbedding(await invoke<EmbeddingStatus>("embedding_status"));
@@ -2346,6 +2351,7 @@ function ProviderSettingsPage() {
                     model: providerKind === "chat" ? chatModel : embeddingModel,
                     apiKey: (providerKind === "chat" ? apiKey : embeddingApiKey).trim() || null,
                     reasoningEffort: providerKind === "chat" ? reasoningEffort : null,
+                    apiFormat: providerKind === "chat" ? apiFormat : null,
                 },
             });
             setTestReport(report);
@@ -2420,6 +2426,7 @@ function ProviderSettingsPage() {
         setChatModel(model.chatModel);
         setEmbeddingModel(model.embeddingModel);
         setReasoningEffort(model.reasoningEffort ?? "high");
+        setApiFormat(model.apiFormat || "openai");
     };
     const openProviderDialog = (kind: "chat" | "embedding") => {
         providerDialogReturnFocusRef.current =
@@ -2577,8 +2584,20 @@ function ProviderSettingsPage() {
 
               {providerKind === "chat" ? (<div className="form-grid api-form-fields provider-fields">
                   <label className="field span-2">
+                    <span>{t("ui_385")}</span>
+                    <select value={apiFormat} onChange={(event) => setApiFormat(event.target.value)}>
+                      <option value="openai">{t("ui_386")}</option>
+                      <option value="anthropic">{t("ui_387")}</option>
+                      <option value="gemini">{t("ui_388")}</option>
+                    </select>
+                  </label>
+                  <label className="field span-2">
                     <span>{t("ui_257")}</span>
-                    <input value={baseUrl} onChange={(event) => setBaseUrl(event.target.value)} placeholder="https://api.example.com/v1" spellCheck={false} autoCapitalize="off"/>
+                    <input value={baseUrl} onChange={(event) => setBaseUrl(event.target.value)} placeholder={apiFormat === "anthropic"
+                    ? "https://api.anthropic.com/v1"
+                    : apiFormat === "gemini"
+                    ? "https://generativelanguage.googleapis.com/v1beta"
+                    : "https://api.example.com/v1"} spellCheck={false} autoCapitalize="off"/>
                   </label>
                   <label className="field span-2">
                     <span>{t("ui_258")}</span>
@@ -2589,7 +2608,7 @@ function ProviderSettingsPage() {
                     <input type="password" value={apiKey} onChange={(event) => setApiKey(event.target.value)} placeholder={model?.hasApiKey
                     ? t("ui_261") : t("ui_262")} autoComplete="off" spellCheck={false}/>
                   </label>
-                  <label className="field span-2">
+                  {apiFormat === "openai" ? (<label className="field span-2">
                     <span>{t("ui_263")}</span>
                     <select value={reasoningEffort} onChange={(event) => setReasoningEffort(event.target.value)}>
                       <option value="">{t("ui_264")}</option>
@@ -2597,7 +2616,7 @@ function ProviderSettingsPage() {
                       <option value="high">high</option>
                       <option value="max">max</option>
                     </select>
-                  </label>
+                  </label>) : (<p className="small muted span-2">{t("ui_389")}</p>)}
                 </div>) : (<div className="form-grid api-form-fields provider-fields">
                   <label className="field span-2">
                     <span>{t("ui_265")}</span>

@@ -110,10 +110,11 @@ function makeMocks(overrides = {}) {
       chatModel: "deepseek-chat",
       embeddingModel: "text-embedding-3-small",
       hasApiKey: true,
-      hasEmbeddingApiKey: true,
-      keyringAvailable: true,
-      reasoningEffort: "high",
-    },
+    hasEmbeddingApiKey: true,
+    keyringAvailable: true,
+    reasoningEffort: "high",
+    apiFormat: "openai",
+  },
     embedding_status: {
       configured: true,
       embeddingModel: "text-embedding-3-small",
@@ -438,6 +439,7 @@ async function open(mocks, viewport = { width: 1280, height: 820 }) {
             hasApiKey: Boolean(current.hasApiKey || input.apiKey),
             hasEmbeddingApiKey: Boolean(current.hasEmbeddingApiKey || input.embeddingApiKey),
             reasoningEffort: input.reasoningEffort ?? current.reasoningEffort ?? "high",
+            apiFormat: input.apiFormat ?? current.apiFormat ?? "openai",
           };
           return mockData.get_model_config;
         }
@@ -1534,6 +1536,24 @@ async function open(mocks, viewport = { width: 1280, height: 820 }) {
     errors,
   );
   await page.screenshot({ path: path.join(outDir, "ui-29-provider-test.png") });
+  await dialog.locator(".provider-fields select").first().selectOption("anthropic");
+  await page.waitForTimeout(120);
+  const clearedOnChange = !(await dialog.innerText()).includes("连接成功");
+  const anthropicPlaceholder = await dialog.locator(".provider-fields input").first().getAttribute("placeholder");
+  await dialog.getByRole("button", { name: "测试连接" }).click();
+  await page.waitForTimeout(350);
+  const sentAfterSwitch = await page.evaluate(() => window.__lastProviderTest);
+  console.log(
+    "provider-api-switch:",
+    "clearedOnChange:",
+    clearedOnChange,
+    "sentApiFormat:",
+    sentAfterSwitch?.apiFormat,
+    "anthropicPlaceholder:",
+    anthropicPlaceholder === "https://api.anthropic.com/v1",
+    "errors:",
+    errors,
+  );
   await browser.close();
 }
 

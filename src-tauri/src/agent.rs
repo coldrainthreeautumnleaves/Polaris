@@ -2366,6 +2366,372 @@ fn process_sse_data<F: FnMut(&str, &str)>(
     Ok(false)
 }
 
+fn anthropic_messages_url(base_url: &str) -> String {
+    let base = base_url.trim().trim_end_matches('/');
+    if base.ends_with("/messages") {
+        base.to_string()
+    } else {
+        format!("{base}/messages")
+    }
+}
+
+fn gemini_stream_url(base_url: &str, model: &str) -> String {
+    let base = base_url.trim().trim_end_matches('/');
+    let model = model.trim().trim_start_matches("models/");
+    if base.ends_with(":streamGenerateContent") {
+        base.to_string()
+    } else if base.ends_with("/models") {
+        format!("{base}/{model}:streamGenerateContent?alt=sse")
+    } else {
+        format!("{base}/models/{model}:streamGenerateContent?alt=sse")
+    }
+}
+
+fn anthropic_event_text(event: &Value, field: &str, kind: &str) -> Option<(String, String)> {
+    let delta = event.get("delta")?;
+    if delta.get("type").and_then(Value::as_str) != Some(kind) {
+        return None;
+    }
+    delta
+        .get(field)
+        .and_then(Value::as_str)
+        .filter(|text| !text.is_empty())
+        .map(|text| {
+            let stream_kind = if kind == "text_delta" {
+                "content_delta"
+            } else {
+                "reasoning_delta"
+            };
+            (stream_kind.to_string(), text.to_string())
+        })
+}
+
+async fn call_anthropic_chat_stream<F>(
+    config: &ModelConfig,
+    api_key: &str,
+    messages: &[Value],
+    cancel: &AtomicBool,
+    paused: &AtomicBool,
+    mut on_delta: F,
+) -> Result<StreamOutcome, String>
+where
+    F: FnMut(&str, &str),
+{
+    if cancel.load(Ordering::Relaxed) {
+        return Err("已取消".into());
+    }
+    wait_while_paused(cancel, paused).await?;
+    let mut system_parts: Vec<String> = Vec::new();
+    let mut chat_messages: Vec<Value> = Vec::new();
+    for message in messages {
+        let role = message
+            .get("role")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let content = message
+            .get("content")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        if content.is_empty() {
+            continue;
+        }
+        match role {
+            "system" => system_parts.push(content.to_string()),
+            "assistant" => {
+                chat_messages.push(json!({"role": "assistant", "content": content}));
+            }
+            "tool" => {
+                let call_id = message
+                    .get("tool_call_id")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                chat_messages.push(json!({
+                    "role": "user",
+                    "content": format!("Tool result ({call_id}):\n{content}")
+                }));
+            }
+            _ => chat_messages.push(json!({"role": "user", "content": content})),
+        }
+    }
+    let mut body = json!({
+        "model": config.chat_model,
+        "max_tokens": 4096,
+        "stream": true,
+        "messages": chat_messages
+    });
+    if !system_parts.is_empty() {
+        body["system"] = json!(system_parts.join("\n\n"));
+    }
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(300))
+        .build()
+        .map_err(|e| format!("创建 HTTP 客户端失败：{e}"))?;
+    let response = client
+        .post(anthropic_messages_url(&config.base_url))
+        .header("x-api-key", api_key)
+        .header("anthropic-version", "2023-06-01")
+        .json(&body)
+        .send()
+        .await
+        .map_err(|e| format!("请求 Anthropic 接口失败：{e}"))?;
+    let status = response.status();
+    if !status.is_success() {
+        let text = response.text().await.unwrap_or_default();
+        return Err(format!(
+            "Anthropic 接口返回 {status}：{}",
+            text.chars().take(600).collect::<String>()
+        ));
+    }
+    let mut outcome = StreamOutcome::default();
+    let mut buffer: Vec<u8> = Vec::new();
+    let mut raw: Vec<u8> = Vec::new();
+    let mut done = false;
+    let mut response = response;
+    while !done {
+        wait_while_paused(cancel, paused).await?;
+        let Some(chunk) = response
+            .chunk()
+            .await
+            .map_err(|e| format!("读取 Anthropic 流式响应失败：{e}"))?
+        else {
+            break;
+        };
+        if cancel.load(Ordering::Relaxed) {
+            return Err("已取消".into());
+        }
+        raw.extend_from_slice(&chunk);
+        buffer.extend_from_slice(&chunk);
+        while let Some(newline) = buffer.iter().position(|byte| *byte == b'\n') {
+            let line_bytes: Vec<u8> = buffer.drain(..=newline).collect();
+            let line = String::from_utf8_lossy(&line_bytes);
+            let Some(data) = line.trim().strip_prefix("data:") else {
+                continue;
+            };
+            let data = data.trim();
+            if data == "[DONE]" {
+                done = true;
+                break;
+            }
+            let Ok(event) = serde_json::from_str::<Value>(data) else {
+                continue;
+            };
+            match event.get("type").and_then(Value::as_str) {
+                Some("content_block_delta") => {
+                    if let Some((kind, text)) = anthropic_event_text(&event, "text", "text_delta") {
+                        outcome.content.push_str(&text);
+                        on_delta(&kind, &text);
+                    } else if let Some((kind, text)) =
+                        anthropic_event_text(&event, "thinking", "thinking_delta")
+                    {
+                        outcome.reasoning_content.push_str(&text);
+                        on_delta(&kind, &text);
+                    }
+                }
+                Some("content_block_start") => {
+                    if let Some(block) = event.get("content_block")
+                        && let Some(text) = block.get("text").and_then(Value::as_str)
+                        && !text.is_empty()
+                    {
+                        outcome.content.push_str(text);
+                        on_delta("content_delta", text);
+                    }
+                }
+                Some("message_stop") => done = true,
+                Some("error") => {
+                    return Err(format!(
+                        "Anthropic 错误：{}",
+                        event
+                            .get("error")
+                            .and_then(Value::as_str)
+                            .unwrap_or("未知错误")
+                    ));
+                }
+                _ => {}
+            }
+        }
+    }
+    if outcome.content.is_empty()
+        && outcome.reasoning_content.is_empty()
+        && let Ok(value) = serde_json::from_slice::<Value>(&raw)
+    {
+        if let Some(blocks) = value.get("content").and_then(Value::as_array) {
+            for block in blocks {
+                let text = block
+                    .get("text")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                if text.is_empty() {
+                    continue;
+                }
+                if block.get("type").and_then(Value::as_str) == Some("thinking") {
+                    outcome.reasoning_content.push_str(text);
+                    on_delta("reasoning_delta", text);
+                } else {
+                    outcome.content.push_str(text);
+                    on_delta("content_delta", text);
+                }
+            }
+        }
+        if let Some(error) = value.get("error") {
+            return Err(format!("Anthropic 错误：{error}"));
+        }
+    }
+    if outcome.content.is_empty() && outcome.reasoning_content.is_empty() {
+        return Err("服务商未返回有效内容".into());
+    }
+    Ok(outcome)
+}
+
+fn apply_gemini_event<F>(
+    event: &Value,
+    outcome: &mut StreamOutcome,
+    on_delta: &mut F,
+) -> Result<(), String>
+where
+    F: FnMut(&str, &str),
+{
+    if let Some(error) = event.get("error") {
+        return Err(format!("Gemini 错误：{error}"));
+    }
+    if let Some(reason) = event
+        .get("promptFeedback")
+        .and_then(|feedback| feedback.get("blockReason"))
+        .and_then(Value::as_str)
+    {
+        return Err(format!("Gemini 拒绝请求：{reason}"));
+    }
+    if let Some(parts) = event
+        .get("candidates")
+        .and_then(|candidates| candidates.get(0))
+        .and_then(|candidate| candidate.get("content"))
+        .and_then(|content| content.get("parts"))
+        .and_then(Value::as_array)
+    {
+        for part in parts {
+            let Some(text) = part.get("text").and_then(Value::as_str) else {
+                continue;
+            };
+            if text.is_empty() {
+                continue;
+            }
+            if part
+                .get("thought")
+                .and_then(Value::as_bool)
+                .unwrap_or(false)
+            {
+                outcome.reasoning_content.push_str(text);
+                on_delta("reasoning_delta", text);
+            } else {
+                outcome.content.push_str(text);
+                on_delta("content_delta", text);
+            }
+        }
+    }
+    Ok(())
+}
+
+async fn call_gemini_chat_stream<F>(
+    config: &ModelConfig,
+    api_key: &str,
+    messages: &[Value],
+    cancel: &AtomicBool,
+    paused: &AtomicBool,
+    mut on_delta: F,
+) -> Result<StreamOutcome, String>
+where
+    F: FnMut(&str, &str),
+{
+    if cancel.load(Ordering::Relaxed) {
+        return Err("已取消".into());
+    }
+    wait_while_paused(cancel, paused).await?;
+    let mut system_parts: Vec<String> = Vec::new();
+    let mut contents: Vec<Value> = Vec::new();
+    for message in messages {
+        let role = message
+            .get("role")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let content = message
+            .get("content")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        if content.is_empty() {
+            continue;
+        }
+        match role {
+            "system" => system_parts.push(content.to_string()),
+            "assistant" => {
+                contents.push(json!({"role": "model", "parts": [{"text": content}]}));
+            }
+            "tool" => contents.push(json!({
+                "role": "user",
+                "parts": [{"text": format!("Tool result:\n{content}")}]
+            })),
+            _ => contents.push(json!({"role": "user", "parts": [{"text": content}]})),
+        }
+    }
+    let mut body = json!({"contents": contents});
+    if !system_parts.is_empty() {
+        body["systemInstruction"] = json!({"parts": [{"text": system_parts.join("\n\n")}]});
+    }
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(300))
+        .build()
+        .map_err(|e| format!("创建 HTTP 客户端失败：{e}"))?;
+    let response = client
+        .post(gemini_stream_url(&config.base_url, &config.chat_model))
+        .header("x-goog-api-key", api_key)
+        .json(&body)
+        .send()
+        .await
+        .map_err(|e| format!("请求 Gemini 接口失败：{e}"))?;
+    let status = response.status();
+    if !status.is_success() {
+        let text = response.text().await.unwrap_or_default();
+        return Err(format!(
+            "Gemini 接口返回 {status}：{}",
+            text.chars().take(600).collect::<String>()
+        ));
+    }
+    let mut outcome = StreamOutcome::default();
+    let mut buffer: Vec<u8> = Vec::new();
+    let mut raw: Vec<u8> = Vec::new();
+    let mut response = response;
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|e| format!("读取 Gemini 流式响应失败：{e}"))?
+    {
+        wait_while_paused(cancel, paused).await?;
+        if cancel.load(Ordering::Relaxed) {
+            return Err("已取消".into());
+        }
+        raw.extend_from_slice(&chunk);
+        buffer.extend_from_slice(&chunk);
+        while let Some(newline) = buffer.iter().position(|byte| *byte == b'\n') {
+            let line_bytes: Vec<u8> = buffer.drain(..=newline).collect();
+            let line = String::from_utf8_lossy(&line_bytes);
+            let Some(data) = line.trim().strip_prefix("data:") else {
+                continue;
+            };
+            if let Ok(event) = serde_json::from_str::<Value>(data.trim()) {
+                apply_gemini_event(&event, &mut outcome, &mut on_delta)?;
+            }
+        }
+    }
+    if outcome.content.is_empty()
+        && outcome.reasoning_content.is_empty()
+        && let Ok(value) = serde_json::from_slice::<Value>(&raw)
+    {
+        apply_gemini_event(&value, &mut outcome, &mut on_delta)?;
+    }
+    if outcome.content.is_empty() && outcome.reasoning_content.is_empty() {
+        return Err("服务商未返回有效内容".into());
+    }
+    Ok(outcome)
+}
+
 pub(crate) async fn call_chat_completion_stream<F>(
     config: &ModelConfig,
     api_key: &str,
@@ -2378,6 +2744,17 @@ pub(crate) async fn call_chat_completion_stream<F>(
 where
     F: FnMut(&str, &str),
 {
+    match config.api_format.as_str() {
+        "anthropic" => {
+            return call_anthropic_chat_stream(config, api_key, messages, cancel, paused, on_delta)
+                .await;
+        }
+        "gemini" => {
+            return call_gemini_chat_stream(config, api_key, messages, cancel, paused, on_delta)
+                .await;
+        }
+        _ => {}
+    }
     if cancel.load(Ordering::Relaxed) {
         return Err("已取消".into());
     }
@@ -3656,6 +4033,7 @@ mod tests {
             embedding_model: String::new(),
             embedding_base_url: String::new(),
             reasoning_effort: "high".into(),
+            api_format: "openai".into(),
         };
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
