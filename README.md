@@ -87,6 +87,9 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
   slowly left/right after a drag ends, reversing at the monitor edges.
   A “鼠标穿透” checkbox (0.2.2) lets clicks pass through the pet and is saved;
   restart restores the pet on whichever monitor contains its saved position.
+  0.2.7 adds a 移动频率 select (低 / 中 / 高): 低 moves only rarely; 中/高 move
+  in bursts with pauses, picking a random left/right direction for each burst
+  and still reversing at monitor edges.
   Visibility,
   size and position are stored in the `settings` table under
   `pet_window_state` and restored on the next launch. This is Polaris-owned
@@ -170,7 +173,7 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
   downloads and installs with the Windows `passive` mode. The password-protected
   private signing key and its password are stored by the user in the GitHub
   Actions repository secrets `TAURI_SIGNING_PRIVATE_KEY` and
-  `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`; the public v0.2.6 release contains the
+  `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`; the public v0.2.7 release contains the
   installer, its `.sig`, and `latest.json`. Verified end-to-end on 2026-12-20:
   a 0.1.0 install updated through 0.1.1 to 0.1.2 via the real UI; later
   versions were installed from their signed NSIS builds.

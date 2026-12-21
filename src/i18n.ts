@@ -437,6 +437,11 @@ export const zhCN: Record<string, string> = {
   "ui_438": "读取文件失败：{p0}",
   "ui_439": "人设已修改，保存后生效。",
   "ui_440": "未保存",
+  "ui_466": "移动频率",
+  "ui_467": "低",
+  "ui_468": "中",
+  "ui_469": "高",
+  "ui_470": "频率低：很少移动；中/高：移动一段后会有停顿，再随机向左或向右移动。碰到屏幕边缘会反向。",
 };
 
 export function t(key: string, params?: Record<string, unknown>): string {

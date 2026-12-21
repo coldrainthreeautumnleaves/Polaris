@@ -1487,6 +1487,23 @@ select:focus-visible {
   accent-color: var(--accent, #4568d8);
 }
 
+.pet-frequency-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.pet-frequency-control select {
+  min-height: 32px;
+  padding: 4px 8px;
+  border: 1px solid #dce1eb;
+  border-radius: 8px;
+  background: #fff;
+  color: inherit;
+  font: inherit;
+}
+
 .chat-panel .composer-actions {
   flex-wrap: wrap;
   justify-content: flex-end;

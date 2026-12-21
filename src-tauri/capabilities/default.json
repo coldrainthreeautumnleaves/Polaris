@@ -59,6 +59,7 @@
     "allow-pet-save-position",
     "allow-pet-walk-step",
     "allow-pet-set-click-through",
+    "allow-pet-set-move-frequency",
     "allow-list-tasks",
     "allow-create-task",
     "allow-update-task-status",

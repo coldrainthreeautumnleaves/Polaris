@@ -2,7 +2,7 @@ use crate::AppState;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use tauri::{
-    AppHandle, LogicalSize, Manager, PhysicalPosition, State, WebviewUrl, WebviewWindow,
+    AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, State, WebviewUrl, WebviewWindow,
     WebviewWindowBuilder,
 };
 
@@ -25,10 +25,23 @@ pub struct PetWindowPrefs {
     pub y: Option<i32>,
     #[serde(default)]
     pub click_through: bool,
+    #[serde(default = "default_move_frequency")]
+    pub move_frequency: String,
 }
 
 fn default_pet_size() -> u32 {
     DEFAULT_PET_SIZE
+}
+
+fn default_move_frequency() -> String {
+    "medium".to_string()
+}
+
+fn normalize_move_frequency(frequency: &str) -> String {
+    match frequency {
+        "low" | "medium" | "high" => frequency.to_string(),
+        _ => default_move_frequency(),
+    }
 }
 
 impl Default for PetWindowPrefs {
@@ -39,6 +52,7 @@ impl Default for PetWindowPrefs {
             x: None,
             y: None,
             click_through: false,
+            move_frequency: default_move_frequency(),
         }
     }
 }
@@ -49,6 +63,7 @@ pub struct PetWindowState {
     pub visible: bool,
     pub size: u32,
     pub click_through: bool,
+    pub move_frequency: String,
 }
 
 fn read_prefs(conn: &Connection) -> Result<PetWindowPrefs, String> {
@@ -65,6 +80,7 @@ fn read_prefs(conn: &Connection) -> Result<PetWindowPrefs, String> {
     };
     let mut prefs: PetWindowPrefs = serde_json::from_str(&raw).unwrap_or_default();
     prefs.size = prefs.size.clamp(MIN_PET_SIZE, MAX_PET_SIZE);
+    prefs.move_frequency = normalize_move_frequency(&prefs.move_frequency);
     Ok(prefs)
 }
 
@@ -200,6 +216,7 @@ fn current_state(app: &AppHandle, prefs: &PetWindowPrefs) -> PetWindowState {
         visible,
         size: prefs.size,
         click_through: prefs.click_through,
+        move_frequency: prefs.move_frequency.clone(),
     }
 }
 
@@ -352,6 +369,29 @@ pub async fn pet_set_click_through(
     Ok(current_state(&app, &prefs))
 }
 
+#[tauri::command]
+pub async fn pet_set_move_frequency(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    frequency: String,
+) -> Result<PetWindowState, String> {
+    if !matches!(frequency.as_str(), "low" | "medium" | "high") {
+        return Err("移动频率无效".to_string());
+    }
+    let mut prefs = {
+        let conn = lock_db(&state)?;
+        read_prefs(&conn)?
+    };
+    prefs.move_frequency = frequency.clone();
+    {
+        let conn = lock_db(&state)?;
+        write_prefs(&conn, &prefs)?;
+    }
+    app.emit("pet-motion-changed", &frequency)
+        .map_err(|e| format!("广播移动频率失败：{e}"))?;
+    Ok(current_state(&app, &prefs))
+}
+
 fn next_walk_x(x: i32, min_x: i32, max_x: i32, direction: i32, step: i32) -> (i32, i32) {
     let direction = if direction < 0 { -1 } else { 1 };
     let mut next_x = x + direction * step;
@@ -420,7 +460,13 @@ mod tests {
     fn pet_preferences_default_and_clamp() {
         let default = PetWindowPrefs::default();
         assert_eq!(default.size, DEFAULT_PET_SIZE);
+        assert_eq!(default.move_frequency, "medium");
         assert!(!default.visible);
+        let old_state: PetWindowPrefs = serde_json::from_str("{}").unwrap();
+        assert_eq!(old_state.move_frequency, "medium");
+        assert_eq!(normalize_move_frequency("low"), "low");
+        assert_eq!(normalize_move_frequency("high"), "high");
+        assert_eq!(normalize_move_frequency("unknown"), "medium");
         let mut prefs = PetWindowPrefs {
             size: 8,
             ..Default::default()

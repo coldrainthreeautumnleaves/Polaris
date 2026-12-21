@@ -1,11 +1,26 @@
 import { useEffect, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { t } from "./i18n";
 import "./pet.css";
 
 const BUBBLE_KEYS = ["ui_390", "ui_391", "ui_392", "ui_393"] as const;
+type MoveFrequency = "low" | "medium" | "high";
+type MotionSchedule = { restMin: number; restMax: number; moveMin: number; moveMax: number };
+const MOTION_SCHEDULES: Record<MoveFrequency, MotionSchedule> = {
+    low: { restMin: 120_000, restMax: 300_000, moveMin: 2_000, moveMax: 4_000 },
+    medium: { restMin: 20_000, restMax: 40_000, moveMin: 4_000, moveMax: 8_000 },
+    high: { restMin: 8_000, restMax: 15_000, moveMin: 6_000, moveMax: 10_000 },
+};
+const WALK_STEP_INTERVAL_MS = 80;
+function isMoveFrequency(value: unknown): value is MoveFrequency {
+    return value === "low" || value === "medium" || value === "high";
+}
+function randomBetween(min: number, max: number): number {
+    return min + Math.floor(Math.random() * (max - min + 1));
+}
 
 type PointerStart = {
     x: number;
@@ -16,6 +31,8 @@ type PointerStart = {
 export default function PetApp() {
     const [mood, setMood] = useState<"idle" | "poked" | "dragging">("idle");
     const [bubble, setBubble] = useState<string | null>(null);
+    const [moveFrequency, setMoveFrequency] = useState<MoveFrequency>("medium");
+    const directionRef = useRef<number>(Math.random() < 0.5 ? -1 : 1);
     const pointer = useRef<PointerStart | null>(null);
     const draggingRef = useRef(false);
     const pokeCount = useRef(0);
@@ -78,16 +95,66 @@ export default function PetApp() {
 
     useEffect(() => {
         let disposed = false;
-        let direction = 1;
+        let unlisten: (() => void) | null = null;
+        void (async () => {
+            try {
+                const state = await invoke<{ moveFrequency?: string }>("pet_get_state");
+                if (!disposed && isMoveFrequency(state.moveFrequency))
+                    setMoveFrequency(state.moveFrequency);
+            }
+            catch {
+                // Keep the medium default if the saved state cannot be read.
+            }
+            try {
+                unlisten = await listen<string>("pet-motion-changed", (event) => {
+                    if (!disposed && isMoveFrequency(event.payload))
+                        setMoveFrequency(event.payload);
+                });
+                if (disposed)
+                    unlisten();
+            }
+            catch {
+                // The setting still applies after reopening if events are unavailable.
+            }
+        })();
+        return () => {
+            disposed = true;
+            unlisten?.();
+        };
+    }, []);
+
+    useEffect(() => {
+        let disposed = false;
         let busy = false;
+        const schedule = MOTION_SCHEDULES[moveFrequency];
+        let phase: "rest" | "move" = "move";
+        let phaseUntil = Date.now() + randomBetween(schedule.moveMin, schedule.moveMax);
+        directionRef.current = Math.random() < 0.5 ? -1 : 1;
         const tick = async () => {
             if (disposed || busy || draggingRef.current || document.visibilityState !== "visible")
                 return;
+            const now = Date.now();
+            if (phase === "move") {
+                if (now >= phaseUntil) {
+                    phase = "rest";
+                    phaseUntil = now + randomBetween(schedule.restMin, schedule.restMax);
+                    return;
+                }
+            }
+            else {
+                if (now < phaseUntil)
+                    return;
+                phase = "move";
+                phaseUntil = now + randomBetween(schedule.moveMin, schedule.moveMax);
+                directionRef.current = Math.random() < 0.5 ? -1 : 1;
+            }
             busy = true;
             try {
+                const direction = directionRef.current;
                 const nextDirection = await invoke<number>("pet_walk_step", { direction });
-                if (nextDirection !== null && nextDirection !== undefined)
-                    direction = nextDirection;
+                if (nextDirection === 1 || nextDirection === -1) {
+                    directionRef.current = nextDirection;
+                }
             }
             catch {
                 // Walking is optional; the pet stays usable if the window cannot move.
@@ -98,12 +165,12 @@ export default function PetApp() {
         };
         const timer = window.setInterval(() => {
             void tick();
-        }, 80);
+        }, WALK_STEP_INTERVAL_MS);
         return () => {
             disposed = true;
             window.clearInterval(timer);
         };
-    }, []);
+    }, [moveFrequency]);
 
     const showBubble = (text: string) => {
         setBubble(text);
