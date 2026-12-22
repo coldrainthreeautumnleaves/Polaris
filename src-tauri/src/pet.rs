@@ -27,6 +27,8 @@ pub struct PetWindowPrefs {
     pub click_through: bool,
     #[serde(default = "default_move_frequency")]
     pub move_frequency: String,
+    #[serde(default = "default_pet_skin")]
+    pub skin: String,
 }
 
 fn default_pet_size() -> u32 {
@@ -35,6 +37,17 @@ fn default_pet_size() -> u32 {
 
 fn default_move_frequency() -> String {
     "medium".to_string()
+}
+
+fn default_pet_skin() -> String {
+    "star".to_string()
+}
+
+fn normalize_pet_skin(skin: &str) -> String {
+    match skin {
+        "star" | "dafeiyu" => skin.to_string(),
+        _ => default_pet_skin(),
+    }
 }
 
 fn normalize_move_frequency(frequency: &str) -> String {
@@ -53,6 +66,7 @@ impl Default for PetWindowPrefs {
             y: None,
             click_through: false,
             move_frequency: default_move_frequency(),
+            skin: default_pet_skin(),
         }
     }
 }
@@ -64,6 +78,7 @@ pub struct PetWindowState {
     pub size: u32,
     pub click_through: bool,
     pub move_frequency: String,
+    pub skin: String,
 }
 
 fn read_prefs(conn: &Connection) -> Result<PetWindowPrefs, String> {
@@ -81,6 +96,7 @@ fn read_prefs(conn: &Connection) -> Result<PetWindowPrefs, String> {
     let mut prefs: PetWindowPrefs = serde_json::from_str(&raw).unwrap_or_default();
     prefs.size = prefs.size.clamp(MIN_PET_SIZE, MAX_PET_SIZE);
     prefs.move_frequency = normalize_move_frequency(&prefs.move_frequency);
+    prefs.skin = normalize_pet_skin(&prefs.skin);
     Ok(prefs)
 }
 
@@ -217,6 +233,7 @@ fn current_state(app: &AppHandle, prefs: &PetWindowPrefs) -> PetWindowState {
         size: prefs.size,
         click_through: prefs.click_through,
         move_frequency: prefs.move_frequency.clone(),
+        skin: prefs.skin.clone(),
     }
 }
 
@@ -392,6 +409,29 @@ pub async fn pet_set_move_frequency(
     Ok(current_state(&app, &prefs))
 }
 
+#[tauri::command]
+pub async fn pet_set_skin(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    skin: String,
+) -> Result<PetWindowState, String> {
+    if !matches!(skin.as_str(), "star" | "dafeiyu") {
+        return Err("伙伴形象无效".to_string());
+    }
+    let mut prefs = {
+        let conn = lock_db(&state)?;
+        read_prefs(&conn)?
+    };
+    prefs.skin = skin.clone();
+    {
+        let conn = lock_db(&state)?;
+        write_prefs(&conn, &prefs)?;
+    }
+    app.emit("pet-skin-changed", &skin)
+        .map_err(|e| format!("广播伙伴形象失败：{e}"))?;
+    Ok(current_state(&app, &prefs))
+}
+
 fn next_walk_x(x: i32, min_x: i32, max_x: i32, direction: i32, step: i32) -> (i32, i32) {
     let direction = if direction < 0 { -1 } else { 1 };
     let mut next_x = x + direction * step;
@@ -461,9 +501,13 @@ mod tests {
         let default = PetWindowPrefs::default();
         assert_eq!(default.size, DEFAULT_PET_SIZE);
         assert_eq!(default.move_frequency, "medium");
+        assert_eq!(default.skin, "star");
         assert!(!default.visible);
         let old_state: PetWindowPrefs = serde_json::from_str("{}").unwrap();
         assert_eq!(old_state.move_frequency, "medium");
+        assert_eq!(old_state.skin, "star");
+        assert_eq!(normalize_pet_skin("dafeiyu"), "dafeiyu");
+        assert_eq!(normalize_pet_skin("unknown"), "star");
         assert_eq!(normalize_move_frequency("low"), "low");
         assert_eq!(normalize_move_frequency("high"), "high");
         assert_eq!(normalize_move_frequency("unknown"), "medium");

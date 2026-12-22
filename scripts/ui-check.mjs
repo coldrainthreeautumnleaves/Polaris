@@ -245,29 +245,35 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
           return null;
         }
         if (cmd === "pet_get_state") {
-          return { visible: Boolean(window.__petVisible), size: Number(window.__petSize ?? 176), clickThrough: Boolean(window.__petClickThrough), moveFrequency: window.__petMoveFrequency ?? "medium" };
+          if (window.__petSkin === undefined) window.__petSkin = String(mockData.petSkin ?? "star");
+          return { visible: Boolean(window.__petVisible), size: Number(window.__petSize ?? 176), clickThrough: Boolean(window.__petClickThrough), moveFrequency: window.__petMoveFrequency ?? "medium", skin: window.__petSkin ?? "star" };
         }
         if (cmd === "pet_set_visible") {
           window.__petVisible = Boolean(args.visible);
-          return { visible: window.__petVisible, size: Number(window.__petSize ?? 176), clickThrough: Boolean(window.__petClickThrough), moveFrequency: window.__petMoveFrequency ?? "medium" };
+          return { visible: window.__petVisible, size: Number(window.__petSize ?? 176), clickThrough: Boolean(window.__petClickThrough), moveFrequency: window.__petMoveFrequency ?? "medium", skin: window.__petSkin ?? "star" };
         }
         if (cmd === "pet_set_size") {
           window.__petSize = Number(args.size);
-          return { visible: Boolean(window.__petVisible), size: window.__petSize, clickThrough: Boolean(window.__petClickThrough), moveFrequency: window.__petMoveFrequency ?? "medium" };
+          return { visible: Boolean(window.__petVisible), size: window.__petSize, clickThrough: Boolean(window.__petClickThrough), moveFrequency: window.__petMoveFrequency ?? "medium", skin: window.__petSkin ?? "star" };
         }
         if (cmd === "pet_set_click_through") {
           window.__petClickThrough = Boolean(args.enabled);
-          return { visible: Boolean(window.__petVisible), size: Number(window.__petSize ?? 176), clickThrough: window.__petClickThrough, moveFrequency: window.__petMoveFrequency ?? "medium" };
+          return { visible: Boolean(window.__petVisible), size: Number(window.__petSize ?? 176), clickThrough: window.__petClickThrough, moveFrequency: window.__petMoveFrequency ?? "medium", skin: window.__petSkin ?? "star" };
         }
         if (cmd === "pet_set_move_frequency") {
           window.__petMoveFrequency = String(args.frequency ?? "medium");
-          return { visible: Boolean(window.__petVisible), size: Number(window.__petSize ?? 176), clickThrough: Boolean(window.__petClickThrough), moveFrequency: window.__petMoveFrequency };
+          return { visible: Boolean(window.__petVisible), size: Number(window.__petSize ?? 176), clickThrough: Boolean(window.__petClickThrough), moveFrequency: window.__petMoveFrequency, skin: window.__petSkin ?? "star" };
+        }
+        if (cmd === "pet_set_skin") {
+          window.__petSkin = String(args.skin ?? "star");
+          return { visible: Boolean(window.__petVisible), size: Number(window.__petSize ?? 176), clickThrough: Boolean(window.__petClickThrough), moveFrequency: window.__petMoveFrequency ?? "medium", skin: window.__petSkin };
         }
         if (cmd === "pet_save_position") {
           return null;
         }
         if (cmd === "pet_walk_step") {
           window.__petWalks = Number(window.__petWalks ?? 0) + 1;
+          window.__lastPetWalkDirection = args.direction ?? 1;
           return args.direction ?? 1;
         }
         if (cmd === "agent_send") {
@@ -680,6 +686,32 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
   await page.locator(".settings-close-button").click();
   await page.waitForTimeout(200);
   console.log("settings closed:", (await page.locator(".settings-modal").count()) === 0);
+  await browser.close();
+}
+
+{
+  const { browser, page, errors } = await open(makeMocks({ petSkin: "dafeiyu" }), { width: 280, height: 280 }, "/pet.html");
+  const dafeiyuArt = page.locator(".pet-art-dafeiyu");
+  await dafeiyuArt.waitFor();
+  await page.waitForFunction(() => (window.__petWalks ?? 0) > 0);
+  await page.waitForTimeout(100);
+  const loaded = await dafeiyuArt.evaluate((element) => element.complete && element.naturalWidth > 0);
+  const facingDirection = await page.evaluate(() => window.__lastPetWalkDirection);
+  const art = await dafeiyuArt.evaluate((element) => ({ flipped: element.classList.contains("pet-art-flipped"), src: element.currentSrc }));
+  const facingOk = art.flipped === (facingDirection === 1) && /\/side(?:-[^/]*)?\.png$/.test(art.src);
+  console.log("pet-skin-dafeiyu:", "img:", await dafeiyuArt.count(), "loaded:", loaded, "facingDirection:", facingDirection, "flipped:", art.flipped, "sideFacingOk:", facingOk, "errors:", errors);
+  await page.screenshot({ path: path.join(outDir, "ui-37-pet-dafeiyu.png") });
+  // Force the opposite starting direction and verify the mirrored branch too.
+  await page.addInitScript(() => { Math.random = () => 0.9; });
+  await page.reload({ waitUntil: "networkidle" });
+  await page.locator(".pet-art-dafeiyu").waitFor();
+  await page.waitForFunction(() => (window.__petWalks ?? 0) > 0);
+  await page.waitForTimeout(100);
+  const rightDirection = await page.evaluate(() => window.__lastPetWalkDirection);
+  const rightArt = await page.locator(".pet-art-dafeiyu").evaluate((element) => ({ flipped: element.classList.contains("pet-art-flipped"), src: element.currentSrc }));
+  const rightFacingOk = rightDirection === 1 && rightArt.flipped && /\/side(?:-[^/]*)?\.png$/.test(rightArt.src);
+  console.log("pet-skin-dafeiyu-right:", "facingDirection:", rightDirection, "flipped:", rightArt.flipped, "sideFacingOk:", rightFacingOk, "errors:", errors);
+  await page.screenshot({ path: path.join(outDir, "ui-37-pet-dafeiyu-right.png") });
   await browser.close();
 }
 
@@ -1728,11 +1760,16 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
   });
   await page.waitForTimeout(350);
   const petSizeAfter = await page.evaluate(() => window.__petSize);
-  const frequencySelect = petPanel.locator(".pet-frequency-control select");
+  const frequencySelect = petPanel.locator(".pet-frequency-control select").first();
   const frequencyBefore = await frequencySelect.inputValue();
   await frequencySelect.selectOption("high");
   await page.waitForTimeout(120);
   const frequencyAfter = await page.evaluate(() => window.__petMoveFrequency);
+  const skinSelect = petPanel.locator(".pet-skin-control select");
+  const skinBefore = await skinSelect.inputValue();
+  await skinSelect.selectOption("dafeiyu");
+  await page.waitForTimeout(150);
+  const skinAfter = await page.evaluate(() => window.__petSkin);
   const clickThroughToggle = petPanel.locator(".pet-click-through-toggle input");
   await clickThroughToggle.check();
   await page.waitForTimeout(120);
@@ -1752,6 +1789,8 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
     petSizeAfter,
     "frequency:",
     frequencyBefore === "medium" && frequencyAfter === "high",
+    "skin:",
+    skinBefore === "star" && skinAfter === "dafeiyu",
     "clickThrough:",
     clickThroughOn && clickThroughChecked,
     "autoSpeakSaved:",

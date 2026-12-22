@@ -134,6 +134,24 @@ html.pet-document body {
   animation: pet-drag 0.55s ease-in-out infinite alternate;
 }
 
+.pet-art-dafeiyu {
+  object-fit: contain;
+  object-position: center bottom;
+  user-select: none;
+}
+
+.pet-art-flipped {
+  transform: scaleX(-1);
+}
+
+.pet-shell[data-mood="poked"] .pet-art-dafeiyu {
+  animation: pet-poke 0.56s cubic-bezier(0.2, 1.2, 0.4, 1);
+}
+
+.pet-shell[data-mood="dragging"] .pet-art-dafeiyu {
+  animation: pet-drag 0.55s ease-in-out infinite alternate;
+}
+
 .pet-bubble {
   position: absolute;
   top: 0;

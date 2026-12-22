@@ -116,6 +116,14 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
   伙伴对话 dialog in the sidebar has its own input and history (its task is
   filtered out of the main session list); a user message can be forwarded to
   the main chat and completed main-chat replies are reported back in the dialog.
+- **Switchable pet skin (0.2.9, WIP — not released yet)**: 外观 → 桌面伙伴 adds a 伙伴形象 selector.
+  小极星 (0.2.0 self-drawn SVG) stays the default, and 大肥鱼 can be selected
+  using the MIT-licensed fan-made whale-girl sprites from
+  [1190fasheqi/dafeiyu-pet](https://github.com/1190fasheqi/dafeiyu-pet)
+  (notice and license are kept under `src/assets/dafeiyu/`). The pet shows its
+  front view at rest, uses the side view while walking (the source side view
+  faces left; moving right mirrors it), and keeps poke/drag motion on the
+  image.
 - **File overwrite backups + undo**: every `write_file` stores the previous file
   content, path, task, previous-existence flag and the SHA-256 of the written
   content in the `file_backups` table before touching the file. Settings → 数据与审计

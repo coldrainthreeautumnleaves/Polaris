@@ -15,7 +15,7 @@ import "./App.css";
 import "./visual-refresh.css";
 type SettingsTab = "provider" | "data" | "memory" | "knowledge" | "terminal" | "capabilities" | "appearance" | "reminders";
 type ThemeId = "navy" | "mist" | "clay" | "ink" | "violet";
-type PetWindowState = { visible: boolean; size: number; clickThrough: boolean; moveFrequency: string };
+type PetWindowState = { visible: boolean; size: number; clickThrough: boolean; moveFrequency: string; skin: string };
 type ThemePreset = {
     id: ThemeId;
     name: string;
@@ -3841,6 +3841,21 @@ function AppearancePage({ theme, onThemeChange, }: {
             setPetBusy(false);
         }
     };
+    const setPetSkin = async (skin: "star" | "dafeiyu") => {
+        if (!petState || petBusy)
+            return;
+        setPetBusy(true);
+        setPetError(null);
+        try {
+            setPetState(await invoke<PetWindowState>("pet_set_skin", { skin }));
+        }
+        catch (err) {
+            setPetError(errorText(err));
+        }
+        finally {
+            setPetBusy(false);
+        }
+    };
     const changeAutoSpeak = (enabled: boolean) => {
         setAutoSpeak(enabled);
         try {
@@ -3910,9 +3925,17 @@ function AppearancePage({ theme, onThemeChange, }: {
               <option value="high">{t("ui_469")}</option>
             </select>
           </label>
+          <label className="pet-frequency-control pet-skin-control">
+            <span>{t("ui_487")}</span>
+            <select value={petState?.skin ?? "star"} disabled={!petState || petBusy} onChange={(event) => void setPetSkin(event.target.value as "star" | "dafeiyu")}>
+              <option value="star">{t("ui_488")}</option>
+              <option value="dafeiyu">{t("ui_489")}</option>
+            </select>
+          </label>
         </div>
         <p className="small muted">{t("ui_396")}</p>
         <p className="small muted">{t("ui_470")}</p>
+        <p className="small muted">{t("ui_490")}</p>
         <label className="pet-click-through-toggle">
           <input type="checkbox" checked={Boolean(petState?.clickThrough)} disabled={!petState || petBusy} onChange={(event) => void setPetClickThrough(event.target.checked)}/>
           <span>{t("ui_408")}</span>

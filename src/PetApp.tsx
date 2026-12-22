@@ -4,10 +4,15 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { t } from "./i18n";
+import dafeiyuFront from "./assets/dafeiyu/front.png";
+import dafeiyuSide from "./assets/dafeiyu/side.png";
 import "./pet.css";
 
 const BUBBLE_KEYS = ["ui_390", "ui_391", "ui_392", "ui_393"] as const;
 type MoveFrequency = "low" | "medium" | "high";
+type PetSkin = "star" | "dafeiyu";
+// The source side-view PNG faces left. Rightward movement mirrors it.
+type WalkFacing = "front" | "left" | "right";
 type MotionSchedule = { restMin: number; restMax: number; moveMin: number; moveMax: number };
 const MOTION_SCHEDULES: Record<MoveFrequency, MotionSchedule> = {
     low: { restMin: 120_000, restMax: 300_000, moveMin: 2_000, moveMax: 4_000 },
@@ -17,6 +22,9 @@ const MOTION_SCHEDULES: Record<MoveFrequency, MotionSchedule> = {
 const WALK_STEP_INTERVAL_MS = 80;
 function isMoveFrequency(value: unknown): value is MoveFrequency {
     return value === "low" || value === "medium" || value === "high";
+}
+function isPetSkin(value: unknown): value is PetSkin {
+    return value === "star" || value === "dafeiyu";
 }
 function randomBetween(min: number, max: number): number {
     return min + Math.floor(Math.random() * (max - min + 1));
@@ -32,6 +40,8 @@ export default function PetApp() {
     const [mood, setMood] = useState<"idle" | "poked" | "dragging">("idle");
     const [bubble, setBubble] = useState<string | null>(null);
     const [moveFrequency, setMoveFrequency] = useState<MoveFrequency>("medium");
+    const [skin, setSkin] = useState<PetSkin>("star");
+    const [walkFacing, setWalkFacing] = useState<WalkFacing>("front");
     const directionRef = useRef<number>(Math.random() < 0.5 ? -1 : 1);
     const pointer = useRef<PointerStart | null>(null);
     const draggingRef = useRef(false);
@@ -96,11 +106,14 @@ export default function PetApp() {
     useEffect(() => {
         let disposed = false;
         let unlisten: (() => void) | null = null;
+        let unlistenSkin: (() => void) | null = null;
         void (async () => {
             try {
-                const state = await invoke<{ moveFrequency?: string }>("pet_get_state");
+                const state = await invoke<{ moveFrequency?: string; skin?: string }>("pet_get_state");
                 if (!disposed && isMoveFrequency(state.moveFrequency))
                     setMoveFrequency(state.moveFrequency);
+                if (!disposed && isPetSkin(state.skin))
+                    setSkin(state.skin);
             }
             catch {
                 // Keep the medium default if the saved state cannot be read.
@@ -110,8 +123,14 @@ export default function PetApp() {
                     if (!disposed && isMoveFrequency(event.payload))
                         setMoveFrequency(event.payload);
                 });
-                if (disposed)
+                unlistenSkin = await listen<string>("pet-skin-changed", (event) => {
+                    if (!disposed && isPetSkin(event.payload))
+                        setSkin(event.payload);
+                });
+                if (disposed) {
                     unlisten();
+                    unlistenSkin();
+                }
             }
             catch {
                 // The setting still applies after reopening if events are unavailable.
@@ -120,6 +139,7 @@ export default function PetApp() {
         return () => {
             disposed = true;
             unlisten?.();
+            unlistenSkin?.();
         };
     }, []);
 
@@ -130,6 +150,7 @@ export default function PetApp() {
         let phase: "rest" | "move" = "move";
         let phaseUntil = Date.now() + randomBetween(schedule.moveMin, schedule.moveMax);
         directionRef.current = Math.random() < 0.5 ? -1 : 1;
+        setWalkFacing("front");
         const tick = async () => {
             if (disposed || busy || draggingRef.current || document.visibilityState !== "visible")
                 return;
@@ -138,6 +159,7 @@ export default function PetApp() {
                 if (now >= phaseUntil) {
                     phase = "rest";
                     phaseUntil = now + randomBetween(schedule.restMin, schedule.restMax);
+                    setWalkFacing("front");
                     return;
                 }
             }
@@ -153,6 +175,7 @@ export default function PetApp() {
                 const direction = directionRef.current;
                 const nextDirection = await invoke<number>("pet_walk_step", { direction });
                 if (nextDirection === 1 || nextDirection === -1) {
+                    setWalkFacing(direction === -1 ? "left" : "right");
                     directionRef.current = nextDirection;
                 }
             }
@@ -263,7 +286,7 @@ export default function PetApp() {
             }
         }}
       >
-        <svg viewBox="0 0 200 200" className="pet-art" aria-hidden="true">
+        {skin === "dafeiyu" ? (<img className={`pet-art pet-art-dafeiyu${walkFacing === "right" ? " pet-art-flipped" : ""}`} src={walkFacing === "front" ? dafeiyuFront : dafeiyuSide} alt="" draggable={false}/>) : (<svg viewBox="0 0 200 200" className="pet-art" aria-hidden="true">
           <defs>
             <radialGradient id="pet-glow" cx="50%" cy="46%" r="55%">
               <stop offset="0%" stopColor="#fff5c7" stopOpacity="0.95"/>
@@ -306,7 +329,7 @@ export default function PetApp() {
             <circle cx="158" cy="53" r="2.6" fill="#fff6c8" className="pet-spark pet-spark-two"/>
             <circle cx="154" cy="163" r="2.2" fill="#c5d4ff" className="pet-spark pet-spark-three"/>
           </g>
-        </svg>
+        </svg>)}
       </div>
     </main>);
 }
