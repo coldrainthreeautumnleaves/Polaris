@@ -123,7 +123,9 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
   (notice and license are kept under `src/assets/dafeiyu/`). The pet shows its
   front view at rest, uses the side view while walking (the source side view
   faces left; moving right mirrors it), and keeps poke/drag motion on the
-  image.
+  image. Medium/high movement also picks between a stroll and a brisk burst
+  and injects occasional look-around, hop, or pause flourishes; while resting
+  it sometimes looks around or hops. Low stays quiet.
 - **File overwrite backups + undo**: every `write_file` stores the previous file
   content, path, task, previous-existence flag and the SHA-256 of the written
   content in the `file_backups` table before touching the file. Settings → 数据与审计

@@ -13,6 +13,8 @@ type MoveFrequency = "low" | "medium" | "high";
 type PetSkin = "star" | "dafeiyu";
 // The source side-view PNG faces left. Rightward movement mirrors it.
 type WalkFacing = "front" | "left" | "right";
+type PetAction = "idle" | "walk" | "brisk" | "look" | "hop" | "pause";
+type Flourish = "look" | "hop" | "pause";
 type MotionSchedule = { restMin: number; restMax: number; moveMin: number; moveMax: number };
 const MOTION_SCHEDULES: Record<MoveFrequency, MotionSchedule> = {
     low: { restMin: 120_000, restMax: 300_000, moveMin: 2_000, moveMax: 4_000 },
@@ -20,6 +22,12 @@ const MOTION_SCHEDULES: Record<MoveFrequency, MotionSchedule> = {
     high: { restMin: 8_000, restMax: 15_000, moveMin: 6_000, moveMax: 10_000 },
 };
 const WALK_STEP_INTERVAL_MS = 80;
+const BRISK_STEP_INTERVAL_MS = 45;
+const FLOURISH_WEIGHTS: ReadonlyArray<readonly [Flourish, number]> = [
+    ["look", 38],
+    ["hop", 27],
+    ["pause", 35],
+];
 function isMoveFrequency(value: unknown): value is MoveFrequency {
     return value === "low" || value === "medium" || value === "high";
 }
@@ -28,6 +36,15 @@ function isPetSkin(value: unknown): value is PetSkin {
 }
 function randomBetween(min: number, max: number): number {
     return min + Math.floor(Math.random() * (max - min + 1));
+}
+function pickFlourish(): Flourish {
+    let roll = Math.random() * FLOURISH_WEIGHTS.reduce((total, [, weight]) => total + weight, 0);
+    for (const [kind, weight] of FLOURISH_WEIGHTS) {
+        roll -= weight;
+        if (roll < 0)
+            return kind;
+    }
+    return "pause";
 }
 
 type PointerStart = {
@@ -42,6 +59,7 @@ export default function PetApp() {
     const [moveFrequency, setMoveFrequency] = useState<MoveFrequency>("medium");
     const [skin, setSkin] = useState<PetSkin>("star");
     const [walkFacing, setWalkFacing] = useState<WalkFacing>("front");
+    const [action, setAction] = useState<PetAction>("idle");
     const directionRef = useRef<number>(Math.random() < 0.5 ? -1 : 1);
     const pointer = useRef<PointerStart | null>(null);
     const draggingRef = useRef(false);
@@ -145,35 +163,151 @@ export default function PetApp() {
 
     useEffect(() => {
         let disposed = false;
-        let busy = false;
+        let timer: number | null = null;
         const schedule = MOTION_SCHEDULES[moveFrequency];
+        const rich = moveFrequency !== "low";
         let phase: "rest" | "move" = "move";
         let phaseUntil = Date.now() + randomBetween(schedule.moveMin, schedule.moveMax);
+        let actionKind: "none" | Flourish = "none";
+        let actionUntil = 0;
+        let lookStage = 0;
+        let lookSwitchAt = 0;
+        let nextFlourishAt = Date.now() + randomBetween(rich ? 2200 : 4000, rich ? 3800 : 5200);
+        let nextIdleFidgetAt = Date.now() + randomBetween(9000, 18000);
+        let pace: "walk" | "brisk" = "walk";
+
+        const startMove = (now: number) => {
+            phase = "move";
+            phaseUntil = now + randomBetween(schedule.moveMin, schedule.moveMax);
+            directionRef.current = Math.random() < 0.5 ? -1 : 1;
+            pace = rich && Math.random() < (moveFrequency === "high" ? 0.34 : 0.24) ? "brisk" : "walk";
+            actionKind = "none";
+            nextFlourishAt = now + randomBetween(rich ? 2200 : 4000, rich ? 3800 : 5200);
+            setWalkFacing(directionRef.current === -1 ? "left" : "right");
+            setAction(pace);
+        };
+        const enterRest = (now: number) => {
+            phase = "rest";
+            phaseUntil = now + randomBetween(schedule.restMin, schedule.restMax);
+            actionKind = "none";
+            pace = "walk";
+            nextIdleFidgetAt = now + randomBetween(9000, 18000);
+            setWalkFacing("front");
+            setAction("idle");
+        };
+        const startLook = (now: number, duration: number) => {
+            actionKind = "look";
+            lookStage = 1;
+            lookSwitchAt = now + 480;
+            actionUntil = now + duration;
+            setWalkFacing("left");
+            setAction("look");
+        };
+        const advanceLook = (now: number): boolean => {
+            if (lookStage === 1 && now >= lookSwitchAt) {
+                lookStage = 2;
+                lookSwitchAt = now + 480;
+                setWalkFacing("right");
+            }
+            else if (lookStage === 2 && now >= lookSwitchAt) {
+                lookStage = 3;
+                setWalkFacing("front");
+            }
+            return now >= actionUntil;
+        };
+        const finishAction = (now: number) => {
+            actionKind = "none";
+            if (phase === "move") {
+                setWalkFacing(directionRef.current === -1 ? "left" : "right");
+                setAction(pace);
+                nextFlourishAt = now + randomBetween(rich ? 2400 : 4000, rich ? 4200 : 5200);
+            }
+            else {
+                setWalkFacing("front");
+                setAction("idle");
+                nextIdleFidgetAt = now + randomBetween(10000, 20000);
+            }
+        };
+
         directionRef.current = Math.random() < 0.5 ? -1 : 1;
-        setWalkFacing("front");
+        pace = rich && Math.random() < (moveFrequency === "high" ? 0.34 : 0.24) ? "brisk" : "walk";
+        setWalkFacing(directionRef.current === -1 ? "left" : "right");
+        setAction(pace);
+
         const tick = async () => {
-            if (disposed || busy || draggingRef.current || document.visibilityState !== "visible")
+            if (disposed)
+                return;
+            if (draggingRef.current || document.visibilityState !== "visible")
                 return;
             const now = Date.now();
-            if (phase === "move") {
+
+            if (phase === "rest") {
                 if (now >= phaseUntil) {
-                    phase = "rest";
-                    phaseUntil = now + randomBetween(schedule.restMin, schedule.restMax);
-                    setWalkFacing("front");
+                    startMove(now);
+                }
+                else {
+                    if (!rich)
+                        return;
+                    if (actionKind === "none") {
+                        if (now >= nextIdleFidgetAt) {
+                            if (Math.random() < 0.55) {
+                                startLook(now, 1400);
+                            }
+                            else {
+                                actionKind = "hop";
+                                actionUntil = now + 680;
+                                setAction("hop");
+                            }
+                        }
+                    }
+                    else if (actionKind === "look") {
+                        if (advanceLook(now))
+                            finishAction(now);
+                    }
+                    else if (now >= actionUntil) {
+                        finishAction(now);
+                    }
                     return;
                 }
             }
-            else {
-                if (now < phaseUntil)
-                    return;
-                phase = "move";
-                phaseUntil = now + randomBetween(schedule.moveMin, schedule.moveMax);
-                directionRef.current = Math.random() < 0.5 ? -1 : 1;
+
+            if (now >= phaseUntil) {
+                enterRest(now);
+                return;
             }
-            busy = true;
+            if (actionKind === "look") {
+                if (advanceLook(now))
+                    finishAction(now);
+                return;
+            }
+            if (actionKind === "hop" || actionKind === "pause") {
+                if (now < actionUntil)
+                    return;
+                finishAction(now);
+            }
+            else if (actionKind === "none" && rich && now >= nextFlourishAt) {
+                const next = pickFlourish();
+                if (next === "look") {
+                    startLook(now, 1500);
+                    return;
+                }
+                actionKind = next;
+                if (next === "hop") {
+                    actionUntil = now + 680;
+                    setAction("hop");
+                    return;
+                }
+                actionUntil = now + randomBetween(1300, 2200);
+                setWalkFacing("front");
+                setAction("pause");
+                return;
+            }
+
             try {
                 const direction = directionRef.current;
                 const nextDirection = await invoke<number>("pet_walk_step", { direction });
+                if (disposed || draggingRef.current)
+                    return;
                 if (nextDirection === 1 || nextDirection === -1) {
                     setWalkFacing(direction === -1 ? "left" : "right");
                     directionRef.current = nextDirection;
@@ -182,16 +316,22 @@ export default function PetApp() {
             catch {
                 // Walking is optional; the pet stays usable if the window cannot move.
             }
-            finally {
-                busy = false;
-            }
         };
-        const timer = window.setInterval(() => {
-            void tick();
-        }, WALK_STEP_INTERVAL_MS);
+        const scheduleNextTick = () => {
+            if (disposed)
+                return;
+            const interval = phase === "move" && actionKind === "none" && pace === "brisk"
+                ? BRISK_STEP_INTERVAL_MS
+                : WALK_STEP_INTERVAL_MS;
+            timer = window.setTimeout(() => {
+                void tick().finally(scheduleNextTick);
+            }, interval);
+        };
+        scheduleNextTick();
         return () => {
             disposed = true;
-            window.clearInterval(timer);
+            if (timer !== null)
+                window.clearTimeout(timer);
         };
     }, [moveFrequency]);
 
@@ -233,6 +373,8 @@ export default function PetApp() {
         start.dragging = true;
         draggingRef.current = true;
         setMood("dragging");
+        setAction("idle");
+        setWalkFacing("front");
         setBubble(null);
         void (async () => {
             try {
@@ -261,7 +403,7 @@ export default function PetApp() {
         void invoke("pet_set_visible", { visible: false }).catch(() => { });
     };
 
-    return (<main className="pet-shell" data-mood={mood}>
+    return (<main className="pet-shell" data-mood={mood} data-action={action} data-skin={skin}>
       <div className={`pet-bubble${bubble ? " pet-bubble-show" : ""}`} role="status" aria-live="polite">
         {bubble}
       </div>

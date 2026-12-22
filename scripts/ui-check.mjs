@@ -712,6 +712,29 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
   const rightFacingOk = rightDirection === 1 && rightArt.flipped && /\/side(?:-[^/]*)?\.png$/.test(rightArt.src);
   console.log("pet-skin-dafeiyu-right:", "facingDirection:", rightDirection, "flipped:", rightArt.flipped, "sideFacingOk:", rightFacingOk, "errors:", errors);
   await page.screenshot({ path: path.join(outDir, "ui-37-pet-dafeiyu-right.png") });
+  // With a fixed random value, the first flourish is a pause; it must face front while resting mid-walk.
+  await page.waitForFunction(() => document.querySelector(".pet-shell")?.dataset.action === "pause", null, { timeout: 6000 });
+  await page.waitForTimeout(120);
+  const pauseArt = await dafeiyuArt.evaluate((element) => ({ flipped: element.classList.contains("pet-art-flipped"), src: element.currentSrc }));
+  console.log("pet-action-pause:", "front:", /\/front(?:-[^/]*)?\.png$/.test(pauseArt.src) && !pauseArt.flipped, "art:", pauseArt.src.split("/").pop(), "flipped:", pauseArt.flipped, "errors:", errors);
+  await page.screenshot({ path: path.join(outDir, "ui-38-pet-pause.png") });
+  await page.waitForFunction(() => document.querySelector(".pet-shell")?.dataset.action === "walk", null, { timeout: 4000 });
+  // A different fixed random value starts a brisk burst, then a look-around flourish.
+  await page.addInitScript(() => { Math.random = () => 0.1; });
+  await page.reload({ waitUntil: "networkidle" });
+  await page.locator(".pet-art-dafeiyu").waitFor();
+  const briskSeen = await page.locator(".pet-shell[data-action='brisk']").count() > 0 || await page.waitForFunction(() => document.querySelector(".pet-shell")?.dataset.action === "brisk", null, { timeout: 1000 }).then(() => true).catch(() => false);
+  const lookSeen = await page.waitForFunction(() => document.querySelector(".pet-shell")?.dataset.action === "look", null, { timeout: 5000 }).then(() => true).catch(() => false);
+  console.log("pet-action-look:", "brisk:", briskSeen, "look:", lookSeen, "errors:", errors);
+  await page.screenshot({ path: path.join(outDir, "ui-38-pet-look.png") });
+  // A third fixed random value chooses a little hop flourish.
+  await page.addInitScript(() => { Math.random = () => 0.5; });
+  await page.reload({ waitUntil: "networkidle" });
+  await page.locator(".pet-art-dafeiyu").waitFor();
+  const hopSeen = await page.waitForFunction(() => document.querySelector(".pet-shell")?.dataset.action === "hop", null, { timeout: 4500 }).then(() => true).catch(() => false);
+  const hopAnimation = await page.locator(".pet-sprite").evaluate((element) => getComputedStyle(element).animationName);
+  console.log("pet-action-hop:", "hop:", hopSeen, "animation:", hopAnimation, "errors:", errors);
+  await page.screenshot({ path: path.join(outDir, "ui-38-pet-hop.png") });
   await browser.close();
 }
 
