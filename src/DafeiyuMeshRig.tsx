@@ -175,10 +175,11 @@ function walkPose(phase: number, motion: number): LocalPose {
     const legRU = -thigh * s;
     const legLD = knee * leftSwing;
     const legRD = knee * rightSwing;
+    const rootRot = (1.6 + 0.15 * Math.sin(2 * p)) * motion;
     return {
         ...ZERO_POSE,
         rootDy: -3.0 * Math.abs(Math.cos(p)) * motion,
-        rootRot: (1.6 + 0.15 * Math.sin(2 * p)) * motion,
+        rootRot,
         headRot: (-0.9 - 0.6 * Math.sin(p + 0.5)) * motion,
         // Arms swing opposite the legs, with slightly delayed elbows.
         armLU: -8 * s * motion,
@@ -189,9 +190,10 @@ function walkPose(phase: number, motion: number): LocalPose {
         legLD,
         legRU,
         legRD,
-        // Counter-rotate the feet so the shoes stay close to level.
-        legLF: -(legLU + legLD * 0.7) * 0.85,
-        legRF: -(legRU + legRD * 0.7) * 0.85,
+        // Keep the soles level relative to the ground: the ankle cancels the
+        // thigh+shin rotation completely, so toes do not curl upward.
+        legLF: -(rootRot + legLU + legLD),
+        legRF: -(rootRot + legRU + legRD),
         tail: 4.5 * Math.sin(p + 0.8) * motion,
     };
 }
@@ -283,8 +285,8 @@ function actionPose(mode: Exclude<MeshRigMode, "walk">, clock: number, motion: n
             armLU: -6 * s * motion, armRU: 6 * s * motion,
             armLD: 5 * motion, armRD: 5 * motion,
             legLU, legRU, legLD, legRD,
-            legLF: -(legLU + legLD * 0.7) * 0.85,
-            legRF: -(legRU + legRD * 0.7) * 0.85,
+            legLF: -(legLU + legLD),
+            legRF: -(legRU + legRD),
             tail: 4 * s * motion,
         };
     }
@@ -304,8 +306,8 @@ function actionPose(mode: Exclude<MeshRigMode, "walk">, clock: number, motion: n
             armLU: (15 * s + 8) * motion, armRU: (15 * s - 8) * motion,
             armLD: (8 + 5 * s) * motion, armRD: (8 - 5 * s) * motion,
             legLU, legRU, legLD, legRD,
-            legLF: -(legLU + legLD * 0.7) * 0.85,
-            legRF: -(legRU + legRD * 0.7) * 0.85,
+            legLF: -(legLU + legLD),
+            legRF: -(legRU + legRD),
             tail: 10 * s * motion,
         };
     }
@@ -322,8 +324,8 @@ function actionPose(mode: Exclude<MeshRigMode, "walk">, clock: number, motion: n
             headRot: 1.5 * s,
             armLU: 15 * s, armRU: -15 * s, armLD: 6 * s, armRD: 6 * s,
             legLU, legRU, legLD, legRD,
-            legLF: -(legLU + legLD * 0.7) * 0.85,
-            legRF: -(legRU + legRD * 0.7) * 0.85,
+            legLF: -(legLU + legLD),
+            legRF: -(legRU + legRD),
             tail: 4 * s,
         };
     }
