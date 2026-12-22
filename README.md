@@ -118,23 +118,21 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
   the main chat and completed main-chat replies are reported back in the dialog.
 - **Switchable pet skin (0.2.9, WIP — not released yet)**: 外观 → 桌面伙伴 adds a 伙伴形象 selector.
   小极星 (0.2.0 self-drawn SVG) stays the default, and 大肥鱼 can be selected
-  using MIT-licensed full-body VP9 animation clips from
-  [PC2005-cloud/dsh-pet](https://github.com/PC2005-cloud/dsh-pet) (9 clips:
-  idle breathing, look around, wave, cheer, stretch, stepping, dance, crouch,
-  pacing; notice and license under `src/assets/dshpet/`) plus a normal
-  three-frame walk cycle from
+  with a Polaris self-made WebGL mesh rig for **all** of its actions
+  (`src/DafeiyuMeshRig.tsx`, one texture under `src/assets/walkcycle/`). The
+  texture is MIT-declared art by
   [bauerelizabeth07139/dsh-pet-dafeiyu](https://github.com/bauerelizabeth07139/dsh-pet-dafeiyu)
-  (MIT; notice and license under `src/assets/walkcycle/`). The static
-  front/side sprites from MIT-licensed
-  [1190fasheqi/dafeiyu-pet](https://github.com/1190fasheqi/dafeiyu-pet) remain
-  under `src/assets/dafeiyu/` with their notice. At rest the pet shows the
-  breathing idle clip; while moving it uses the normal walk cycle (the source
-  frames are drawn facing right, so leftward movement mirrors them) with short
-  pauses, never a run. Ground speed is derived from the stride (0.174 × pet
-  height per 330 ms frame) and ramps up/down; the walk adds a small 4° lean and
-  bob, and turns with a 140 ms mirror transition. On click it alternates
-  wave/cheer clips. While resting it randomly looks around, stretches, steps,
-  dances, crouches, paces, waves or cheers. Low stays quiet.
+  (character artwork remains CC BY-NC-SA 4.0; see `src/assets/walkcycle/`).
+  The texture is skinned on a 50×62 grid (linear blend skinning in the
+  renderer) to root, head, upper/lower arms, upper/lower legs, feet and tail
+  bones, so there are no cut-head/cut-leg seams. Twelve poses share the same
+  skeleton: idle, walk, look, wave, cheer, stretch, step, dance, crouch, pacing,
+  poked and dragging. Walking swings hips, knees, ankles, shoulders, elbows and
+  the neck together, with a small root bob/lean; ground speed is
+  ~0.30× pet height/s with a 250 ms ramp, and leftward movement mirrors the
+  rig with a 140 ms transition. It never runs; medium/high may pause mid-walk.
+  Low stays quiet. No third-party VP9 clips or cutout PNG layers are used by
+  the 大肥鱼 skin now.
 - **File overwrite backups + undo**: every `write_file` stores the previous file
   content, path, task, previous-existence flag and the SHA-256 of the written
   content in the `file_backups` table before touching the file. Settings → 数据与审计

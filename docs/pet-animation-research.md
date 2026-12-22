@@ -1,0 +1,85 @@
+# 大肥鱼桌宠动作素材调研（2026-12-22）
+
+## 结论先行
+
+没有找到一份**授权明确、可直接商用、MIT/CC0、且自带大肥鱼 24fps 自然走路**
+的现成素材。当前"三帧 flipbook"是许可最干净的选择，但天然做不出自然
+的头、手、腿协调动作，用户已明确反馈僵硬。下一步应在下面三条路线中选一条，
+不应继续给三帧素材加 CSS 补丁。
+
+## 候选对比
+
+| 来源 | 内容 | 自然走路 | 许可与可用性 | 评价 |
+| --- | --- | --- | --- | --- |
+| [PC2005-cloud/dsh-pet](https://github.com/PC2005-cloud/dsh-pet) | 115 段透明 VP9 动画（640×360/1280×720 源文件），含东张西望、挥手、伸懒腰、踏步、宅舞、下蹲、踱步、开心跃动 | **没有正常步行**；只有侧身急躁跑、开心小跑、原地左转奔跑、螃蟹走路、原地踏步、踱步张望 | 代码 MIT；**大肥鱼形象/动画 CC BY-NC-SA 4.0**（非商用、署名、相同方式共享） | 动作库整体质量高，适合待机/手/头/全身小动作；不能充当自然步行 |
+| [bauerelizabeth07139/dsh-pet-dafeiyu](https://github.com/bauerelizabeth07139/dsh-pet-dafeiyu) | 18 个整身姿态 + 3 个走路帧 `walk1 / walkpass / walk2`；3 帧循环 | 有声明为 walk 的三帧；但 `walk2` 前后腿跨度过大，观感像跑；头部完全静止 | 仓库声明 MIT；角色原型仍涉及大肥鱼 CC BY-NC-SA 4.0 署名 | 目前唯一授权较清楚的整身步行素材；三帧 flipbook 头部/全身僵硬，不能满足要求 |
+| [zhouCode/dafeiyu-animation-kit](https://github.com/zhouCode/dafeiyu-animation-kit) | 31 段透明 WebP 图集，24fps，每段 124 帧；含 `walk_left`、`walk_right`、`idle_calm`、`wave`、`stretch`、`dance`、`jump`、`sit`、`think`、`shy` 等 | **有向左走、向右走两套完整 24fps 动画** | 代码 MIT；**美术授权状态未确认**，作者在 `ASSET-NOTICE.md` / `LICENSE-SCOPE.md` 明确写明图片不在 MIT 内、需自行确认授权 | 视觉与动作最匹配；如果用户接受"未明确授权、保留署名、不宣称为自有素材"的风险，可直接作为整套动画库 |
+| [PekolandBBQ/Deepseek-Dafeiyu-Chibi-3D-Model](https://github.com/PekolandBBQ/Deepseek-Dafeiyu-Chibi-3D-Model) | 带骨架 Q 版 3D GLB（24.5MB）16 段动画，包含自然走路、收步、裙摆/鲸尾回弹；`previews/maid-walk.webp` 可预览 | **有自然 3D 走路** | 角色模型/GLB：**CC BY-NC-SA 4.0**（非商用、署名、相同方式共享）；场景代码 AGPL-3.0；上游动作采样自 dsh-pet | 动作最自然，但需引入 Three.js/WebGL、体积增大 24.5MB，且改为 3D 渲染，非当前 2D 皮肤架构 |
+| [sxie19300-create/dafeiyu-pet](https://github.com/sxie19300-create/dafeiyu-pet) | WebGL2 体积宠物，26 帧图集，含待机/挥手/伸展/走跑等关键帧 | 有走/跑关键帧，但不是连续 24fps 步行序列 | 代码 MIT；**角色/动作素材 CC BY-NC-SA 4.0**（仓库 README 明确写） | 授权比未确认素材清楚，但仍是关键帧驱动，且整体架构是体积网格，不是可直接拆用的步行图集 |
+| [hzbill2242301786-cloud/dafeiyu-live2d](https://github.com/hzbill2242301786-cloud/dafeiyu-live2d) | Live2D moc3 + 12 组 motion（idle、idleCute、cheer、crouch、headTilt、legKick、nod、shake、shy、sway、talk、blink） | **无 walk**；只有 legKick/crouch 等局部动作 | 未找到 LICENSE | 不适合步行；Live2D 运行时/授权也需核实 |
+| [kiven72/DaFeiYu-ZhuoChong-Alpha](https://github.com/kiven72/DaFeiYu-ZhuoChong-Alpha) | 分层网格 + 头发/衣服弹簧，源自 Coopanion 离线版；含腿、手、头、躯干分层贴图 | 继承 Coopanion 的程序化步行（腿摆动/重心/前倾），理论上有自然步行 | 仓库自称 MIT，但上游 [Pal-AI-Lab/Coopanion](https://github.com/Pal-AI-Lab/Coopanion) 及 `cortico-world-desktop-pet` 为 **AGPL-3.0**；第三方声明与许可证冲突 | 不建议直接并入 MIT 风格的 Polaris；若要取经，只能像 Coopanion 一样参考算法后自行实现 |
+| [Betterlol/dafeiyu-sprites](https://github.com/Betterlol/dafeiyu-sprites) | 多动作透明 PNG/图集/WebP（idle、run、attack、sing、dance 等） | 有 `run`，未见 walk；README 说明只有 idle/run 默认循环 | 仓库**无 LICENSE**，README 明确写授权待维护者确认 | 不可用 |
+| [LorisYounger/VPet](https://github.com/LorisYounger/VPet) | Apache-2.0 的桌宠引擎；32 类×多种状态动画；可接不同角色 | 有成熟动画系统与步行/移动行为 | 代码 Apache-2.0；**动画文件版权归虚拟主播模拟器制作组，另有授权条款**，不是 Apache 素材 | 不适合直接复用动画；只能参考状态机/动画系统设计 |
+| [HeaReah/dafeiyu-pet](https://github.com/HeaReah/dafeiyu-pet) | Q 版 18 段透明 WebM + 成年版 20 段 AI 生成透明 WebM | Q 版名为 `walk.webm` 的其实是上游 `螃蟹走路`；成年版只有 `march-in-place` / `crab-walk`，**没有正常步行** | 代码 MIT；Q 版素材来自 dsh-pet，非 MIT、禁止商用；成年版为发布者用 xAI Grok 生成的 GIF 转 WebM，角色仍按 CC BY-NC-SA 4.0 | 动作多但不是自然走路；成年版画风也变成人形 |
+| [gityuanbao/big-fat-fish-live-room](https://github.com/gityuanbao/big-fat-fish-live-room) | `web/stage-media/gait-v2/`：左/右/上/下四方向 `start → loop → stop` 与 8 个转身视频，manifest 记录帧数/时长 | **有一整套方向步态（含起步、循环、停步、转身）** | 代码 MIT，但 README 明确“角色视频和音色不随代码 MIT 许可授予通用商标或素材权利”；未找到可复用的授权 | 步态结构完整，但角色视频授权不允许直接搬进 Polaris |
+| [tang7799/dafeiyu-pet](https://github.com/tang7799/dafeiyu-pet) | 30+ 段透明 WebM（bow/bubble/cat/dance/drag/eat/idle/look/pat/sing/sleep/spin/stretch/sway/think/violin 等） | 来自 dsh-pet 的同类动作，**没有正常步行** | README 明确素材来自 dsh-pet，CC BY-NC-SA 4.0 非商用 | 与我们已有的 dsh-pet 动作重复，无新增走路 |
+| [zuoyunlai/dsh-pet-plugin](https://github.com/zuoyunlai/dsh-pet-plugin) | 写实风角色包，每个角色带 walk/dance/hair 等 3–6 帧动作 | 有 walk 帧，但角色是写实风不同人物 | MIT 代码与各角色包许可分开 | 不是大肥鱼角色，不适合替换 |
+
+## 参考实现（只有行为参考价值）
+
+[Pal-AI-Lab/Coopanion](https://github.com/Pal-AI-Lab/Coopanion) 的
+`packages/cortico-world-desktop-pet/web/kit/body.js` 是 **AGPL-3.0**，
+只能参考、不能复制到 Polaris。其 `walk` 模式的关键点：
+
+- 最大速度 `78` 舞台像素/秒；目标距离约 `160` 时起速，`dist * 3 + 14` 限速
+- `ramp = min(1, modeT / 0.25)`，约 0.25 秒平滑加速；`lerp(speed, desired, ease(9, dt))`
+- 步行相位以 `rate = 2.1`（约 2.1 步/秒）推进，`stride=10`、`lift=8`、`bob=3`、`lean=4°`
+- 脚目标按 `phase` 正弦左右摆动并抬脚，身体重心 `bob * abs(sin(phase))`
+- 转身不是瞬间镜像：`faceVis` 以 `ease(15, dt)` 过渡到目标朝向
+- `run` 才用 `vMax=250`、`rate=4.4`、`lean=11°`；正常走路不使用奔跑参数
+
+### Coopanion 的"大肥鱼"动作为什么自然、来自哪里
+
+Coopanion 内置的 `大肥鱼`（`web/whale`，也就是"之前的程序"里那只）**不是**
+从外部开源动作包下载的视频或三帧图，而是项目自带的一套 **Live2D 式分件模型**：
+
+- `web/whale/model.json` + `web/rig/rig.js`：头、刘海、后发、呆毛、裙摆、
+  尾巴、鲸鳍、两条手臂、前后腿等部件分别是一张贴图，逐帧经变形器/弹簧计算；
+- `web/whale/figure.js` 与 `web/kit/body.js`：走路、跑、跳、张望、挥手、
+  坐下、睡觉、跳舞等动作都是**代码实时算出来的**，没有 `walk.webm` 或步行图集；
+- `web/whale/` 贴图由 ChatGPT 按参考图生成后拆件；角色原设「溟月」来自
+  上善无形，DeepSeek 女仆二创来自 ZipZipPipe；
+- 该包整体是 AGPL-3.0；`THIRD_PARTY_NOTICES.md` 明确说 `web/whale/` 贴图
+  **不在 AGPL 内**，想在别处使用要自行确认原设与各标志的权利。
+
+所以 Coopanion 走路好看的原因不是"拿到了一份神秘的开源走路视频"，而是它
+有带独立腿/手/头/头发的分层模型与程序化步态；我们只换整张图/三帧图，
+天然做不到同样的头部和全身协调。
+
+## 对当前 Polaris 实现的评估
+
+- 2026-12-22 已尝试：
+  1. `dsh-pet` 的 `侧身急躁跑`：是跑姿，已删除；
+  2. `bauerelizabeth` 的 `walk1/walkpass/walk2` 三帧：`walk2` 跨步过大像跑；且三帧循环头部完全不变、腿部只靠换图，整体僵硬；
+  3. 用 `walk1` 下半身镜像派生 `walk_opposite` 去掉大跨步：并加 1.3×1.04 缩放匹配宽度，仍只是三帧 flipbook；用户实际看后反馈"全身不好看、僵硬，尤其是头部"。
+  4. 用户选“自己搞”后做自研分层 rig：拆 body/head/leg_left/leg_right，头部绕颈独立转动、双腿绕髋旋转；用户反馈“走路很奇怪”，指出头脚有问题。随后撤掉独立头部旋转（头随躯干）和腿部旋转（只做小步幅平移+抬脚），用户仍反馈“还是有问题”，要求再搜全部动作。
+  5. 最终改为 **自研 WebGL 网格关节角色**（`src/DafeiyuMeshRig.tsx`）：单张 `walkpass.png` 连续贴图 + 50×62 网格 + 13 根骨骼，CPU 线性混合蒙皮；不再剪头剪脚，12 个动作共用同一套可活动关节（根/头颈/肩肘/髋膝踝脚/尾巴）。UI 与真机验证均已通过，0.2.9 WIP 未发布。
+- 因此下一步不应再在三帧素材上叠加 CSS 技巧；三帧素材只能作为许可受限时的保底方案。
+
+## 建议
+
+1. **首选（若用户接受授权风险）**：采用 `zhouCode/dafeiyu-animation-kit` 的
+   `walk_left`/`walk_right` + `idle`/`wave`/`stretch`/`dance` 等整身 24fps
+   图集，并保留原仓库署名与 `ASSET-NOTICE.md`；不要宣称为 MIT/自有素材。
+2. **授权明确但非商用**：采用 `PekolandBBQ` 3D 模型（CC BY-NC-SA 4.0，
+   需 Three.js 和 24.5MB GLB），或 `sxie19300-create` 的 CC BY-NC-SA 2D
+   关键帧（仍是关键帧，不推荐）。
+3. **坚持 MIT/代码许可干净**：保留现有 `dsh-pet` 非走路动作，正常走路改为
+   自研程序化骨骼（参照 Coopanion 思路但重新实现），或接受三帧步行的局限；
+   这条路线工作量最大，但授权最可控。
+
+## 许可提醒
+
+`PC2005-cloud/dsh-pet` 的代码是 MIT，但大肥鱼角色/动画按
+**CC BY-NC-SA 4.0** 使用；`src/assets/dshpet/NOTICE.md` 应按此修正，
+README/验收文档不能把动画素材写成 MIT。

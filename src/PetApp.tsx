@@ -4,24 +4,13 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { t } from "./i18n";
-import dshPetIdle from "./assets/dshpet/idle.webm";
-import dshPetLook from "./assets/dshpet/look.webm";
-import dshPetWave from "./assets/dshpet/wave.webm";
-import dshPetCheer from "./assets/dshpet/cheer.webm";
-import dshPetStretch from "./assets/dshpet/stretch.webm";
-import dshPetStep from "./assets/dshpet/step.webm";
-import dshPetDance from "./assets/dshpet/dance.webm";
-import dshPetCrouch from "./assets/dshpet/crouch.webm";
-import dshPetPacing from "./assets/dshpet/pacing.webm";
-import walkFrame1 from "./assets/walkcycle/walk1.png";
-import walkFramePass from "./assets/walkcycle/walkpass.png";
-import walkFrame2 from "./assets/walkcycle/walk2.png";
+import { DafeiyuMeshRig, type MeshRigMode } from "./DafeiyuMeshRig";
 import "./pet.css";
 
 const BUBBLE_KEYS = ["ui_390", "ui_391", "ui_392", "ui_393"] as const;
 type MoveFrequency = "low" | "medium" | "high";
 type PetSkin = "star" | "dafeiyu";
-// The three normal walk-cycle frames face right; leftward movement mirrors them.
+// The rig is drawn facing right; leftward movement mirrors it.
 type WalkFacing = "front" | "left" | "right";
 type PetAction = "idle" | "walk" | "pause";
 type PetClipId = "idle" | "look" | "wave" | "cheer" | "stretch" | "step" | "dance" | "crouch" | "pacing";
@@ -34,22 +23,21 @@ const MOTION_SCHEDULES: Record<MoveFrequency, MotionSchedule> = {
 };
 const WALK_STEP_INTERVAL_MS = 80;
 const WALK_SMOOTH_TICK_MS = 40;
-const CLIP_DURATION_MS = 10_042;
-const WALK_FRAME_MS = 330;
-const WALK_STRIDE_RATIO = 0.174;
-const WALK_RAMP_MS = 250;
-const WALK_FRAMES = [walkFrame1, walkFramePass, walkFrame2] as const;
-const PET_CLIP_SOURCES: Record<PetClipId, string> = {
-    idle: dshPetIdle,
-    look: dshPetLook,
-    wave: dshPetWave,
-    cheer: dshPetCheer,
-    stretch: dshPetStretch,
-    step: dshPetStep,
-    dance: dshPetDance,
-    crouch: dshPetCrouch,
-    pacing: dshPetPacing,
+const CLIP_DURATIONS: Record<PetClipId, number> = {
+    idle: 10_042,
+    look: 4_200,
+    wave: 2_800,
+    cheer: 3_200,
+    stretch: 4_200,
+    step: 3_600,
+    dance: 5_200,
+    crouch: 3_600,
+    pacing: 3_600,
 };
+const clipDuration = (kind: PetClipId) => CLIP_DURATIONS[kind];
+// 与自研 rig 的 2.1 Hz 步态、16 源像素摆幅对应的地面速度（约 0.30 倍窗口高度/秒）。
+const WALK_SPEED_RATIO = 0.30;
+const WALK_RAMP_MS = 250;
 const IDLE_CLIP_WEIGHTS: ReadonlyArray<readonly [PetClipId, number]> = [
     ["look", 20],
     ["stretch", 14],
@@ -94,7 +82,6 @@ export default function PetApp() {
     const [action, setAction] = useState<PetAction>("idle");
     const [idleClip, setIdleClip] = useState<PetClipId | null>(null);
     const [reactionClip, setReactionClip] = useState<PetClipId | null>(null);
-    const [walkFrame, setWalkFrame] = useState(0);
     const directionRef = useRef<number>(Math.random() < 0.5 ? -1 : 1);
     const pointer = useRef<PointerStart | null>(null);
     const draggingRef = useRef(false);
@@ -104,7 +91,6 @@ export default function PetApp() {
     const reactionTimer = useRef<number | null>(null);
     const reactionUntilRef = useRef(0);
     const idleClipRef = useRef<{ kind: PetClipId; until: number } | null>(null);
-    const videoRef = useRef<HTMLVideoElement | null>(null);
     const alive = useRef(true);
     const skinRef = useRef<PetSkin>(skin);
     skinRef.current = skin;
@@ -269,7 +255,7 @@ export default function PetApp() {
                 else {
                     if (rich && now >= nextIdleActAt) {
                         const kind = pickIdleClip();
-                        idleClipRef.current = { kind, until: now + CLIP_DURATION_MS };
+                        idleClipRef.current = { kind, until: now + clipDuration(kind) };
                         setIdleClip(kind);
                     }
                     return;
@@ -304,7 +290,7 @@ export default function PetApp() {
                 if (skinRef.current === "dafeiyu") {
                     const ramp = Math.min(1, Math.max(0, (now - moveStartedAt) / WALK_RAMP_MS));
                     const settle = Math.min(1, Math.max(0.2, (phaseUntil - now) / WALK_RAMP_MS));
-                    step = WALK_STRIDE_RATIO * window.innerHeight * (tickMs / WALK_FRAME_MS) * ramp * settle;
+                    step = WALK_SPEED_RATIO * window.innerHeight * (tickMs / 1000) * ramp * settle;
                 }
                 if (step >= 0.35) {
                     const nextDirection = await invoke<number>("pet_walk_step", { direction, step });
@@ -348,7 +334,8 @@ export default function PetApp() {
 
     const triggerReaction = (kind: PetClipId) => {
         setReactionClip(kind);
-        reactionUntilRef.current = Date.now() + CLIP_DURATION_MS;
+        const duration = clipDuration(kind);
+        reactionUntilRef.current = Date.now() + duration;
         if (reactionTimer.current !== null)
             window.clearTimeout(reactionTimer.current);
         reactionTimer.current = window.setTimeout(() => {
@@ -357,7 +344,7 @@ export default function PetApp() {
             reactionTimer.current = null;
             reactionUntilRef.current = 0;
             setReactionClip(null);
-        }, CLIP_DURATION_MS);
+        }, duration);
     };
 
     const poke = () => {
@@ -429,26 +416,7 @@ export default function PetApp() {
     };
 
     const activeClip: ActiveClip = reactionClip ?? idleClip ?? (action === "walk" ? "walk" : "idle");
-
-    useEffect(() => {
-        if (skin !== "dafeiyu" || activeClip !== "walk") {
-            setWalkFrame(0);
-            return;
-        }
-        setWalkFrame(0);
-        const timer = window.setInterval(() => {
-            setWalkFrame((frame) => (frame + 1) % WALK_FRAMES.length);
-        }, WALK_FRAME_MS);
-        return () => window.clearInterval(timer);
-    }, [activeClip, skin]);
-
-    useEffect(() => {
-        const video = videoRef.current;
-        if (!video)
-            return;
-        video.playbackRate = 1;
-        void video.play().catch(() => { });
-    }, [activeClip, skin]);
+    const rigMode: MeshRigMode = reactionClip ?? idleClip ?? (mood === "dragging" ? "dragging" : mood === "poked" ? "poked" : action === "walk" ? "walk" : "idle");
 
     return (<main className="pet-shell" data-mood={mood} data-action={action} data-skin={skin} data-clip={activeClip} data-facing={walkFacing}>
       <div className={`pet-bubble${bubble ? " pet-bubble-show" : ""}`} role="status" aria-live="polite">
@@ -475,7 +443,7 @@ export default function PetApp() {
             }
         }}
       >
-        {skin === "dafeiyu" ? (activeClip === "walk" ? (<img className={`pet-art pet-art-dafeiyu pet-art-walk${walkFacing === "left" ? " pet-art-flipped" : ""}`} src={WALK_FRAMES[walkFrame]} alt="" draggable={false}/>) : (<video key={activeClip} ref={videoRef} className="pet-art pet-art-dafeiyu pet-art-clip" src={PET_CLIP_SOURCES[activeClip]} autoPlay muted loop={activeClip === "idle"} playsInline preload="auto" aria-hidden="true" draggable={false}/>)) : (<svg viewBox="0 0 200 200" className="pet-art" aria-hidden="true">
+        {skin === "dafeiyu" ? (<DafeiyuMeshRig mode={rigMode} facing={walkFacing}/>) : (<svg viewBox="0 0 200 200" className="pet-art" aria-hidden="true">
           <defs>
             <radialGradient id="pet-glow" cx="50%" cy="46%" r="55%">
               <stop offset="0%" stopColor="#fff5c7" stopOpacity="0.95"/>
