@@ -140,6 +140,13 @@ html.pet-document body {
   user-select: none;
 }
 
+.pet-art-clip {
+  display: block;
+  object-fit: cover;
+  object-position: center;
+  scale: 1.24;
+}
+
 .pet-art-flipped {
   transform: scaleX(-1);
 }
@@ -170,7 +177,7 @@ html.pet-document body {
   65% { transform: rotate(2.5deg); }
 }
 
-.pet-shell[data-action="hop"] .pet-sprite {
+.pet-shell[data-skin="star"][data-clip="cheer"] .pet-sprite {
   animation: pet-hop 0.66s cubic-bezier(0.2, 0.9, 0.3, 1) both;
 }
 
@@ -178,7 +185,7 @@ html.pet-document body {
   animation: pet-brisk 0.36s ease-in-out infinite alternate;
 }
 
-.pet-shell[data-skin="star"][data-action="look"] .pet-sprite {
+.pet-shell[data-skin="star"][data-clip="look"] .pet-sprite {
   animation: pet-look 1.45s ease-in-out both;
 }
 
@@ -247,9 +254,9 @@ html.pet-document body {
     animation: none !important;
   }
 
-  .pet-shell[data-action="hop"] .pet-sprite,
+  .pet-shell[data-skin="star"][data-clip="cheer"] .pet-sprite,
   .pet-shell[data-mood="idle"][data-action="brisk"] .pet-sprite,
-  .pet-shell[data-skin="star"][data-action="look"] .pet-sprite {
+  .pet-shell[data-skin="star"][data-clip="look"] .pet-sprite {
     animation: none !important;
   }
 }

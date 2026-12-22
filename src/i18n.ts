@@ -461,7 +461,7 @@ export const zhCN: Record<string, string> = {
   "ui_487": "伙伴形象",
   "ui_488": "小极星（自绘）",
   "ui_489": "大肥鱼（二创）",
-  "ui_490": "大肥鱼素材来自 1190fasheqi/dafeiyu-pet（MIT）。",
+  "ui_490": "大肥鱼静态三视图来自 1190fasheqi/dafeiyu-pet，全身动画来自 PC2005-cloud/dsh-pet（均 MIT）。",
   "ui_441": "提醒",
   "ui_442": "提醒与闹钟",
   "ui_443": "到点提醒；一次或每天重复，应用启动时补发过期提醒。",

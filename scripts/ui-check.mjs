@@ -691,50 +691,53 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
 
 {
   const { browser, page, errors } = await open(makeMocks({ petSkin: "dafeiyu" }), { width: 280, height: 280 }, "/pet.html");
-  const dafeiyuArt = page.locator(".pet-art-dafeiyu");
-  await dafeiyuArt.waitFor();
+  const clipVideo = page.locator(".pet-art-clip");
+  await clipVideo.waitFor();
   await page.waitForFunction(() => (window.__petWalks ?? 0) > 0);
-  await page.waitForTimeout(100);
-  const loaded = await dafeiyuArt.evaluate((element) => element.complete && element.naturalWidth > 0);
+  await page.waitForFunction(() => {
+    const video = document.querySelector(".pet-art-clip");
+    return Boolean(video && video.readyState >= 2 && video.videoWidth > 0 && !video.paused);
+  }, null, { timeout: 8000 });
+  const loaded = await clipVideo.evaluate((element) => element.currentSrc.split("/").pop() + " " + element.videoWidth + "x" + element.videoHeight);
   const facingDirection = await page.evaluate(() => window.__lastPetWalkDirection);
-  const art = await dafeiyuArt.evaluate((element) => ({ flipped: element.classList.contains("pet-art-flipped"), src: element.currentSrc }));
-  const facingOk = art.flipped === (facingDirection === 1) && /\/side(?:-[^/]*)?\.png$/.test(art.src);
-  console.log("pet-skin-dafeiyu:", "img:", await dafeiyuArt.count(), "loaded:", loaded, "facingDirection:", facingDirection, "flipped:", art.flipped, "sideFacingOk:", facingOk, "errors:", errors);
+  const art = await clipVideo.evaluate((element) => ({ flipped: element.classList.contains("pet-art-flipped"), src: element.currentSrc, paused: element.paused }));
+  const facingOk = art.flipped === (facingDirection === 1) && /\/walk(?:-[^/]*)?\.webm$/.test(art.src);
+  console.log("pet-skin-dafeiyu:", "clip:", loaded, "playing:", !art.paused, "facingDirection:", facingDirection, "flipped:", art.flipped, "walkClip:", facingOk, "errors:", errors);
   await page.screenshot({ path: path.join(outDir, "ui-37-pet-dafeiyu.png") });
-  // Force the opposite starting direction and verify the mirrored branch too.
+  // Force the rightward branch too.
   await page.addInitScript(() => { Math.random = () => 0.9; });
   await page.reload({ waitUntil: "networkidle" });
-  await page.locator(".pet-art-dafeiyu").waitFor();
+  await page.locator(".pet-art-clip").waitFor();
   await page.waitForFunction(() => (window.__petWalks ?? 0) > 0);
-  await page.waitForTimeout(100);
+  await page.waitForFunction(() => {
+    const video = document.querySelector(".pet-art-clip");
+    return Boolean(video && video.readyState >= 2 && !video.paused);
+  }, null, { timeout: 8000 });
   const rightDirection = await page.evaluate(() => window.__lastPetWalkDirection);
-  const rightArt = await page.locator(".pet-art-dafeiyu").evaluate((element) => ({ flipped: element.classList.contains("pet-art-flipped"), src: element.currentSrc }));
-  const rightFacingOk = rightDirection === 1 && rightArt.flipped && /\/side(?:-[^/]*)?\.png$/.test(rightArt.src);
-  console.log("pet-skin-dafeiyu-right:", "facingDirection:", rightDirection, "flipped:", rightArt.flipped, "sideFacingOk:", rightFacingOk, "errors:", errors);
+  const rightArt = await page.locator(".pet-art-clip").evaluate((element) => ({ flipped: element.classList.contains("pet-art-flipped"), src: element.currentSrc }));
+  const rightFacingOk = rightDirection === 1 && rightArt.flipped && /\/walk(?:-[^/]*)?\.webm$/.test(rightArt.src);
+  console.log("pet-skin-dafeiyu-right:", "facingDirection:", rightDirection, "flipped:", rightArt.flipped, "walkClip:", rightFacingOk, "errors:", errors);
   await page.screenshot({ path: path.join(outDir, "ui-37-pet-dafeiyu-right.png") });
-  // With a fixed random value, the first flourish is a pause; it must face front while resting mid-walk.
+  // A mid-walk pause shows the breathing idle clip instead of the walking clip.
   await page.waitForFunction(() => document.querySelector(".pet-shell")?.dataset.action === "pause", null, { timeout: 6000 });
   await page.waitForTimeout(120);
-  const pauseArt = await dafeiyuArt.evaluate((element) => ({ flipped: element.classList.contains("pet-art-flipped"), src: element.currentSrc }));
-  console.log("pet-action-pause:", "front:", /\/front(?:-[^/]*)?\.png$/.test(pauseArt.src) && !pauseArt.flipped, "art:", pauseArt.src.split("/").pop(), "flipped:", pauseArt.flipped, "errors:", errors);
+  const pauseArt = await page.locator(".pet-art-clip").evaluate((element) => ({ flipped: element.classList.contains("pet-art-flipped"), src: element.currentSrc }));
+  console.log("pet-action-pause:", "idleClip:", /\/idle(?:-[^/]*)?\.webm$/.test(pauseArt.src) && !pauseArt.flipped, "clip:", pauseArt.src.split("/").pop(), "errors:", errors);
   await page.screenshot({ path: path.join(outDir, "ui-38-pet-pause.png") });
   await page.waitForFunction(() => document.querySelector(".pet-shell")?.dataset.action === "walk", null, { timeout: 4000 });
-  // A different fixed random value starts a brisk burst, then a look-around flourish.
-  await page.addInitScript(() => { Math.random = () => 0.1; });
-  await page.reload({ waitUntil: "networkidle" });
-  await page.locator(".pet-art-dafeiyu").waitFor();
-  const briskSeen = await page.locator(".pet-shell[data-action='brisk']").count() > 0 || await page.waitForFunction(() => document.querySelector(".pet-shell")?.dataset.action === "brisk", null, { timeout: 1000 }).then(() => true).catch(() => false);
-  const lookSeen = await page.waitForFunction(() => document.querySelector(".pet-shell")?.dataset.action === "look", null, { timeout: 5000 }).then(() => true).catch(() => false);
-  console.log("pet-action-look:", "brisk:", briskSeen, "look:", lookSeen, "errors:", errors);
-  await page.screenshot({ path: path.join(outDir, "ui-38-pet-look.png") });
-  // A third fixed random value chooses a little hop flourish.
-  await page.addInitScript(() => { Math.random = () => 0.5; });
-  await page.reload({ waitUntil: "networkidle" });
-  await page.locator(".pet-art-dafeiyu").waitFor();
-  const hopSeen = await page.waitForFunction(() => document.querySelector(".pet-shell")?.dataset.action === "hop", null, { timeout: 4500 }).then(() => true).catch(() => false);
-  const hopAnimation = await page.locator(".pet-sprite").evaluate((element) => getComputedStyle(element).animationName);
-  console.log("pet-action-hop:", "hop:", hopSeen, "animation:", hopAnimation, "errors:", errors);
-  await page.screenshot({ path: path.join(outDir, "ui-38-pet-hop.png") });
+  // Click reactions play the hand-wave and full-body cheer clips.
+  await page.locator(".pet-sprite").click();
+  await page.waitForFunction(() => document.querySelector(".pet-shell")?.dataset.clip === "wave", null, { timeout: 2000 });
+  await page.waitForTimeout(200);
+  const waveClip = await page.locator(".pet-art-clip").evaluate((element) => element.currentSrc);
+  console.log("pet-action-wave:", "clip:", /\/wave(?:-[^/]*)?\.webm$/.test(waveClip), "errors:", errors);
+  await page.screenshot({ path: path.join(outDir, "ui-38-pet-wave.png") });
+  await page.locator(".pet-sprite").click();
+  await page.waitForFunction(() => document.querySelector(".pet-shell")?.dataset.clip === "cheer", null, { timeout: 2000 });
+  await page.waitForTimeout(200);
+  const cheerClip = await page.locator(".pet-art-clip").evaluate((element) => element.currentSrc);
+  console.log("pet-action-cheer:", "clip:", /\/cheer(?:-[^/]*)?\.webm$/.test(cheerClip), "errors:", errors);
+  await page.screenshot({ path: path.join(outDir, "ui-38-pet-cheer.png") });
   await browser.close();
 }
 

@@ -118,14 +118,18 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
   the main chat and completed main-chat replies are reported back in the dialog.
 - **Switchable pet skin (0.2.9, WIP — not released yet)**: 外观 → 桌面伙伴 adds a 伙伴形象 selector.
   小极星 (0.2.0 self-drawn SVG) stays the default, and 大肥鱼 can be selected
-  using the MIT-licensed fan-made whale-girl sprites from
-  [1190fasheqi/dafeiyu-pet](https://github.com/1190fasheqi/dafeiyu-pet)
-  (notice and license are kept under `src/assets/dafeiyu/`). The pet shows its
-  front view at rest, uses the side view while walking (the source side view
-  faces left; moving right mirrors it), and keeps poke/drag motion on the
-  image. Medium/high movement also picks between a stroll and a brisk burst
-  and injects occasional look-around, hop, or pause flourishes; while resting
-  it sometimes looks around or hops. Low stays quiet.
+  using MIT-licensed full-body VP9 animation clips from
+  [PC2005-cloud/dsh-pet](https://github.com/PC2005-cloud/dsh-pet) (10 clips:
+  idle breathing, side walking, look around, wave, cheer, stretch, stepping,
+  dance, crouch, pacing; notice and license under `src/assets/dshpet/`).
+  The static front/side sprites from MIT-licensed
+  [1190fasheqi/dafeiyu-pet](https://github.com/1190fasheqi/dafeiyu-pet) remain
+  under `src/assets/dafeiyu/` with their notice. The pet shows its front view
+  at rest, walks with the side-view clip (the source clip faces left; moving
+  right mirrors it), and uses wave/cheer clips on click. While resting it
+  randomly looks around, stretches, steps, dances, crouches, paces, waves or
+  cheers; medium/high movement picks between a stroll and a brisk burst with
+  short pauses. Low stays quiet.
 - **File overwrite backups + undo**: every `write_file` stores the previous file
   content, path, task, previous-existence flag and the SHA-256 of the written
   content in the `file_backups` table before touching the file. Settings → 数据与审计

@@ -4,8 +4,16 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { t } from "./i18n";
-import dafeiyuFront from "./assets/dafeiyu/front.png";
-import dafeiyuSide from "./assets/dafeiyu/side.png";
+import dshPetIdle from "./assets/dshpet/idle.webm";
+import dshPetWalk from "./assets/dshpet/walk.webm";
+import dshPetLook from "./assets/dshpet/look.webm";
+import dshPetWave from "./assets/dshpet/wave.webm";
+import dshPetCheer from "./assets/dshpet/cheer.webm";
+import dshPetStretch from "./assets/dshpet/stretch.webm";
+import dshPetStep from "./assets/dshpet/step.webm";
+import dshPetDance from "./assets/dshpet/dance.webm";
+import dshPetCrouch from "./assets/dshpet/crouch.webm";
+import dshPetPacing from "./assets/dshpet/pacing.webm";
 import "./pet.css";
 
 const BUBBLE_KEYS = ["ui_390", "ui_391", "ui_392", "ui_393"] as const;
@@ -13,8 +21,8 @@ type MoveFrequency = "low" | "medium" | "high";
 type PetSkin = "star" | "dafeiyu";
 // The source side-view PNG faces left. Rightward movement mirrors it.
 type WalkFacing = "front" | "left" | "right";
-type PetAction = "idle" | "walk" | "brisk" | "look" | "hop" | "pause";
-type Flourish = "look" | "hop" | "pause";
+type PetAction = "idle" | "walk" | "brisk" | "pause";
+type PetClipId = "idle" | "walk" | "look" | "wave" | "cheer" | "stretch" | "step" | "dance" | "crouch" | "pacing";
 type MotionSchedule = { restMin: number; restMax: number; moveMin: number; moveMax: number };
 const MOTION_SCHEDULES: Record<MoveFrequency, MotionSchedule> = {
     low: { restMin: 120_000, restMax: 300_000, moveMin: 2_000, moveMax: 4_000 },
@@ -23,10 +31,28 @@ const MOTION_SCHEDULES: Record<MoveFrequency, MotionSchedule> = {
 };
 const WALK_STEP_INTERVAL_MS = 80;
 const BRISK_STEP_INTERVAL_MS = 45;
-const FLOURISH_WEIGHTS: ReadonlyArray<readonly [Flourish, number]> = [
-    ["look", 38],
-    ["hop", 27],
-    ["pause", 35],
+const CLIP_DURATION_MS = 10_042;
+const PET_CLIP_SOURCES: Record<PetClipId, string> = {
+    idle: dshPetIdle,
+    walk: dshPetWalk,
+    look: dshPetLook,
+    wave: dshPetWave,
+    cheer: dshPetCheer,
+    stretch: dshPetStretch,
+    step: dshPetStep,
+    dance: dshPetDance,
+    crouch: dshPetCrouch,
+    pacing: dshPetPacing,
+};
+const IDLE_CLIP_WEIGHTS: ReadonlyArray<readonly [PetClipId, number]> = [
+    ["look", 20],
+    ["stretch", 14],
+    ["step", 16],
+    ["dance", 14],
+    ["crouch", 14],
+    ["pacing", 14],
+    ["wave", 10],
+    ["cheer", 8],
 ];
 function isMoveFrequency(value: unknown): value is MoveFrequency {
     return value === "low" || value === "medium" || value === "high";
@@ -37,14 +63,14 @@ function isPetSkin(value: unknown): value is PetSkin {
 function randomBetween(min: number, max: number): number {
     return min + Math.floor(Math.random() * (max - min + 1));
 }
-function pickFlourish(): Flourish {
-    let roll = Math.random() * FLOURISH_WEIGHTS.reduce((total, [, weight]) => total + weight, 0);
-    for (const [kind, weight] of FLOURISH_WEIGHTS) {
+function pickIdleClip(): PetClipId {
+    let roll = Math.random() * IDLE_CLIP_WEIGHTS.reduce((total, [, weight]) => total + weight, 0);
+    for (const [kind, weight] of IDLE_CLIP_WEIGHTS) {
         roll -= weight;
         if (roll < 0)
             return kind;
     }
-    return "pause";
+    return "look";
 }
 
 type PointerStart = {
@@ -60,12 +86,18 @@ export default function PetApp() {
     const [skin, setSkin] = useState<PetSkin>("star");
     const [walkFacing, setWalkFacing] = useState<WalkFacing>("front");
     const [action, setAction] = useState<PetAction>("idle");
+    const [idleClip, setIdleClip] = useState<PetClipId | null>(null);
+    const [reactionClip, setReactionClip] = useState<PetClipId | null>(null);
     const directionRef = useRef<number>(Math.random() < 0.5 ? -1 : 1);
     const pointer = useRef<PointerStart | null>(null);
     const draggingRef = useRef(false);
     const pokeCount = useRef(0);
     const bubbleTimer = useRef<number | null>(null);
     const moodTimer = useRef<number | null>(null);
+    const reactionTimer = useRef<number | null>(null);
+    const reactionUntilRef = useRef(0);
+    const idleClipRef = useRef<{ kind: PetClipId; until: number } | null>(null);
+    const videoRef = useRef<HTMLVideoElement | null>(null);
     const alive = useRef(true);
 
     useEffect(() => {
@@ -82,6 +114,8 @@ export default function PetApp() {
                 window.clearTimeout(bubbleTimer.current);
             if (moodTimer.current !== null)
                 window.clearTimeout(moodTimer.current);
+            if (reactionTimer.current !== null)
+                window.clearTimeout(reactionTimer.current);
         };
     }, []);
 
@@ -168,12 +202,10 @@ export default function PetApp() {
         const rich = moveFrequency !== "low";
         let phase: "rest" | "move" = "move";
         let phaseUntil = Date.now() + randomBetween(schedule.moveMin, schedule.moveMax);
-        let actionKind: "none" | Flourish = "none";
-        let actionUntil = 0;
-        let lookStage = 0;
-        let lookSwitchAt = 0;
-        let nextFlourishAt = Date.now() + randomBetween(rich ? 2200 : 4000, rich ? 3800 : 5200);
-        let nextIdleFidgetAt = Date.now() + randomBetween(9000, 18000);
+        let paused = false;
+        let pauseUntil = 0;
+        let nextPauseAt = Date.now() + randomBetween(2600, 4600);
+        let nextIdleActAt = Date.now() + randomBetween(9000, 16000);
         let pace: "walk" | "brisk" = "walk";
 
         const startMove = (now: number) => {
@@ -181,54 +213,28 @@ export default function PetApp() {
             phaseUntil = now + randomBetween(schedule.moveMin, schedule.moveMax);
             directionRef.current = Math.random() < 0.5 ? -1 : 1;
             pace = rich && Math.random() < (moveFrequency === "high" ? 0.34 : 0.24) ? "brisk" : "walk";
-            actionKind = "none";
-            nextFlourishAt = now + randomBetween(rich ? 2200 : 4000, rich ? 3800 : 5200);
+            paused = false;
+            nextPauseAt = now + randomBetween(2600, 4600);
             setWalkFacing(directionRef.current === -1 ? "left" : "right");
             setAction(pace);
         };
         const enterRest = (now: number) => {
             phase = "rest";
             phaseUntil = now + randomBetween(schedule.restMin, schedule.restMax);
-            actionKind = "none";
+            paused = false;
             pace = "walk";
-            nextIdleFidgetAt = now + randomBetween(9000, 18000);
+            nextIdleActAt = now + (rich ? randomBetween(4000, 8000) : 0);
             setWalkFacing("front");
             setAction("idle");
         };
-        const startLook = (now: number, duration: number) => {
-            actionKind = "look";
-            lookStage = 1;
-            lookSwitchAt = now + 480;
-            actionUntil = now + duration;
-            setWalkFacing("left");
-            setAction("look");
-        };
-        const advanceLook = (now: number): boolean => {
-            if (lookStage === 1 && now >= lookSwitchAt) {
-                lookStage = 2;
-                lookSwitchAt = now + 480;
-                setWalkFacing("right");
-            }
-            else if (lookStage === 2 && now >= lookSwitchAt) {
-                lookStage = 3;
-                setWalkFacing("front");
-            }
-            return now >= actionUntil;
-        };
-        const finishAction = (now: number) => {
-            actionKind = "none";
-            if (phase === "move") {
-                setWalkFacing(directionRef.current === -1 ? "left" : "right");
-                setAction(pace);
-                nextFlourishAt = now + randomBetween(rich ? 2400 : 4000, rich ? 4200 : 5200);
-            }
-            else {
-                setWalkFacing("front");
-                setAction("idle");
-                nextIdleFidgetAt = now + randomBetween(10000, 20000);
-            }
+        const finishIdleClip = (now: number) => {
+            idleClipRef.current = null;
+            setIdleClip(null);
+            nextIdleActAt = now + randomBetween(12000, 22000);
         };
 
+        idleClipRef.current = null;
+        setIdleClip(null);
         directionRef.current = Math.random() < 0.5 ? -1 : 1;
         pace = rich && Math.random() < (moveFrequency === "high" ? 0.34 : 0.24) ? "brisk" : "walk";
         setWalkFacing(directionRef.current === -1 ? "left" : "right");
@@ -240,32 +246,24 @@ export default function PetApp() {
             if (draggingRef.current || document.visibilityState !== "visible")
                 return;
             const now = Date.now();
+            if (reactionUntilRef.current > now)
+                return;
 
             if (phase === "rest") {
+                if (idleClipRef.current !== null) {
+                    if (now < idleClipRef.current.until)
+                        return;
+                    finishIdleClip(now);
+                    return;
+                }
                 if (now >= phaseUntil) {
                     startMove(now);
                 }
                 else {
-                    if (!rich)
-                        return;
-                    if (actionKind === "none") {
-                        if (now >= nextIdleFidgetAt) {
-                            if (Math.random() < 0.55) {
-                                startLook(now, 1400);
-                            }
-                            else {
-                                actionKind = "hop";
-                                actionUntil = now + 680;
-                                setAction("hop");
-                            }
-                        }
-                    }
-                    else if (actionKind === "look") {
-                        if (advanceLook(now))
-                            finishAction(now);
-                    }
-                    else if (now >= actionUntil) {
-                        finishAction(now);
+                    if (rich && now >= nextIdleActAt) {
+                        const kind = pickIdleClip();
+                        idleClipRef.current = { kind, until: now + CLIP_DURATION_MS };
+                        setIdleClip(kind);
                     }
                     return;
                 }
@@ -275,29 +273,17 @@ export default function PetApp() {
                 enterRest(now);
                 return;
             }
-            if (actionKind === "look") {
-                if (advanceLook(now))
-                    finishAction(now);
-                return;
+            if (paused) {
+                if (now < pauseUntil)
+                    return;
+                paused = false;
+                setWalkFacing(directionRef.current === -1 ? "left" : "right");
+                setAction(pace);
+                nextPauseAt = now + randomBetween(2600, 4600);
             }
-            if (actionKind === "hop" || actionKind === "pause") {
-                if (now < actionUntil)
-                    return;
-                finishAction(now);
-            }
-            else if (actionKind === "none" && rich && now >= nextFlourishAt) {
-                const next = pickFlourish();
-                if (next === "look") {
-                    startLook(now, 1500);
-                    return;
-                }
-                actionKind = next;
-                if (next === "hop") {
-                    actionUntil = now + 680;
-                    setAction("hop");
-                    return;
-                }
-                actionUntil = now + randomBetween(1300, 2200);
+            else if (rich && now >= nextPauseAt) {
+                paused = true;
+                pauseUntil = now + randomBetween(1300, 2200);
                 setWalkFacing("front");
                 setAction("pause");
                 return;
@@ -320,7 +306,7 @@ export default function PetApp() {
         const scheduleNextTick = () => {
             if (disposed)
                 return;
-            const interval = phase === "move" && actionKind === "none" && pace === "brisk"
+            const interval = phase === "move" && !paused && pace === "brisk"
                 ? BRISK_STEP_INTERVAL_MS
                 : WALK_STEP_INTERVAL_MS;
             timer = window.setTimeout(() => {
@@ -345,11 +331,27 @@ export default function PetApp() {
         }, 2800);
     };
 
+    const triggerReaction = (kind: PetClipId) => {
+        setReactionClip(kind);
+        reactionUntilRef.current = Date.now() + CLIP_DURATION_MS;
+        if (reactionTimer.current !== null)
+            window.clearTimeout(reactionTimer.current);
+        reactionTimer.current = window.setTimeout(() => {
+            if (!alive.current)
+                return;
+            reactionTimer.current = null;
+            reactionUntilRef.current = 0;
+            setReactionClip(null);
+        }, CLIP_DURATION_MS);
+    };
+
     const poke = () => {
         const key = BUBBLE_KEYS[pokeCount.current % BUBBLE_KEYS.length];
         pokeCount.current += 1;
         setMood("poked");
         showBubble(t(key));
+        if (skin === "dafeiyu")
+            triggerReaction(pokeCount.current % 2 === 1 ? "wave" : "cheer");
         if (moodTimer.current !== null)
             window.clearTimeout(moodTimer.current);
         moodTimer.current = window.setTimeout(() => {
@@ -375,6 +377,14 @@ export default function PetApp() {
         setMood("dragging");
         setAction("idle");
         setWalkFacing("front");
+        idleClipRef.current = null;
+        setIdleClip(null);
+        if (reactionTimer.current !== null) {
+            window.clearTimeout(reactionTimer.current);
+            reactionTimer.current = null;
+        }
+        reactionUntilRef.current = 0;
+        setReactionClip(null);
         setBubble(null);
         void (async () => {
             try {
@@ -403,7 +413,17 @@ export default function PetApp() {
         void invoke("pet_set_visible", { visible: false }).catch(() => { });
     };
 
-    return (<main className="pet-shell" data-mood={mood} data-action={action} data-skin={skin}>
+    const activeClip: PetClipId = reactionClip ?? idleClip ?? (action === "walk" || action === "brisk" ? "walk" : "idle");
+
+    useEffect(() => {
+        const video = videoRef.current;
+        if (!video)
+            return;
+        video.playbackRate = activeClip === "walk" && action === "brisk" ? 1.35 : 1;
+        void video.play().catch(() => { });
+    }, [activeClip, action, skin]);
+
+    return (<main className="pet-shell" data-mood={mood} data-action={action} data-skin={skin} data-clip={activeClip}>
       <div className={`pet-bubble${bubble ? " pet-bubble-show" : ""}`} role="status" aria-live="polite">
         {bubble}
       </div>
@@ -428,7 +448,7 @@ export default function PetApp() {
             }
         }}
       >
-        {skin === "dafeiyu" ? (<img className={`pet-art pet-art-dafeiyu${walkFacing === "right" ? " pet-art-flipped" : ""}`} src={walkFacing === "front" ? dafeiyuFront : dafeiyuSide} alt="" draggable={false}/>) : (<svg viewBox="0 0 200 200" className="pet-art" aria-hidden="true">
+        {skin === "dafeiyu" ? (<video key={activeClip} ref={videoRef} className={`pet-art pet-art-dafeiyu pet-art-clip${activeClip === "walk" && walkFacing === "right" ? " pet-art-flipped" : ""}`} src={PET_CLIP_SOURCES[activeClip]} autoPlay muted loop={activeClip === "idle" || activeClip === "walk"} playsInline preload="auto" aria-hidden="true" draggable={false}/>) : (<svg viewBox="0 0 200 200" className="pet-art" aria-hidden="true">
           <defs>
             <radialGradient id="pet-glow" cx="50%" cy="46%" r="55%">
               <stop offset="0%" stopColor="#fff5c7" stopOpacity="0.95"/>
