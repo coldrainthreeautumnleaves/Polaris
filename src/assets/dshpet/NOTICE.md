@@ -1,9 +1,10 @@
 # dsh-pet full-body animation clips
 
 - Source: <https://github.com/PC2005-cloud/dsh-pet>
-- Files used: `dsh-pet/assets/webm/` clips, renamed for Polaris:
+- Files used: `dsh-pet/assets/webm/` clips, renamed for Polaris (the run clip
+  `侧身急躁跑.webm` is intentionally not included; normal walking uses the
+  three-frame walk cycle under `../walkcycle/`):
   - `idle.webm` ← 待机呼吸休闲.webm
-  - `walk.webm` ← 侧身急躁跑.webm
   - `look.webm` ← 东张西望.webm
   - `wave.webm` ← 点击回应-元气挥手.webm
   - `cheer.webm` ← 点击回应-开心跃动.webm

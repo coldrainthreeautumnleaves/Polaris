@@ -447,7 +447,11 @@ fn next_walk_x(x: i32, min_x: i32, max_x: i32, direction: i32, step: i32) -> (i3
 }
 
 #[tauri::command]
-pub async fn pet_walk_step(app: AppHandle, direction: i32) -> Result<i32, String> {
+pub async fn pet_walk_step(
+    app: AppHandle,
+    direction: i32,
+    step: Option<f64>,
+) -> Result<i32, String> {
     let Some(window) = app.get_webview_window(PET_WINDOW_LABEL) else {
         return Ok(direction);
     };
@@ -464,8 +468,13 @@ pub async fn pet_walk_step(app: AppHandle, direction: i32) -> Result<i32, String
         let margin = (12.0 * scale).round() as i32;
         let min_x = origin.x + margin;
         let max_x = origin.x + area.width as i32 - outer.width as i32 - margin;
-        let step = (2.0 * scale).round().max(1.0) as i32;
-        let (next_x, next_direction) = next_walk_x(position.x, min_x, max_x, direction, step);
+        let logical_step = step.unwrap_or(2.0).clamp(0.0, 24.0);
+        if logical_step <= 0.0 {
+            return Ok(direction);
+        }
+        let physical_step = (logical_step * scale).round().max(1.0) as i32;
+        let (next_x, next_direction) =
+            next_walk_x(position.x, min_x, max_x, direction, physical_step);
         if next_x != position.x {
             window
                 .set_position(PhysicalPosition::new(next_x, position.y))

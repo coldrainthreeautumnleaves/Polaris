@@ -5,7 +5,6 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { t } from "./i18n";
 import dshPetIdle from "./assets/dshpet/idle.webm";
-import dshPetWalk from "./assets/dshpet/walk.webm";
 import dshPetLook from "./assets/dshpet/look.webm";
 import dshPetWave from "./assets/dshpet/wave.webm";
 import dshPetCheer from "./assets/dshpet/cheer.webm";
@@ -14,15 +13,19 @@ import dshPetStep from "./assets/dshpet/step.webm";
 import dshPetDance from "./assets/dshpet/dance.webm";
 import dshPetCrouch from "./assets/dshpet/crouch.webm";
 import dshPetPacing from "./assets/dshpet/pacing.webm";
+import walkFrame1 from "./assets/walkcycle/walk1.png";
+import walkFramePass from "./assets/walkcycle/walkpass.png";
+import walkFrame2 from "./assets/walkcycle/walk2.png";
 import "./pet.css";
 
 const BUBBLE_KEYS = ["ui_390", "ui_391", "ui_392", "ui_393"] as const;
 type MoveFrequency = "low" | "medium" | "high";
 type PetSkin = "star" | "dafeiyu";
-// The source side-view PNG faces left. Rightward movement mirrors it.
+// The three normal walk-cycle frames face right; leftward movement mirrors them.
 type WalkFacing = "front" | "left" | "right";
-type PetAction = "idle" | "walk" | "brisk" | "pause";
-type PetClipId = "idle" | "walk" | "look" | "wave" | "cheer" | "stretch" | "step" | "dance" | "crouch" | "pacing";
+type PetAction = "idle" | "walk" | "pause";
+type PetClipId = "idle" | "look" | "wave" | "cheer" | "stretch" | "step" | "dance" | "crouch" | "pacing";
+type ActiveClip = PetClipId | "walk";
 type MotionSchedule = { restMin: number; restMax: number; moveMin: number; moveMax: number };
 const MOTION_SCHEDULES: Record<MoveFrequency, MotionSchedule> = {
     low: { restMin: 120_000, restMax: 300_000, moveMin: 2_000, moveMax: 4_000 },
@@ -30,11 +33,14 @@ const MOTION_SCHEDULES: Record<MoveFrequency, MotionSchedule> = {
     high: { restMin: 8_000, restMax: 15_000, moveMin: 6_000, moveMax: 10_000 },
 };
 const WALK_STEP_INTERVAL_MS = 80;
-const BRISK_STEP_INTERVAL_MS = 45;
+const WALK_SMOOTH_TICK_MS = 40;
 const CLIP_DURATION_MS = 10_042;
+const WALK_FRAME_MS = 330;
+const WALK_STRIDE_RATIO = 0.174;
+const WALK_RAMP_MS = 250;
+const WALK_FRAMES = [walkFrame1, walkFramePass, walkFrame2] as const;
 const PET_CLIP_SOURCES: Record<PetClipId, string> = {
     idle: dshPetIdle,
-    walk: dshPetWalk,
     look: dshPetLook,
     wave: dshPetWave,
     cheer: dshPetCheer,
@@ -88,6 +94,7 @@ export default function PetApp() {
     const [action, setAction] = useState<PetAction>("idle");
     const [idleClip, setIdleClip] = useState<PetClipId | null>(null);
     const [reactionClip, setReactionClip] = useState<PetClipId | null>(null);
+    const [walkFrame, setWalkFrame] = useState(0);
     const directionRef = useRef<number>(Math.random() < 0.5 ? -1 : 1);
     const pointer = useRef<PointerStart | null>(null);
     const draggingRef = useRef(false);
@@ -99,6 +106,8 @@ export default function PetApp() {
     const idleClipRef = useRef<{ kind: PetClipId; until: number } | null>(null);
     const videoRef = useRef<HTMLVideoElement | null>(null);
     const alive = useRef(true);
+    const skinRef = useRef<PetSkin>(skin);
+    skinRef.current = skin;
 
     useEffect(() => {
         document.documentElement.classList.add("pet-document");
@@ -201,28 +210,27 @@ export default function PetApp() {
         const schedule = MOTION_SCHEDULES[moveFrequency];
         const rich = moveFrequency !== "low";
         let phase: "rest" | "move" = "move";
-        let phaseUntil = Date.now() + randomBetween(schedule.moveMin, schedule.moveMax);
+        let moveStartedAt = Date.now();
+        let phaseUntil = moveStartedAt + randomBetween(schedule.moveMin, schedule.moveMax);
         let paused = false;
         let pauseUntil = 0;
         let nextPauseAt = Date.now() + randomBetween(2600, 4600);
         let nextIdleActAt = Date.now() + randomBetween(9000, 16000);
-        let pace: "walk" | "brisk" = "walk";
 
         const startMove = (now: number) => {
             phase = "move";
             phaseUntil = now + randomBetween(schedule.moveMin, schedule.moveMax);
+            moveStartedAt = now;
             directionRef.current = Math.random() < 0.5 ? -1 : 1;
-            pace = rich && Math.random() < (moveFrequency === "high" ? 0.34 : 0.24) ? "brisk" : "walk";
             paused = false;
             nextPauseAt = now + randomBetween(2600, 4600);
             setWalkFacing(directionRef.current === -1 ? "left" : "right");
-            setAction(pace);
+            setAction("walk");
         };
         const enterRest = (now: number) => {
             phase = "rest";
             phaseUntil = now + randomBetween(schedule.restMin, schedule.restMax);
             paused = false;
-            pace = "walk";
             nextIdleActAt = now + (rich ? randomBetween(4000, 8000) : 0);
             setWalkFacing("front");
             setAction("idle");
@@ -236,9 +244,8 @@ export default function PetApp() {
         idleClipRef.current = null;
         setIdleClip(null);
         directionRef.current = Math.random() < 0.5 ? -1 : 1;
-        pace = rich && Math.random() < (moveFrequency === "high" ? 0.34 : 0.24) ? "brisk" : "walk";
         setWalkFacing(directionRef.current === -1 ? "left" : "right");
-        setAction(pace);
+        setAction("walk");
 
         const tick = async () => {
             if (disposed)
@@ -277,8 +284,9 @@ export default function PetApp() {
                 if (now < pauseUntil)
                     return;
                 paused = false;
+                moveStartedAt = now;
                 setWalkFacing(directionRef.current === -1 ? "left" : "right");
-                setAction(pace);
+                setAction("walk");
                 nextPauseAt = now + randomBetween(2600, 4600);
             }
             else if (rich && now >= nextPauseAt) {
@@ -291,12 +299,21 @@ export default function PetApp() {
 
             try {
                 const direction = directionRef.current;
-                const nextDirection = await invoke<number>("pet_walk_step", { direction });
-                if (disposed || draggingRef.current)
-                    return;
-                if (nextDirection === 1 || nextDirection === -1) {
-                    setWalkFacing(direction === -1 ? "left" : "right");
-                    directionRef.current = nextDirection;
+                const tickMs = skinRef.current === "dafeiyu" ? WALK_SMOOTH_TICK_MS : WALK_STEP_INTERVAL_MS;
+                let step = 2;
+                if (skinRef.current === "dafeiyu") {
+                    const ramp = Math.min(1, Math.max(0, (now - moveStartedAt) / WALK_RAMP_MS));
+                    const settle = Math.min(1, Math.max(0.2, (phaseUntil - now) / WALK_RAMP_MS));
+                    step = WALK_STRIDE_RATIO * window.innerHeight * (tickMs / WALK_FRAME_MS) * ramp * settle;
+                }
+                if (step >= 0.35) {
+                    const nextDirection = await invoke<number>("pet_walk_step", { direction, step });
+                    if (disposed || draggingRef.current)
+                        return;
+                    if (nextDirection === 1 || nextDirection === -1) {
+                        setWalkFacing(direction === -1 ? "left" : "right");
+                        directionRef.current = nextDirection;
+                    }
                 }
             }
             catch {
@@ -306,9 +323,7 @@ export default function PetApp() {
         const scheduleNextTick = () => {
             if (disposed)
                 return;
-            const interval = phase === "move" && !paused && pace === "brisk"
-                ? BRISK_STEP_INTERVAL_MS
-                : WALK_STEP_INTERVAL_MS;
+            const interval = skinRef.current === "dafeiyu" ? WALK_SMOOTH_TICK_MS : WALK_STEP_INTERVAL_MS;
             timer = window.setTimeout(() => {
                 void tick().finally(scheduleNextTick);
             }, interval);
@@ -413,17 +428,29 @@ export default function PetApp() {
         void invoke("pet_set_visible", { visible: false }).catch(() => { });
     };
 
-    const activeClip: PetClipId = reactionClip ?? idleClip ?? (action === "walk" || action === "brisk" ? "walk" : "idle");
+    const activeClip: ActiveClip = reactionClip ?? idleClip ?? (action === "walk" ? "walk" : "idle");
+
+    useEffect(() => {
+        if (skin !== "dafeiyu" || activeClip !== "walk") {
+            setWalkFrame(0);
+            return;
+        }
+        setWalkFrame(0);
+        const timer = window.setInterval(() => {
+            setWalkFrame((frame) => (frame + 1) % WALK_FRAMES.length);
+        }, WALK_FRAME_MS);
+        return () => window.clearInterval(timer);
+    }, [activeClip, skin]);
 
     useEffect(() => {
         const video = videoRef.current;
         if (!video)
             return;
-        video.playbackRate = activeClip === "walk" && action === "brisk" ? 1.35 : 1;
+        video.playbackRate = 1;
         void video.play().catch(() => { });
-    }, [activeClip, action, skin]);
+    }, [activeClip, skin]);
 
-    return (<main className="pet-shell" data-mood={mood} data-action={action} data-skin={skin} data-clip={activeClip}>
+    return (<main className="pet-shell" data-mood={mood} data-action={action} data-skin={skin} data-clip={activeClip} data-facing={walkFacing}>
       <div className={`pet-bubble${bubble ? " pet-bubble-show" : ""}`} role="status" aria-live="polite">
         {bubble}
       </div>
@@ -448,7 +475,7 @@ export default function PetApp() {
             }
         }}
       >
-        {skin === "dafeiyu" ? (<video key={activeClip} ref={videoRef} className={`pet-art pet-art-dafeiyu pet-art-clip${activeClip === "walk" && walkFacing === "right" ? " pet-art-flipped" : ""}`} src={PET_CLIP_SOURCES[activeClip]} autoPlay muted loop={activeClip === "idle" || activeClip === "walk"} playsInline preload="auto" aria-hidden="true" draggable={false}/>) : (<svg viewBox="0 0 200 200" className="pet-art" aria-hidden="true">
+        {skin === "dafeiyu" ? (activeClip === "walk" ? (<img className={`pet-art pet-art-dafeiyu pet-art-walk${walkFacing === "left" ? " pet-art-flipped" : ""}`} src={WALK_FRAMES[walkFrame]} alt="" draggable={false}/>) : (<video key={activeClip} ref={videoRef} className="pet-art pet-art-dafeiyu pet-art-clip" src={PET_CLIP_SOURCES[activeClip]} autoPlay muted loop={activeClip === "idle"} playsInline preload="auto" aria-hidden="true" draggable={false}/>)) : (<svg viewBox="0 0 200 200" className="pet-art" aria-hidden="true">
           <defs>
             <radialGradient id="pet-glow" cx="50%" cy="46%" r="55%">
               <stop offset="0%" stopColor="#fff5c7" stopOpacity="0.95"/>

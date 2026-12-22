@@ -147,6 +147,23 @@ html.pet-document body {
   scale: 1.24;
 }
 
+.pet-art-walk {
+  --walk-lean: 4deg;
+  display: block;
+  transform-origin: 50% 94%;
+  transition: transform 140ms ease;
+  animation: pet-walk-step 330ms ease-in-out infinite;
+}
+
+.pet-shell[data-facing="left"] .pet-art-walk {
+  --walk-lean: -4deg;
+}
+
+@keyframes pet-walk-step {
+  0%, 100% { translate: 0 0; rotate: var(--walk-lean); }
+  50% { translate: 0 -1.2%; rotate: calc(var(--walk-lean) * 1.18); }
+}
+
 .pet-art-flipped {
   transform: scaleX(-1);
 }
@@ -166,11 +183,6 @@ html.pet-document body {
   72% { transform: translateY(-2%); }
 }
 
-@keyframes pet-brisk {
-  from { transform: translateY(0) rotate(-0.6deg); }
-  to { transform: translateY(-1.6%) rotate(0.6deg); }
-}
-
 @keyframes pet-look {
   0%, 100% { transform: rotate(0); }
   30% { transform: rotate(-2.5deg); }
@@ -179,10 +191,6 @@ html.pet-document body {
 
 .pet-shell[data-skin="star"][data-clip="cheer"] .pet-sprite {
   animation: pet-hop 0.66s cubic-bezier(0.2, 0.9, 0.3, 1) both;
-}
-
-.pet-shell[data-mood="idle"][data-action="brisk"] .pet-sprite {
-  animation: pet-brisk 0.36s ease-in-out infinite alternate;
 }
 
 .pet-shell[data-skin="star"][data-clip="look"] .pet-sprite {
@@ -255,8 +263,11 @@ html.pet-document body {
   }
 
   .pet-shell[data-skin="star"][data-clip="cheer"] .pet-sprite,
-  .pet-shell[data-mood="idle"][data-action="brisk"] .pet-sprite,
   .pet-shell[data-skin="star"][data-clip="look"] .pet-sprite {
+    animation: none !important;
+  }
+
+  .pet-art-walk {
     animation: none !important;
   }
 }

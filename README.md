@@ -119,17 +119,22 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
 - **Switchable pet skin (0.2.9, WIP — not released yet)**: 外观 → 桌面伙伴 adds a 伙伴形象 selector.
   小极星 (0.2.0 self-drawn SVG) stays the default, and 大肥鱼 can be selected
   using MIT-licensed full-body VP9 animation clips from
-  [PC2005-cloud/dsh-pet](https://github.com/PC2005-cloud/dsh-pet) (10 clips:
-  idle breathing, side walking, look around, wave, cheer, stretch, stepping,
-  dance, crouch, pacing; notice and license under `src/assets/dshpet/`).
-  The static front/side sprites from MIT-licensed
+  [PC2005-cloud/dsh-pet](https://github.com/PC2005-cloud/dsh-pet) (9 clips:
+  idle breathing, look around, wave, cheer, stretch, stepping, dance, crouch,
+  pacing; notice and license under `src/assets/dshpet/`) plus a normal
+  three-frame walk cycle from
+  [bauerelizabeth07139/dsh-pet-dafeiyu](https://github.com/bauerelizabeth07139/dsh-pet-dafeiyu)
+  (MIT; notice and license under `src/assets/walkcycle/`). The static
+  front/side sprites from MIT-licensed
   [1190fasheqi/dafeiyu-pet](https://github.com/1190fasheqi/dafeiyu-pet) remain
-  under `src/assets/dafeiyu/` with their notice. The pet shows its front view
-  at rest, walks with the side-view clip (the source clip faces left; moving
-  right mirrors it), and uses wave/cheer clips on click. While resting it
-  randomly looks around, stretches, steps, dances, crouches, paces, waves or
-  cheers; medium/high movement picks between a stroll and a brisk burst with
-  short pauses. Low stays quiet.
+  under `src/assets/dafeiyu/` with their notice. At rest the pet shows the
+  breathing idle clip; while moving it uses the normal walk cycle (the source
+  frames are drawn facing right, so leftward movement mirrors them) with short
+  pauses, never a run. Ground speed is derived from the stride (0.174 × pet
+  height per 330 ms frame) and ramps up/down; the walk adds a small 4° lean and
+  bob, and turns with a 140 ms mirror transition. On click it alternates
+  wave/cheer clips. While resting it randomly looks around, stretches, steps,
+  dances, crouches, paces, waves or cheers. Low stays quiet.
 - **File overwrite backups + undo**: every `write_file` stores the previous file
   content, path, task, previous-existence flag and the SHA-256 of the written
   content in the `file_backups` table before touching the file. Settings → 数据与审计
