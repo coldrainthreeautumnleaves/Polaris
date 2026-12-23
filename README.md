@@ -124,6 +124,9 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
   `stretch`, `dance`, `look`, `sit`, `drag` and `talk`. `src/DafeiyuGptRig.tsx` is a
   self-written Canvas 2D player that slices 384×512 frames from each strip and
   plays them at each clip's own fps; `walk` is mirrored for leftward movement.
+  `walk` is a pure side-view 8-frame GPT sheet regenerated with both legs
+  alternating (guided by a side-view walk pose sequence); other actions keep
+  the three-quarter view.
   Speeds are deliberately gentle: walk 6 fps (1.33 s per cycle), idle 2.5 fps,
   gestures 4–5 fps; mid-walk pauses last 2.6–4.6 s, and the old random idle
   actions are gone. Actions now follow the main conversation through
