@@ -34,8 +34,10 @@ character. Original concept **溟月** by **上善无形**; DeepSeek maid versio
 <https://creativecommons.org/licenses/by-nc-sa/4.0/deed.zh-hans>. Polaris
 uses the appearance for non-commercial, non-endorsed fan use only, keeps the
 creator credit, and does not claim ownership or register rights in the
-character. If a rights holder objects or asks for removal, remove/replace the
-assets promptly.
+character. Polaris does not register or claim copyright, trademark, or other
+exclusive rights in the 大肥鱼 / 鲸鱼娘 character, its name, or these
+state-art images; those rights remain with their respective creators. If a
+rights holder objects or asks for removal, remove/replace the assets promptly.
 
 ## Studied/reference projects — not bundled
 
