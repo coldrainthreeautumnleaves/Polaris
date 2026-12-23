@@ -67,6 +67,7 @@ Coopanion 内置的 `大肥鱼`（`web/whale`，也就是"之前的程序"里那
   6. 按用户建议用 AI 生图生成 9 张 4×2 网格的 8 帧动作图（走路、待机、挥手、欢呼、伸懒腰、跳舞、张望、坐下、拎起），抠绿后切成透明序列图集，由自研 Canvas 2D 播放器播放；走路换成完整逐帧动画。旧的 mesh rig、zhouCode kit、dsh-pet 视频与静态三视图均已从运行时移除。0.2.9 仍 WIP 不发布。
   7. 用户要求“那些动作要与对话联动”后：新增 Rust `pet_set_dialogue` 命令广播 `pet-dialogue-changed`，主窗口 `ChatPage` 和伙伴对话在发送、流式思考、流式正文、完成、失败、等待审批时分别发 listening / thinking / talking / done / error / waiting；PetApp 去掉随机待机动作，映射为 wave / look / talk / cheer / sit / look，完成或失败 2.6 秒后回 idle。为“说话”状态新增第 10 张 AI 生成的 `talk` 8 帧图集；点击桌宠仍触发 wave/cheer，拖动仍显示 drag。真机发送真实消息验证通过。
   8. 用户反复不满意 GPT/自造走路与动作（腿不交替、抽搐、大小不一致、观感怪），明确要求改用网上开源现成方案并写清来处。最终放弃 GPT 图集与自造骨架：直接接入 **vlln/whale-girl**（MIT，Sam Gao；角色 credit ZipZipPipe）的整套 15 张鲸鱼娘状态图，`src/DafeiyuVllnRig.tsx` 只按 manifest 的 frames/fps/playback 切帧；walk 为上游 3 帧 6fps pingpong 正常交替走路。`src/assets/dafeiyu-vlln/NOTICE.md` + 上游 LICENSE 记录来处；旧 `src/assets/dafeiyu-gpt/`、GptRig、分层腿全部删除。UI 回归通过，待真机确认。
+  9. 用户仍觉得 vlln 简化 Q 版人物“不对味”，明确表示之前的伙伴程序更好，并同意只要开源、允许改代码就可以直接使用（接受 AGPL 要求）。最终接入 **Coopanion 的 cortico-world-desktop-pet 鲸鱼娘 rig**：原样拷贝 `web/kit/{rig.js,body.js}`、`web/whale/{figure.js,model.json,figure.json,tex/*,feat/*}` 到 `public/coopanion/`，保留上游 AGPL-3.0 与 THIRD_PARTY_NOTICES；新增 `src/DafeiyuWhaleRig.tsx` 适配 PetApp 的 mode（listening/wave、thinking、talk 定时张嘴、done flap+happy、error sad、drag 等），用相机跟随 viewBox 在虚拟宽舞台上持续行走；贴图二创角色 credit 上善无形 / ZipZipPipe，仅非商业二创，声明不注册版权。此前的 GPT 图集、自研网格/分层腿、vlln 状态图全部删除。UI 回归通过（engine=whale、SVG 分件渲染、走路帧变化、方向正确）。
 - 因此下一步不应再在三帧素材上叠加 CSS 技巧；三帧素材只能作为许可受限时的保底方案。
 
 ## 建议

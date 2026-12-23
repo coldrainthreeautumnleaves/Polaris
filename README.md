@@ -117,27 +117,30 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
   filtered out of the main session list); a user message can be forwarded to
   the main chat and completed main-chat replies are reported back in the dialog.
 - **Switchable pet skin (0.2.9, WIP — not released yet)**: 外观 → 桌面伙伴 adds a 伙伴形象 selector.
-  小极星 (0.2.0 self-drawn SVG) stays the default. 大肥鱼 now uses the complete
-  open-source state artwork from
-  [vlln/whale-girl](https://github.com/vlln/whale-girl) (MIT, © 2026 Sam Gao
-  (vlln); character credit **ZipZipPipe**, the “Whale Girl” sticker character).
-  All 15 sheets — `idle`, `working`, `celebrate`, `error`, `disappointed`,
-  `joy`, `eat`, `play`, `drag`, `walk`, `sleep`, `wake`, `welcome`, `think`,
-  `wait` — and the upstream manifest + MIT LICENSE are in
-  `src/assets/dafeiyu-vlln/`, with provenance in `NOTICE.md`. The project's
-  own `src/DafeiyuVllnRig.tsx` is a small Canvas 2D player for the manifest's
-  frames / fps / playback (`loop`, `once`, `pingpong`). `walk` is the upstream
-  3-frame, 6 fps pingpong cycle (both legs alternate) mirrored to face right
-  and flipped for leftward movement. UI mapping: idle/walk; listening →
-  welcome; thinking/waiting → think; talking → working; done → celebrate;
-  error → error; click reactions welcome/celebrate; drag → drag. The 256×256
-  sheets use a 1:1 rig at scale 0.95 to keep the previous on-screen character
-  height. Conversation linkage still goes through `pet_set_dialogue` →
+  小极星 (0.2.0 self-drawn SVG) stays the default. 大肥鱼 now directly uses
+  **Pal-AI-Lab/Coopanion's open-source whale-girl desktop-pet rig** (the actual
+  layered rig with live face, springs, gait and the body kit): AGPL-3.0-or-later
+  code in `public/coopanion/web/` — `kit/rig.js`, `kit/body.js`,
+  `whale/figure.js`, `whale/model.json`, `whale/figure.json`, plus the default
+  DeepSeek-scheme textures. Upstream `LICENSE` and `THIRD_PARTY_NOTICES.md` are
+  kept in `public/coopanion/`; project-wide provenance is in
+  `THIRD_PARTY_NOTICES.md`. `src/DafeiyuWhaleRig.tsx` is Polaris's own adapter:
+  it maps pet modes to the kit's listening / thinking / talk / expressions /
+  motions and follows walking across a wide virtual stage with a camera-follow
+  viewBox. UI mapping: idle/walk; listening → listening + wave; thinking and
+  waiting → thinking; talking → periodic talk() mouth motion; done → flap +
+  happy; error → sad; click wave/cheer use the kit's wave/flap; drag → dragged
+  expression. Conversation linkage still uses `pet_set_dialogue` →
   `pet-dialogue-changed` (done/error return to idle after 2.6 s); random idle
-  actions and in-place step/pacing were removed earlier; the window still
-  moves at 0.30× pet height/s with 20 ms steps and a 250 ms ramp, pausing
-  mid-walk in medium/high. The previous GPT-generated sheets, self-made
-  procedural rigs and mesh rig are removed.
+  actions and in-place step/pacing were removed earlier. The window moves at
+  0.30× pet height/s with 20 ms steps and a 250 ms ramp; its speed matches the
+  kit's walking target (128 stage px/s).
+  **License:** because this portion bundles AGPL code, distribution of the
+  combined app must satisfy AGPL-3.0-or-later for that portion (source
+  available, same license, notices kept). The whale textures are generated
+  ChatGPT fan artwork, not covered by AGPL; credits 上善无形 / ZipZipPipe,
+  non-commercial fan use only with attribution — see `THIRD_PARTY_NOTICES.md`.
+  The previous GPT sheets, vlln state sheets and self-made meshes are removed.
 - **File overwrite backups + undo**: every `write_file` stores the previous file
   content, path, task, previous-existence flag and the SHA-256 of the written
   content in the `file_backups` table before touching the file. Settings → 数据与审计

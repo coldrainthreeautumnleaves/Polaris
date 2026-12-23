@@ -174,6 +174,42 @@ html.pet-document body {
   scale: 0.95;
 }
 
+/* Coopanion 开源鲸鱼娘分件 rig：420×400 舞台，身体由 kit 在舞台内自行镜像。 */
+.pet-whale-rig {
+  aspect-ratio: 420 / 400;
+  scale: 1;
+  overflow: visible;
+}
+
+.pet-whale-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.pet-whale-shadow {
+  fill: #1d2340;
+  opacity: 0.18;
+}
+
+.pet-whale-svg .p-heart {
+  stroke: #ff5c93;
+  fill: #ffd0df;
+}
+
+.pet-whale-svg .p-dust {
+  stroke: #9aa3c0;
+}
+
+.pet-whale-svg .eye {
+  stroke: #4d6bfe;
+}
+
+.pet-whale-svg .tearf {
+  fill: #8fd0ff;
+}
+
 .pet-shell[data-mood="poked"] .pet-rig-outer {
   animation: pet-poke 0.56s cubic-bezier(0.2, 1.2, 0.4, 1);
 }

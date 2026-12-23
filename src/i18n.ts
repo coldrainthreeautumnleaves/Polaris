@@ -461,7 +461,7 @@ export const zhCN: Record<string, string> = {
   "ui_487": "伙伴形象",
   "ui_488": "小极星（自绘）",
   "ui_489": "大肥鱼（二创）",
-  "ui_490": "大肥鱼动作素材来自 vlln/whale-girl（MIT，作者 Sam Gao；角色来自 ZipZipPipe 的鲸鱼娘表情包）；Polaris 接入其 15 张状态图并适配桌宠状态，来处详见素材 NOTICE。",
+  "ui_490": "大肥鱼角色来自 Pal-AI-Lab/Coopanion 的开源鲸鱼娘桌宠（代码 AGPL-3.0；贴图由 ChatGPT 按参考图生成，角色 credit 上善无形 / ZipZipPipe，仅供非商业开源二创，详见 THIRD_PARTY_NOTICES.md）。",
   "ui_441": "提醒",
   "ui_442": "提醒与闹钟",
   "ui_443": "到点提醒；一次或每天重复，应用启动时补发过期提醒。",
