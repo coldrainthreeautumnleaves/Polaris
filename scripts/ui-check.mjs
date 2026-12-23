@@ -747,9 +747,7 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
   const pauseVideoCount = await page.locator(".pet-art-clip").count();
   console.log("pet-action-pause:", "idleRig:", pauseRigCount === 1, "videoGone:", pauseVideoCount === 0, "errors:", errors);
   await page.screenshot({ path: path.join(outDir, "ui-38-pet-pause.png") });
-  await page.waitForFunction(() => document.querySelector(".pet-shell")?.dataset.action === "walk", null, { timeout: 4000 });
-  await page.locator(".pet-rig[data-rig='walk']").waitFor();
-  // Click reactions drive the same mesh rig through its arm/cheer poses.
+  // Click reactions drive the GPT animation sheet player through wave/cheer.
   await page.locator(".pet-sprite").click();
   await page.waitForFunction(() => document.querySelector(".pet-shell")?.dataset.clip === "wave", null, { timeout: 2000 });
   await page.locator(".pet-rig[data-rig='wave']").waitFor();

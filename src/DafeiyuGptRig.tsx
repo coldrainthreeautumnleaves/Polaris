@@ -9,21 +9,23 @@ import lookStrip from "./assets/dafeiyu-gpt/look.png";
 import sitStrip from "./assets/dafeiyu-gpt/sit.png";
 import dragStrip from "./assets/dafeiyu-gpt/drag.png";
 
-export type GptRigMode = "idle" | "walk" | "look" | "wave" | "cheer" | "stretch" | "step" | "dance" | "crouch" | "pacing" | "poked" | "dragging";
+export type GptRigMode = "idle" | "walk" | "look" | "wave" | "cheer" | "stretch" | "dance" | "crouch" | "poked" | "dragging";
 type RigFacing = "front" | "left" | "right";
 type GptClipId = "walk" | "idle" | "wave" | "cheer" | "stretch" | "dance" | "look" | "sit" | "drag";
 
 type GptClip = { src: string; fps: number; loop: boolean };
 const CLIPS: Record<GptClipId, GptClip> = {
-    walk: { src: walkStrip, fps: 9, loop: true },
-    idle: { src: idleStrip, fps: 4, loop: true },
-    wave: { src: waveStrip, fps: 8, loop: true },
-    cheer: { src: cheerStrip, fps: 8, loop: true },
-    stretch: { src: stretchStrip, fps: 6, loop: true },
-    dance: { src: danceStrip, fps: 8, loop: true },
-    look: { src: lookStrip, fps: 6, loop: true },
-    sit: { src: sitStrip, fps: 4, loop: false },
-    drag: { src: dragStrip, fps: 6, loop: true },
+    // 8-frame generated sheets: these fps values keep each action gentle and
+    // readable at desktop-pet size instead of rushing through the loop.
+    walk: { src: walkStrip, fps: 6, loop: true },
+    idle: { src: idleStrip, fps: 2.5, loop: true },
+    wave: { src: waveStrip, fps: 4, loop: true },
+    cheer: { src: cheerStrip, fps: 5, loop: true },
+    stretch: { src: stretchStrip, fps: 3.5, loop: true },
+    dance: { src: danceStrip, fps: 4, loop: true },
+    look: { src: lookStrip, fps: 4, loop: true },
+    sit: { src: sitStrip, fps: 3, loop: false },
+    drag: { src: dragStrip, fps: 4, loop: true },
 };
 
 const FRAME_W = 384;
@@ -59,7 +61,7 @@ function loadStrip(id: GptClipId): Promise<HTMLImageElement> {
 }
 
 function clipFor(mode: GptRigMode): GptClipId {
-    if (mode === "walk" || mode === "step" || mode === "pacing")
+    if (mode === "walk")
         return "walk";
     if (mode === "look")
         return "look";
@@ -90,7 +92,7 @@ function clipFor(mode: GptRigMode): GptClipId {
 export function DafeiyuGptRig({ mode, facing }: { mode: GptRigMode; facing: RigFacing }) {
     const canvasRef = useRef<HTMLCanvasElement | null>(null);
     const clipId = clipFor(mode);
-    const mirror = facing === "left" && (mode === "walk" || mode === "step" || mode === "pacing");
+    const mirror = facing === "left" && mode === "walk";
     useEffect(() => {
         const canvas = canvasRef.current;
         if (!canvas)

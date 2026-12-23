@@ -13,7 +13,7 @@ type PetSkin = "star" | "dafeiyu";
 // The rig is drawn facing right; leftward movement mirrors it.
 type WalkFacing = "front" | "left" | "right";
 type PetAction = "idle" | "walk" | "pause";
-type PetClipId = "idle" | "look" | "wave" | "cheer" | "stretch" | "step" | "dance" | "crouch" | "pacing";
+type PetClipId = "idle" | "look" | "wave" | "cheer" | "stretch" | "dance" | "crouch";
 type ActiveClip = PetClipId | "walk";
 type MotionSchedule = { restMin: number; restMax: number; moveMin: number; moveMax: number };
 const MOTION_SCHEDULES: Record<MoveFrequency, MotionSchedule> = {
@@ -25,26 +25,22 @@ const WALK_STEP_INTERVAL_MS = 80;
 const WALK_SMOOTH_TICK_MS = 20;
 const CLIP_DURATIONS: Record<PetClipId, number> = {
     idle: 10_042,
-    look: 5_200,
-    wave: 5_200,
-    cheer: 5_200,
-    stretch: 5_200,
-    step: 5_200,
-    dance: 5_200,
-    crouch: 5_200,
-    pacing: 5_200,
+    look: 2_600,
+    wave: 2_200,
+    cheer: 2_600,
+    stretch: 2_600,
+    dance: 3_200,
+    crouch: 2_800,
 };
 const clipDuration = (kind: PetClipId) => CLIP_DURATIONS[kind];
-// 与自研 rig 的 2.1 Hz 步态、16 源像素摆幅对应的地面速度（约 0.30 倍窗口高度/秒）。
+// 走路的窗口移动速度（约 0.30 倍窗口高度/秒），与 GPT 步行帧的步频相配。
 const WALK_SPEED_RATIO = 0.30;
 const WALK_RAMP_MS = 250;
 const IDLE_CLIP_WEIGHTS: ReadonlyArray<readonly [PetClipId, number]> = [
     ["look", 20],
     ["stretch", 14],
-    ["step", 16],
     ["dance", 14],
     ["crouch", 14],
-    ["pacing", 14],
     ["wave", 10],
     ["cheer", 8],
 ];
@@ -217,14 +213,15 @@ export default function PetApp() {
             phase = "rest";
             phaseUntil = now + randomBetween(schedule.restMin, schedule.restMax);
             paused = false;
-            nextIdleActAt = now + (rich ? randomBetween(4000, 8000) : 0);
+            nextIdleActAt = now + (rich ? randomBetween(3500, 6500) : 0);
             setWalkFacing("front");
             setAction("idle");
         };
         const finishIdleClip = (now: number) => {
             idleClipRef.current = null;
             setIdleClip(null);
-            nextIdleActAt = now + randomBetween(12000, 22000);
+            // Stop and just be idle for several seconds after every action.
+            nextIdleActAt = now + randomBetween(6000, 12000);
         };
 
         idleClipRef.current = null;
@@ -277,7 +274,7 @@ export default function PetApp() {
             }
             else if (rich && now >= nextPauseAt) {
                 paused = true;
-                pauseUntil = now + randomBetween(1300, 2200);
+                pauseUntil = now + randomBetween(2600, 4600);
                 setWalkFacing("front");
                 setAction("pause");
                 return;

@@ -124,9 +124,12 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
   `stretch`, `dance`, `look`, `sit` and `drag`. `src/DafeiyuGptRig.tsx` is a
   self-written Canvas 2D player that slices 384×512 frames from each strip and
   plays them at each clip's own fps; `walk` is mirrored for leftward movement.
-  The 12 app poses map to these sheets: idle/walk/look/wave/cheer/stretch,
-  `walk` in place for step/pacing, dance, `sit` for crouch, `wave` for poked and
-  `drag` while being held. The window moves at 0.30× pet height/s with 20 ms
+  Speeds are deliberately gentle: walk 6 fps (1.33 s per cycle), idle 2.5 fps,
+  gestures 4–5 fps; mid-walk pauses last 2.6–4.6 s, action clips last
+  2.2–3.2 s, and after each random action the pet rests for 6–12 s.
+  The app poses map to these sheets: idle/walk/look/wave/cheer/stretch/dance,
+  `sit` for crouch, `wave` for poked and `drag` while being held. The in-place
+  step/pacing actions were removed at the user's request. The window moves at 0.30× pet height/s with 20 ms
   steps and a 250 ms ramp; medium/high may pause mid-walk. Low stays quiet and
   it never runs. No third-party player, animation atlas or self-made mesh rig
   remains. Character credit: 大肥鱼 / 鲸鱼娘 — original concept 溟月 by
