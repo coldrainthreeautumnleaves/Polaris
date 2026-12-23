@@ -117,26 +117,21 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
   filtered out of the main session list); a user message can be forwarded to
   the main chat and completed main-chat replies are reported back in the dialog.
 - **Switchable pet skin (0.2.9, WIP — not released yet)**: 外观 → 桌面伙伴 adds a 伙伴形象 selector.
-  小极星 (0.2.0 self-drawn SVG) stays the default, and 大肥鱼 can be selected
-  with a Polaris self-made WebGL mesh rig for **all** of its actions
-  (`src/DafeiyuMeshRig.tsx`, one texture under `src/assets/walkcycle/`). The
-  texture is MIT-declared art by
-  [bauerelizabeth07139/dsh-pet-dafeiyu](https://github.com/bauerelizabeth07139/dsh-pet-dafeiyu)
-  (character artwork remains CC BY-NC-SA 4.0; see `src/assets/walkcycle/`).
-  The texture is skinned on a 50×62 grid (linear blend skinning in the
-  renderer) to root, head, upper/lower arms, upper/lower legs, feet and tail
-  bones, so there are no cut-head/cut-leg seams. Twelve poses share the same
-  skeleton: idle, walk, look, wave, cheer, stretch, step, dance, crouch, pacing,
-  poked and dragging. Walking swings hips, knees, ankles, shoulders, elbows and
-  the neck together, with a small root bob/lean; ground speed is
-  ~0.30× pet height/s (20 ms window steps, 250 ms ramp), and leftward movement
-  mirrors the rig with a 140 ms transition. The head keeps the artwork's
-  natural proportions (no horizontal stretch); each whole shoe rides its foot
-  bone, ankles cancel root/hip/knee rotation so soles stay level, and knee
-  pivots sit just under the skirt (28° knee bend). It never runs; medium/high
-  may pause mid-walk.
-  Low stays quiet. No third-party VP9 clips or cutout PNG layers are used by
-  the 大肥鱼 skin now.
+  小极星 (0.2.0 self-drawn SVG) stays the default. 大肥鱼 now uses **Polaris's
+  own AI-generated animation sheets** (made with the image-generation tool from
+  a 大肥鱼 reference image, per the user's suggestion): nine 8-frame transparent
+  strips under `src/assets/dafeiyu-gpt/` — `walk`, `idle`, `wave`, `cheer`,
+  `stretch`, `dance`, `look`, `sit` and `drag`. `src/DafeiyuGptRig.tsx` is a
+  self-written Canvas 2D player that slices 384×512 frames from each strip and
+  plays them at each clip's own fps; `walk` is mirrored for leftward movement.
+  The 12 app poses map to these sheets: idle/walk/look/wave/cheer/stretch,
+  `walk` in place for step/pacing, dance, `sit` for crouch, `wave` for poked and
+  `drag` while being held. The window moves at 0.30× pet height/s with 20 ms
+  steps and a 250 ms ramp; medium/high may pause mid-walk. Low stays quiet and
+  it never runs. No third-party player, animation atlas or self-made mesh rig
+  remains. Character credit: 大肥鱼 / 鲸鱼娘 — original concept 溟月 by
+  上善无形, DeepSeek maid version by ZipZipPipe; used for non-commercial
+  open-source hobby only with attribution; see `src/assets/dafeiyu-gpt/NOTICE.md`.
 - **File overwrite backups + undo**: every `write_file` stores the previous file
   content, path, task, previous-existence flag and the SHA-256 of the written
   content in the `file_backups` table before touching the file. Settings → 数据与审计

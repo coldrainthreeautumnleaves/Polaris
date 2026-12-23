@@ -150,9 +150,10 @@ html.pet-document body {
   position: relative;
   height: 100%;
   width: auto;
-  aspect-ratio: 503 / 620;
+  aspect-ratio: 240 / 320;
   flex: 0 0 auto;
-  /* Natural artwork proportions; no horizontal stretch that flattened the head. */
+  /* 生成图集单帧 384×512（3:4），按窗口大小等比显示。 */
+  scale: 0.9;
   transform-origin: 50% 100%;
   transition: transform 140ms ease;
 }

@@ -697,15 +697,23 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
   await page.locator("canvas.pet-rig-canvas").waitFor();
   await page.waitForTimeout(350);
   const canvasInfo = await page.locator("canvas.pet-rig-canvas").evaluate((canvas) => ({ width: canvas.width, height: canvas.height, engine: canvas.closest(".pet-rig")?.dataset.rigEngine }));
+  const kitLayout = await rig.evaluate((element) => {
+    const rect = element.getBoundingClientRect();
+    const canvas = element.querySelector("canvas");
+    const cr = canvas?.getBoundingClientRect();
+    const style = getComputedStyle(element);
+    return { rect: [Math.round(rect.x), Math.round(rect.y), Math.round(rect.width), Math.round(rect.height)], canvasRect: cr ? [Math.round(cr.width), Math.round(cr.height)] : null, scale: style.scale, aspect: style.aspectRatio };
+  });
   const frameA = await page.locator(".pet-sprite").screenshot();
   await page.waitForTimeout(120);
   const frameB = await page.locator(".pet-sprite").screenshot();
   const framesChanged = Buffer.compare(frameA, frameB) !== 0;
   await page.waitForTimeout(100);
   const facingDirection = await page.evaluate(() => window.__lastPetWalkDirection);
-  const flipped = await rig.evaluate((element) => element.classList.contains("pet-rig-flipped"));
-  const facingOk = flipped === (facingDirection === -1);
-  console.log("pet-skin-dafeiyu:", "rig:", "walk", "canvas:", `${canvasInfo.width}x${canvasInfo.height}`, "engine:", canvasInfo.engine, "framesChanged:", framesChanged, "facingDirection:", facingDirection, "flipped:", flipped, "facingOk:", facingOk, "errors:", errors);
+  const clipId = await rig.getAttribute("data-clip-id");
+  const mirrored = await rig.getAttribute("data-mirrored");
+  const facingOk = clipId === "walk" && mirrored === String(facingDirection === -1);
+  console.log("pet-skin-dafeiyu:", "rig:", "walk", "canvas:", `${canvasInfo.width}x${canvasInfo.height}`, "engine:", canvasInfo.engine, "clip:", clipId, "layout:", JSON.stringify(kitLayout), "framesChanged:", framesChanged, "facingDirection:", facingDirection, "facingOk:", facingOk, "errors:", errors);
   await page.screenshot({ path: path.join(outDir, "ui-37-pet-dafeiyu.png") });
   if (process.env.UI_RIG_SEQUENCE) {
     for (let i = 0; i < 12; i++) {
@@ -719,16 +727,18 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
   await page.locator(".pet-rig[data-rig='walk']").waitFor();
   await page.waitForFunction(() => (window.__petWalks ?? 0) > 0);
   const leftDirection = await page.evaluate(() => window.__lastPetWalkDirection);
-  const leftFlipped = await rig.evaluate((element) => element.classList.contains("pet-rig-flipped"));
-  console.log("pet-skin-dafeiyu-left:", "facingDirection:", leftDirection, "flipped:", leftFlipped, "facingOk:", leftDirection === -1 && leftFlipped, "errors:", errors);
+  const leftClip = await rig.getAttribute("data-clip-id");
+  const leftMirrored = await rig.getAttribute("data-mirrored");
+  console.log("pet-skin-dafeiyu-left:", "facingDirection:", leftDirection, "clip:", leftClip, "mirrored:", leftMirrored, "facingOk:", leftDirection === -1 && leftClip === "walk" && leftMirrored === "true", "errors:", errors);
   // Force the rightward branch too.
   await page.addInitScript(() => { Math.random = () => 0.9; });
   await page.reload({ waitUntil: "networkidle" });
   await page.locator(".pet-rig[data-rig='walk']").waitFor();
   await page.waitForFunction(() => (window.__petWalks ?? 0) > 0);
   const rightDirection = await page.evaluate(() => window.__lastPetWalkDirection);
-  const rightFlipped = await rig.evaluate((element) => element.classList.contains("pet-rig-flipped"));
-  console.log("pet-skin-dafeiyu-right:", "facingDirection:", rightDirection, "flipped:", rightFlipped, "facingOk:", rightDirection === 1 && !rightFlipped, "errors:", errors);
+  const rightClip = await rig.getAttribute("data-clip-id");
+  const rightMirrored = await rig.getAttribute("data-mirrored");
+  console.log("pet-skin-dafeiyu-right:", "facingDirection:", rightDirection, "clip:", rightClip, "mirrored:", rightMirrored, "facingOk:", rightDirection === 1 && rightClip === "walk" && rightMirrored === "false", "errors:", errors);
   await page.screenshot({ path: path.join(outDir, "ui-37-pet-dafeiyu-right.png") });
   // A mid-walk pause shows the self-made idle rig instead of the walk pose.
   await page.waitForFunction(() => document.querySelector(".pet-shell")?.dataset.action === "pause", null, { timeout: 6000 });

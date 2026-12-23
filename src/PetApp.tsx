@@ -4,7 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { t } from "./i18n";
-import { DafeiyuMeshRig, type MeshRigMode } from "./DafeiyuMeshRig";
+import { DafeiyuGptRig, type GptRigMode } from "./DafeiyuGptRig";
 import "./pet.css";
 
 const BUBBLE_KEYS = ["ui_390", "ui_391", "ui_392", "ui_393"] as const;
@@ -25,14 +25,14 @@ const WALK_STEP_INTERVAL_MS = 80;
 const WALK_SMOOTH_TICK_MS = 20;
 const CLIP_DURATIONS: Record<PetClipId, number> = {
     idle: 10_042,
-    look: 4_200,
-    wave: 2_800,
-    cheer: 3_200,
-    stretch: 4_200,
-    step: 3_600,
+    look: 5_200,
+    wave: 5_200,
+    cheer: 5_200,
+    stretch: 5_200,
+    step: 5_200,
     dance: 5_200,
-    crouch: 3_600,
-    pacing: 3_600,
+    crouch: 5_200,
+    pacing: 5_200,
 };
 const clipDuration = (kind: PetClipId) => CLIP_DURATIONS[kind];
 // 与自研 rig 的 2.1 Hz 步态、16 源像素摆幅对应的地面速度（约 0.30 倍窗口高度/秒）。
@@ -416,7 +416,7 @@ export default function PetApp() {
     };
 
     const activeClip: ActiveClip = reactionClip ?? idleClip ?? (action === "walk" ? "walk" : "idle");
-    const rigMode: MeshRigMode = reactionClip ?? idleClip ?? (mood === "dragging" ? "dragging" : mood === "poked" ? "poked" : action === "walk" ? "walk" : "idle");
+    const rigMode: GptRigMode = reactionClip ?? idleClip ?? (mood === "dragging" ? "dragging" : mood === "poked" ? "poked" : action === "walk" ? "walk" : "idle");
 
     return (<main className="pet-shell" data-mood={mood} data-action={action} data-skin={skin} data-clip={activeClip} data-facing={walkFacing}>
       <div className={`pet-bubble${bubble ? " pet-bubble-show" : ""}`} role="status" aria-live="polite">
@@ -443,7 +443,7 @@ export default function PetApp() {
             }
         }}
       >
-        {skin === "dafeiyu" ? (<DafeiyuMeshRig mode={rigMode} facing={walkFacing}/>) : (<svg viewBox="0 0 200 200" className="pet-art" aria-hidden="true">
+        {skin === "dafeiyu" ? (<DafeiyuGptRig mode={rigMode} facing={walkFacing}/>) : (<svg viewBox="0 0 200 200" className="pet-art" aria-hidden="true">
           <defs>
             <radialGradient id="pet-glow" cx="50%" cy="46%" r="55%">
               <stop offset="0%" stopColor="#fff5c7" stopOpacity="0.95"/>
