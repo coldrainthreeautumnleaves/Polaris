@@ -168,10 +168,46 @@ html.pet-document body {
   height: 100%;
 }
 
-/* Polaris 自研大肥鱼 8 件分层 rig：480×600 画布，与之前人物显示高度一致。 */
-.pet-custom-rig {
-  aspect-ratio: 480 / 600;
-  scale: 0.9;
+/* vlln/whale-girl 状态图是 256×256 方图；按与旧显示一致的人物可视高度缩放。 */
+.pet-vlln-rig {
+  aspect-ratio: 1 / 1;
+  scale: 0.95;
+}
+
+/* Coopanion 开源鲸鱼娘分件 rig：420×400 舞台，身体由 kit 在舞台内自行镜像。 */
+.pet-whale-rig {
+  aspect-ratio: 420 / 400;
+  scale: 1;
+  overflow: visible;
+}
+
+.pet-whale-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.pet-whale-shadow {
+  fill: #1d2340;
+  opacity: 0.18;
+}
+
+.pet-whale-svg .p-heart {
+  stroke: #ff5c93;
+  fill: #ffd0df;
+}
+
+.pet-whale-svg .p-dust {
+  stroke: #9aa3c0;
+}
+
+.pet-whale-svg .eye {
+  stroke: #4d6bfe;
+}
+
+.pet-whale-svg .tearf {
+  fill: #8fd0ff;
 }
 
 .pet-shell[data-mood="poked"] .pet-rig-outer {
