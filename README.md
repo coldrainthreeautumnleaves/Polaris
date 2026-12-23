@@ -129,8 +129,12 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
   skeleton: idle, walk, look, wave, cheer, stretch, step, dance, crouch, pacing,
   poked and dragging. Walking swings hips, knees, ankles, shoulders, elbows and
   the neck together, with a small root bob/lean; ground speed is
-  ~0.30× pet height/s with a 250 ms ramp, and leftward movement mirrors the
-  rig with a 140 ms transition. It never runs; medium/high may pause mid-walk.
+  ~0.30× pet height/s (20 ms window steps, 250 ms ramp), and leftward movement
+  mirrors the rig with a 140 ms transition. The head keeps the artwork's
+  natural proportions (no horizontal stretch); each whole shoe rides its foot
+  bone, ankles cancel root/hip/knee rotation so soles stay level, and knee
+  pivots sit just under the skirt (28° knee bend). It never runs; medium/high
+  may pause mid-walk.
   Low stays quiet. No third-party VP9 clips or cutout PNG layers are used by
   the 大肥鱼 skin now.
 - **File overwrite backups + undo**: every `write_file` stores the previous file

@@ -22,7 +22,7 @@ const MOTION_SCHEDULES: Record<MoveFrequency, MotionSchedule> = {
     high: { restMin: 8_000, restMax: 15_000, moveMin: 6_000, moveMax: 10_000 },
 };
 const WALK_STEP_INTERVAL_MS = 80;
-const WALK_SMOOTH_TICK_MS = 40;
+const WALK_SMOOTH_TICK_MS = 20;
 const CLIP_DURATIONS: Record<PetClipId, number> = {
     idle: 10_042,
     look: 4_200,

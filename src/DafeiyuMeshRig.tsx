@@ -29,12 +29,12 @@ const PIVOTS: Record<BoneName, Vec2> = {
     armLD: [185, 426],
     armRU: [318, 393],
     armRD: [342, 409],
-    legLU: [215, 545],
-    legLD: [207, 577],
-    legLF: [199, 601],
-    legRU: [286, 545],
-    legRD: [294, 577],
-    legRF: [302, 601],
+    legLU: [225, 535],
+    legLD: [225, 552],
+    legLF: [223, 576],
+    legRU: [280, 535],
+    legRD: [285, 552],
+    legRF: [288, 576],
     tail: [155, 465],
 };
 
@@ -91,10 +91,16 @@ function createWeights(): Float32Array {
             // from y=544 so the skirt and legs stay one continuous mesh.
             const below = smooth(544, 565, y);
             if (below > 0) {
-                const leftShare = smooth(260, 232, x);
+                // The two shoe silhouettes meet around x=255 in the source
+                // art; keep each whole shoe on its own leg so the foot never
+                // shears across the center line.
+                const leftShare = smooth(262, 248, x);
                 const rightShare = 1 - leftShare;
-                const footWeight = smooth(595, 611, y);
-                const shinWeight = smooth(565, 583, y) * (1 - footWeight);
+                // The whole shoe/sock is a rigid foot piece. Previously only
+                // the bottom 15px belonged to the foot bone, which tore the
+                // shoe and made the toe curl upward.
+                const footWeight = smooth(562, 580, y);
+                const shinWeight = smooth(552, 568, y) * (1 - footWeight);
                 const thighWeight = Math.max(0, 1 - shinWeight - footWeight);
                 set(vertex, "legLU", below * leftShare * thighWeight);
                 set(vertex, "legLD", below * leftShare * shinWeight);
@@ -170,7 +176,7 @@ function walkPose(phase: number, motion: number): LocalPose {
     const rightSwing = Math.max(0, Math.cos(p));
     const leftSwing = Math.max(0, -Math.cos(p));
     const thigh = 18 * motion;
-    const knee = 24 * motion;
+    const knee = 28 * motion;
     const legLU = thigh * s;
     const legRU = -thigh * s;
     const legLD = knee * leftSwing;
@@ -275,8 +281,8 @@ function actionPose(mode: Exclude<MeshRigMode, "walk">, clock: number, motion: n
         const rightLift = Math.max(0, Math.cos(p));
         const legLU = -14 * s * motion;
         const legRU = 14 * s * motion;
-        const legLD = 24 * leftLift * motion;
-        const legRD = 24 * rightLift * motion;
+        const legLD = 28 * leftLift * motion;
+        const legRD = 28 * rightLift * motion;
         return {
             ...ZERO_POSE,
             rootDy: -2.2 * Math.abs(Math.cos(p)) * motion,
