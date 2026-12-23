@@ -705,7 +705,7 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
     return { rect: [Math.round(rect.x), Math.round(rect.y), Math.round(rect.width), Math.round(rect.height)], canvasRect: cr ? [Math.round(cr.width), Math.round(cr.height)] : null, scale: style.scale, aspect: style.aspectRatio };
   });
   const frameA = await page.locator(".pet-sprite").screenshot();
-  await page.waitForTimeout(120);
+  await page.waitForTimeout(220);
   const frameB = await page.locator(".pet-sprite").screenshot();
   const framesChanged = Buffer.compare(frameA, frameB) !== 0;
   await page.waitForTimeout(100);

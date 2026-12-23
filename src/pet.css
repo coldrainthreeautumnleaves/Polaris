@@ -168,6 +168,12 @@ html.pet-document body {
   height: 100%;
 }
 
+/* vlln/whale-girl 状态图是 256×256 方图；按与旧显示一致的人物可视高度缩放。 */
+.pet-vlln-rig {
+  aspect-ratio: 1 / 1;
+  scale: 0.95;
+}
+
 .pet-shell[data-mood="poked"] .pet-rig-outer {
   animation: pet-poke 0.56s cubic-bezier(0.2, 1.2, 0.4, 1);
 }

@@ -117,30 +117,27 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
   filtered out of the main session list); a user message can be forwarded to
   the main chat and completed main-chat replies are reported back in the dialog.
 - **Switchable pet skin (0.2.9, WIP — not released yet)**: 外观 → 桌面伙伴 adds a 伙伴形象 selector.
-  小极星 (0.2.0 self-drawn SVG) stays the default. 大肥鱼 now uses **Polaris's
-  own AI-generated animation sheets** (made with the image-generation tool from
-  a 大肥鱼 reference image, per the user's suggestion): ten 8-frame transparent
-  strips under `src/assets/dafeiyu-gpt/` — `walk`, `idle`, `wave`, `cheer`,
-  `stretch`, `dance`, `look`, `sit`, `drag` and `talk`. `src/DafeiyuGptRig.tsx` is a
-  self-written Canvas 2D player that slices 384×512 frames from each strip and
-  plays them at each clip's own fps; `walk` is mirrored for leftward movement.
-  `walk` is a pure side-view 8-frame GPT sheet regenerated with both legs
-  alternating (guided by a side-view walk pose sequence); other actions keep
-  the three-quarter view.
-  Speeds are deliberately gentle: walk 6 fps (1.33 s per cycle), idle 2.5 fps,
-  gestures 4–5 fps; mid-walk pauses last 2.6–4.6 s, and the old random idle
-  actions are gone. Actions now follow the main conversation through
-  `pet_set_dialogue` → `pet-dialogue-changed`: user sends → `wave` (listening),
-  reasoning/approval wait → `look` (thinking), streaming content → `talk`,
-  completed → `cheer`, failed → `sit`; done/error feedback returns to idle
-  after 2.6 s. Clicking still gives wave/cheer, dragging uses `drag`, and the
-  pet idles/walks when no conversation is active. The in-place step/pacing
-  actions were removed at the user's request. The window moves at 0.30× pet height/s with 20 ms
-  steps and a 250 ms ramp; medium/high may pause mid-walk. Low stays quiet and
-  it never runs. No third-party player, animation atlas or self-made mesh rig
-  remains. Character credit: 大肥鱼 / 鲸鱼娘 — original concept 溟月 by
-  上善无形, DeepSeek maid version by ZipZipPipe; used for non-commercial
-  open-source hobby only with attribution; see `src/assets/dafeiyu-gpt/NOTICE.md`.
+  小极星 (0.2.0 self-drawn SVG) stays the default. 大肥鱼 now uses the complete
+  open-source state artwork from
+  [vlln/whale-girl](https://github.com/vlln/whale-girl) (MIT, © 2026 Sam Gao
+  (vlln); character credit **ZipZipPipe**, the “Whale Girl” sticker character).
+  All 15 sheets — `idle`, `working`, `celebrate`, `error`, `disappointed`,
+  `joy`, `eat`, `play`, `drag`, `walk`, `sleep`, `wake`, `welcome`, `think`,
+  `wait` — and the upstream manifest + MIT LICENSE are in
+  `src/assets/dafeiyu-vlln/`, with provenance in `NOTICE.md`. The project's
+  own `src/DafeiyuVllnRig.tsx` is a small Canvas 2D player for the manifest's
+  frames / fps / playback (`loop`, `once`, `pingpong`). `walk` is the upstream
+  3-frame, 6 fps pingpong cycle (both legs alternate) mirrored to face right
+  and flipped for leftward movement. UI mapping: idle/walk; listening →
+  welcome; thinking/waiting → think; talking → working; done → celebrate;
+  error → error; click reactions welcome/celebrate; drag → drag. The 256×256
+  sheets use a 1:1 rig at scale 0.95 to keep the previous on-screen character
+  height. Conversation linkage still goes through `pet_set_dialogue` →
+  `pet-dialogue-changed` (done/error return to idle after 2.6 s); random idle
+  actions and in-place step/pacing were removed earlier; the window still
+  moves at 0.30× pet height/s with 20 ms steps and a 250 ms ramp, pausing
+  mid-walk in medium/high. The previous GPT-generated sheets, self-made
+  procedural rigs and mesh rig are removed.
 - **File overwrite backups + undo**: every `write_file` stores the previous file
   content, path, task, previous-existence flag and the SHA-256 of the written
   content in the `file_backups` table before touching the file. Settings → 数据与审计
