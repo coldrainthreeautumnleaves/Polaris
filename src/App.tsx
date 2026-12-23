@@ -366,6 +366,24 @@ function errorText(error: unknown): string {
         return error.message;
     return JSON.stringify(error);
 }
+type PetDialogueState = "idle" | "listening" | "thinking" | "talking" | "done" | "error" | "waiting";
+let lastPetDialogueState: PetDialogueState = "idle";
+
+/** 把主窗口里的对话阶段广播给独立的桌宠窗口（失败不影响对话本身）。 */
+function notifyPetDialogue(state: PetDialogueState) {
+    if (lastPetDialogueState === state)
+        return;
+    lastPetDialogueState = state;
+    void invoke("pet_set_dialogue", { state }).catch(() => { });
+}
+
+function petDialogueAfterView(view: AgentView): PetDialogueState {
+    if (view.status === "awaiting_approval")
+        return "waiting";
+    if (view.status === "completed")
+        return "done";
+    return "idle";
+}
 function formatDate(value: string): string {
     const date = new Date(value);
     if (Number.isNaN(date.getTime()))
@@ -480,6 +498,29 @@ function CompanionDialog({ onClose, reports, onSendToMain }: {
             log.scrollTop = log.scrollHeight;
     }, [view?.messages.length, sending]);
     useEffect(() => {
+        if (!taskId)
+            return;
+        let alive = true;
+        let unlisten: (() => void) | null = null;
+        void listen<AgentStreamEvent>("agent-stream", (event) => {
+            if (!alive || event.payload.taskId !== taskId)
+                return;
+            if (event.payload.kind === "start" || event.payload.kind === "reasoning_delta")
+                notifyPetDialogue("thinking");
+            else if (event.payload.kind === "content_delta")
+                notifyPetDialogue("talking");
+        }).then((dispose) => {
+            if (alive)
+                unlisten = dispose;
+            else
+                dispose();
+        }).catch(() => { });
+        return () => {
+            alive = false;
+            unlisten?.();
+        };
+    }, [taskId]);
+    useEffect(() => {
         const onKeyDown = (event: KeyboardEvent) => {
             if (event.key === "Escape")
                 onClose();
@@ -493,13 +534,17 @@ function CompanionDialog({ onClose, reports, onSendToMain }: {
         if (!text || !taskId || sending)
             return;
         setSending(true);
+        notifyPetDialogue("listening");
         setError(null);
         setDraft("");
         try {
-            setView(await invoke<AgentView>("agent_send", { taskId, content: text }));
+            const next = await invoke<AgentView>("agent_send", { taskId, content: text });
+            setView(next);
+            notifyPetDialogue(petDialogueAfterView(next));
         }
         catch (err) {
             setError(errorText(err));
+            notifyPetDialogue("error");
             setDraft(text);
         }
         finally {
@@ -510,12 +555,16 @@ function CompanionDialog({ onClose, reports, onSendToMain }: {
         if (!taskId || decidingId)
             return;
         setDecidingId(callId);
+        notifyPetDialogue("thinking");
         setError(null);
         try {
-            setView(await invoke<AgentView>("agent_decide_tool", { taskId, callId, approve }));
+            const next = await invoke<AgentView>("agent_decide_tool", { taskId, callId, approve });
+            setView(next);
+            notifyPetDialogue(petDialogueAfterView(next));
         }
         catch (err) {
             setError(errorText(err));
+            notifyPetDialogue("error");
         }
         finally {
             setDecidingId(null);
@@ -619,6 +668,9 @@ function ChatPage({ onOpenSettings, onOpenCompanion, refreshOverview, settingsEp
     const handledMainInjectionRef = useRef<number | null>(null);
     const deleteDialogRef = useRef<HTMLDivElement | null>(null);
     const deleteCancelRef = useRef<HTMLButtonElement | null>(null);
+    useEffect(() => () => {
+        notifyPetDialogue("idle");
+    }, []);
     useEffect(() => {
         if (live === null)
             setPaused(false);
@@ -685,10 +737,12 @@ function ChatPage({ onOpenSettings, onOpenCompanion, refreshOverview, settingsEp
                     reasoning: "",
                     content: "",
                 });
+                notifyPetDialogue("thinking");
                 return;
             }
             if (payload.kind !== "reasoning_delta" && payload.kind !== "content_delta")
                 return;
+            notifyPetDialogue(payload.kind === "content_delta" ? "talking" : "thinking");
             setLive((current) => {
                 if (!current || current.streamId !== payload.streamId)
                     return current;
@@ -946,6 +1000,7 @@ function ChatPage({ onOpenSettings, onOpenCompanion, refreshOverview, settingsEp
             setOptimisticTaskTitle(Array.from(firstLine).slice(0, 80).join(""));
         }
         setSending(true);
+        notifyPetDialogue("listening");
         setLive(null);
         stickToBottomRef.current = true;
         setPendingUserText(text);
@@ -957,6 +1012,7 @@ function ChatPage({ onOpenSettings, onOpenCompanion, refreshOverview, settingsEp
                 content: text,
             });
             setView(next);
+            notifyPetDialogue(petDialogueAfterView(next));
             autoSpeakLatest(next);
             reportMainReply(next);
             setPendingUserText(null);
@@ -965,6 +1021,7 @@ function ChatPage({ onOpenSettings, onOpenCompanion, refreshOverview, settingsEp
         }
         catch (err) {
             setError(errorText(err));
+            notifyPetDialogue("error");
             setDraft((current) => (current.trim().length > 0 ? current : text));
         }
         finally {
@@ -987,6 +1044,7 @@ function ChatPage({ onOpenSettings, onOpenCompanion, refreshOverview, settingsEp
         if (!view || deciding)
             return;
         setDeciding(callId);
+        notifyPetDialogue("thinking");
         setLive(null);
         stickToBottomRef.current = true;
         setError(null);
@@ -997,6 +1055,7 @@ function ChatPage({ onOpenSettings, onOpenCompanion, refreshOverview, settingsEp
                 approve,
             });
             setView(next);
+            notifyPetDialogue(petDialogueAfterView(next));
             autoSpeakLatest(next);
             reportMainReply(next);
             setLive(null);
@@ -1004,6 +1063,7 @@ function ChatPage({ onOpenSettings, onOpenCompanion, refreshOverview, settingsEp
         }
         catch (err) {
             setError(errorText(err));
+            notifyPetDialogue("error");
         }
         finally {
             setDeciding(null);
@@ -1016,10 +1076,13 @@ function ChatPage({ onOpenSettings, onOpenCompanion, refreshOverview, settingsEp
             return;
         setCancelling(true);
         try {
-            await invoke<boolean>("agent_cancel", { taskId });
+            const cancelled = await invoke<boolean>("agent_cancel", { taskId });
+            if (cancelled)
+                notifyPetDialogue("idle");
         }
         catch (err) {
             setError(errorText(err));
+            notifyPetDialogue("error");
         }
         finally {
             setCancelling(false);
@@ -1033,11 +1096,14 @@ function ChatPage({ onOpenSettings, onOpenCompanion, refreshOverview, settingsEp
         setPausing(true);
         try {
             const changed = await invoke<boolean>("agent_pause", { taskId, paused: next });
-            if (changed)
+            if (changed) {
                 setPaused(next);
+                notifyPetDialogue(next ? "waiting" : "thinking");
+            }
         }
         catch (err) {
             setError(errorText(err));
+            notifyPetDialogue("error");
         }
         finally {
             setPausing(false);
@@ -1047,12 +1113,14 @@ function ChatPage({ onOpenSettings, onOpenCompanion, refreshOverview, settingsEp
         if (!view?.taskId || sending || deciding)
             return;
         setSending(true);
+        notifyPetDialogue("thinking");
         setLive(null);
         setError(null);
         stickToBottomRef.current = true;
         try {
             const next = await invoke<AgentView>("agent_retry", { taskId: view.taskId });
             setView(next);
+            notifyPetDialogue(petDialogueAfterView(next));
             autoSpeakLatest(next);
             reportMainReply(next);
             setLive(null);
@@ -1060,6 +1128,7 @@ function ChatPage({ onOpenSettings, onOpenCompanion, refreshOverview, settingsEp
         }
         catch (err) {
             setError(errorText(err));
+            notifyPetDialogue("error");
         }
         finally {
             setSending(false);

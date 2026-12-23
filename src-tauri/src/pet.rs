@@ -432,6 +432,19 @@ pub async fn pet_set_skin(
     Ok(current_state(&app, &prefs))
 }
 
+#[tauri::command]
+pub async fn pet_set_dialogue(app: AppHandle, state: String) -> Result<(), String> {
+    if !matches!(
+        state.as_str(),
+        "idle" | "listening" | "thinking" | "talking" | "done" | "error" | "waiting"
+    ) {
+        return Err("桌宠对话状态无效".to_string());
+    }
+    app.emit("pet-dialogue-changed", &state)
+        .map_err(|e| format!("广播对话状态失败：{e}"))?;
+    Ok(())
+}
+
 fn next_walk_x(x: i32, min_x: i32, max_x: i32, direction: i32, step: i32) -> (i32, i32) {
     let direction = if direction < 0 { -1 } else { 1 };
     let mut next_x = x + direction * step;

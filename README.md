@@ -119,17 +119,20 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
 - **Switchable pet skin (0.2.9, WIP — not released yet)**: 外观 → 桌面伙伴 adds a 伙伴形象 selector.
   小极星 (0.2.0 self-drawn SVG) stays the default. 大肥鱼 now uses **Polaris's
   own AI-generated animation sheets** (made with the image-generation tool from
-  a 大肥鱼 reference image, per the user's suggestion): nine 8-frame transparent
+  a 大肥鱼 reference image, per the user's suggestion): ten 8-frame transparent
   strips under `src/assets/dafeiyu-gpt/` — `walk`, `idle`, `wave`, `cheer`,
-  `stretch`, `dance`, `look`, `sit` and `drag`. `src/DafeiyuGptRig.tsx` is a
+  `stretch`, `dance`, `look`, `sit`, `drag` and `talk`. `src/DafeiyuGptRig.tsx` is a
   self-written Canvas 2D player that slices 384×512 frames from each strip and
   plays them at each clip's own fps; `walk` is mirrored for leftward movement.
   Speeds are deliberately gentle: walk 6 fps (1.33 s per cycle), idle 2.5 fps,
-  gestures 4–5 fps; mid-walk pauses last 2.6–4.6 s, action clips last
-  2.2–3.2 s, and after each random action the pet rests for 6–12 s.
-  The app poses map to these sheets: idle/walk/look/wave/cheer/stretch/dance,
-  `sit` for crouch, `wave` for poked and `drag` while being held. The in-place
-  step/pacing actions were removed at the user's request. The window moves at 0.30× pet height/s with 20 ms
+  gestures 4–5 fps; mid-walk pauses last 2.6–4.6 s, and the old random idle
+  actions are gone. Actions now follow the main conversation through
+  `pet_set_dialogue` → `pet-dialogue-changed`: user sends → `wave` (listening),
+  reasoning/approval wait → `look` (thinking), streaming content → `talk`,
+  completed → `cheer`, failed → `sit`; done/error feedback returns to idle
+  after 2.6 s. Clicking still gives wave/cheer, dragging uses `drag`, and the
+  pet idles/walks when no conversation is active. The in-place step/pacing
+  actions were removed at the user's request. The window moves at 0.30× pet height/s with 20 ms
   steps and a 250 ms ramp; medium/high may pause mid-walk. Low stays quiet and
   it never runs. No third-party player, animation atlas or self-made mesh rig
   remains. Character credit: 大肥鱼 / 鲸鱼娘 — original concept 溟月 by

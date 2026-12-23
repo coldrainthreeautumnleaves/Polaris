@@ -65,6 +65,7 @@ Coopanion 内置的 `大肥鱼`（`web/whale`，也就是"之前的程序"里那
   4. 用户选“自己搞”后做自研分层 rig：拆 body/head/leg_left/leg_right，头部绕颈独立转动、双腿绕髋旋转；用户反馈“走路很奇怪”，指出头脚有问题。随后撤掉独立头部旋转（头随躯干）和腿部旋转（只做小步幅平移+抬脚），用户仍反馈“还是有问题”，要求再搜全部动作。
   5. 随后改为 **自研 WebGL 网格关节角色**（`src/DafeiyuMeshRig.tsx`）：单张 `walkpass.png` 连续贴图 + 50×62 网格 + 13 根骨骼，CPU 线性混合蒙皮；UI 与真机验证通过，但用户仍觉得脚尖/膝盖/头部和走路观感不对，明确表示“不太喜欢”，并建议用 GPT 生成一些图片。
   6. 按用户建议用 AI 生图生成 9 张 4×2 网格的 8 帧动作图（走路、待机、挥手、欢呼、伸懒腰、跳舞、张望、坐下、拎起），抠绿后切成透明序列图集，由自研 Canvas 2D 播放器播放；走路换成完整逐帧动画。旧的 mesh rig、zhouCode kit、dsh-pet 视频与静态三视图均已从运行时移除。0.2.9 仍 WIP 不发布。
+  7. 用户要求“那些动作要与对话联动”后：新增 Rust `pet_set_dialogue` 命令广播 `pet-dialogue-changed`，主窗口 `ChatPage` 和伙伴对话在发送、流式思考、流式正文、完成、失败、等待审批时分别发 listening / thinking / talking / done / error / waiting；PetApp 去掉随机待机动作，映射为 wave / look / talk / cheer / sit / look，完成或失败 2.6 秒后回 idle。为“说话”状态新增第 10 张 AI 生成的 `talk` 8 帧图集；点击桌宠仍触发 wave/cheer，拖动仍显示 drag。真机发送真实消息验证通过。
 - 因此下一步不应再在三帧素材上叠加 CSS 技巧；三帧素材只能作为许可受限时的保底方案。
 
 ## 建议

@@ -1,7 +1,7 @@
 # Polaris AI-generated 大肥鱼 animation sheets (0.2.9 WIP)
 
-These 9 transparent strips (`walk`, `idle`, `wave`, `cheer`, `stretch`,
-`dance`, `look`, `sit`, `drag`) were generated on 2026-12-23 for Polaris by
+These 10 transparent strips (`walk`, `idle`, `wave`, `cheer`, `stretch`,
+`dance`, `look`, `sit`, `drag`, `talk`) were generated on 2026-12-23 for Polaris by
 the AI image tool at the user's suggestion. Each source sheet is a 4×2 grid
 of eight poses (1536×1024) on a chroma-green background; the sheets were
 keyed to transparency, split into 8 frames of 384×512 and packed into a

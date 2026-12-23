@@ -13,8 +13,8 @@ type PetSkin = "star" | "dafeiyu";
 // The rig is drawn facing right; leftward movement mirrors it.
 type WalkFacing = "front" | "left" | "right";
 type PetAction = "idle" | "walk" | "pause";
-type PetClipId = "idle" | "look" | "wave" | "cheer" | "stretch" | "dance" | "crouch";
-type ActiveClip = PetClipId | "walk";
+type PetClipId = "wave" | "cheer";
+type DialogueState = "idle" | "listening" | "thinking" | "talking" | "done" | "error" | "waiting";
 type MotionSchedule = { restMin: number; restMax: number; moveMin: number; moveMax: number };
 const MOTION_SCHEDULES: Record<MoveFrequency, MotionSchedule> = {
     low: { restMin: 120_000, restMax: 300_000, moveMin: 2_000, moveMax: 4_000 },
@@ -24,43 +24,43 @@ const MOTION_SCHEDULES: Record<MoveFrequency, MotionSchedule> = {
 const WALK_STEP_INTERVAL_MS = 80;
 const WALK_SMOOTH_TICK_MS = 20;
 const CLIP_DURATIONS: Record<PetClipId, number> = {
-    idle: 10_042,
-    look: 2_600,
     wave: 2_200,
     cheer: 2_600,
-    stretch: 2_600,
-    dance: 3_200,
-    crouch: 2_800,
 };
 const clipDuration = (kind: PetClipId) => CLIP_DURATIONS[kind];
 // 走路的窗口移动速度（约 0.30 倍窗口高度/秒），与 GPT 步行帧的步频相配。
 const WALK_SPEED_RATIO = 0.30;
 const WALK_RAMP_MS = 250;
-const IDLE_CLIP_WEIGHTS: ReadonlyArray<readonly [PetClipId, number]> = [
-    ["look", 20],
-    ["stretch", 14],
-    ["dance", 14],
-    ["crouch", 14],
-    ["wave", 10],
-    ["cheer", 8],
-];
+// 对话联动：用户的输入、模型的思考/回复、完成、等待审批和失败，分别驱动
+// 大肥鱼的动作。完成/失败反馈播放结束后自动回到 idle。
+const DIALOGUE_RIG: Record<Exclude<DialogueState, "idle">, GptRigMode> = {
+    listening: "wave",
+    thinking: "look",
+    talking: "talk",
+    done: "cheer",
+    error: "crouch",
+    waiting: "look",
+};
+const DIALOGUE_SHEET: Record<Exclude<DialogueState, "idle">, string> = {
+    listening: "wave",
+    thinking: "look",
+    talking: "talk",
+    done: "cheer",
+    error: "crouch",
+    waiting: "look",
+};
+const DIALOGUE_FEEDBACK_MS = { done: 2_600, error: 2_600 } as const;
 function isMoveFrequency(value: unknown): value is MoveFrequency {
     return value === "low" || value === "medium" || value === "high";
 }
 function isPetSkin(value: unknown): value is PetSkin {
     return value === "star" || value === "dafeiyu";
 }
+function isDialogueState(value: unknown): value is DialogueState {
+    return value === "idle" || value === "listening" || value === "thinking" || value === "talking" || value === "done" || value === "error" || value === "waiting";
+}
 function randomBetween(min: number, max: number): number {
     return min + Math.floor(Math.random() * (max - min + 1));
-}
-function pickIdleClip(): PetClipId {
-    let roll = Math.random() * IDLE_CLIP_WEIGHTS.reduce((total, [, weight]) => total + weight, 0);
-    for (const [kind, weight] of IDLE_CLIP_WEIGHTS) {
-        roll -= weight;
-        if (roll < 0)
-            return kind;
-    }
-    return "look";
 }
 
 type PointerStart = {
@@ -76,7 +76,7 @@ export default function PetApp() {
     const [skin, setSkin] = useState<PetSkin>("star");
     const [walkFacing, setWalkFacing] = useState<WalkFacing>("front");
     const [action, setAction] = useState<PetAction>("idle");
-    const [idleClip, setIdleClip] = useState<PetClipId | null>(null);
+    const [dialogueMode, setDialogueMode] = useState<DialogueState>("idle");
     const [reactionClip, setReactionClip] = useState<PetClipId | null>(null);
     const directionRef = useRef<number>(Math.random() < 0.5 ? -1 : 1);
     const pointer = useRef<PointerStart | null>(null);
@@ -85,8 +85,12 @@ export default function PetApp() {
     const bubbleTimer = useRef<number | null>(null);
     const moodTimer = useRef<number | null>(null);
     const reactionTimer = useRef<number | null>(null);
+    const dialogueTimer = useRef<number | null>(null);
+    const dialogueHoldTimer = useRef<number | null>(null);
+    const dialogueSinceRef = useRef(0);
+    const pendingDialogueRef = useRef<DialogueState | null>(null);
     const reactionUntilRef = useRef(0);
-    const idleClipRef = useRef<{ kind: PetClipId; until: number } | null>(null);
+    const dialogueRef = useRef<DialogueState>("idle");
     const alive = useRef(true);
     const skinRef = useRef<PetSkin>(skin);
     skinRef.current = skin;
@@ -107,6 +111,10 @@ export default function PetApp() {
                 window.clearTimeout(moodTimer.current);
             if (reactionTimer.current !== null)
                 window.clearTimeout(reactionTimer.current);
+            if (dialogueTimer.current !== null)
+                window.clearTimeout(dialogueTimer.current);
+            if (dialogueHoldTimer.current !== null)
+                window.clearTimeout(dialogueHoldTimer.current);
         };
     }, []);
 
@@ -188,6 +196,77 @@ export default function PetApp() {
 
     useEffect(() => {
         let disposed = false;
+        let unlisten: (() => void) | null = null;
+        const applyDialogue = (next: DialogueState) => {
+            if (dialogueTimer.current !== null) {
+                window.clearTimeout(dialogueTimer.current);
+                dialogueTimer.current = null;
+            }
+            // 用户刚发消息时，先让“倾听”的挥手露脸一会儿；即使模型很快开始流式输出，
+            // 也不会在下一帧就被思考/说话动作盖掉。
+            const holdListening = dialogueRef.current === "listening"
+                && (next === "thinking" || next === "talking")
+                && Date.now() - dialogueSinceRef.current < 900;
+            if (holdListening) {
+                pendingDialogueRef.current = next;
+                if (dialogueHoldTimer.current === null) {
+                    dialogueHoldTimer.current = window.setTimeout(() => {
+                        dialogueHoldTimer.current = null;
+                        const pending = pendingDialogueRef.current;
+                        pendingDialogueRef.current = null;
+                        if (alive.current && pending !== null && dialogueRef.current === "listening")
+                            applyDialogue(pending);
+                    }, 900 - (Date.now() - dialogueSinceRef.current));
+                }
+                return;
+            }
+            pendingDialogueRef.current = null;
+            if (dialogueHoldTimer.current !== null) {
+                window.clearTimeout(dialogueHoldTimer.current);
+                dialogueHoldTimer.current = null;
+            }
+            dialogueSinceRef.current = Date.now();
+            dialogueRef.current = next;
+            setDialogueMode(next);
+            if (next === "idle") {
+                setWalkFacing("front");
+                return;
+            }
+            // 对话动作优先：停止走动并转向正面，避免边跑边挥手/说话。
+            setAction("idle");
+            setWalkFacing("front");
+            if (next === "done" || next === "error") {
+                // 完成/失败给一次短暂反馈，然后自动回到待机。
+                dialogueTimer.current = window.setTimeout(() => {
+                    if (!alive.current)
+                        return;
+                    dialogueTimer.current = null;
+                    dialogueRef.current = "idle";
+                    setDialogueMode("idle");
+                }, DIALOGUE_FEEDBACK_MS[next]);
+            }
+        };
+        void (async () => {
+            try {
+                unlisten = await listen<string>("pet-dialogue-changed", (event) => {
+                    if (!disposed && isDialogueState(event.payload))
+                        applyDialogue(event.payload);
+                });
+                if (disposed)
+                    unlisten();
+            }
+            catch {
+                // The pet still works if event delivery is unavailable.
+            }
+        })();
+        return () => {
+            disposed = true;
+            unlisten?.();
+        };
+    }, []);
+
+    useEffect(() => {
+        let disposed = false;
         let timer: number | null = null;
         const schedule = MOTION_SCHEDULES[moveFrequency];
         const rich = moveFrequency !== "low";
@@ -197,7 +276,6 @@ export default function PetApp() {
         let paused = false;
         let pauseUntil = 0;
         let nextPauseAt = Date.now() + randomBetween(2600, 4600);
-        let nextIdleActAt = Date.now() + randomBetween(9000, 16000);
 
         const startMove = (now: number) => {
             phase = "move";
@@ -213,19 +291,10 @@ export default function PetApp() {
             phase = "rest";
             phaseUntil = now + randomBetween(schedule.restMin, schedule.restMax);
             paused = false;
-            nextIdleActAt = now + (rich ? randomBetween(3500, 6500) : 0);
             setWalkFacing("front");
             setAction("idle");
         };
-        const finishIdleClip = (now: number) => {
-            idleClipRef.current = null;
-            setIdleClip(null);
-            // Stop and just be idle for several seconds after every action.
-            nextIdleActAt = now + randomBetween(6000, 12000);
-        };
 
-        idleClipRef.current = null;
-        setIdleClip(null);
         directionRef.current = Math.random() < 0.5 ? -1 : 1;
         setWalkFacing(directionRef.current === -1 ? "left" : "right");
         setAction("walk");
@@ -238,25 +307,27 @@ export default function PetApp() {
             const now = Date.now();
             if (reactionUntilRef.current > now)
                 return;
+            if (dialogueRef.current !== "idle")
+                return;
+            // 对话结束后恢复走动/停步状态（走路的节拍仍由上方的 phase/paused 管理）。
+            if (phase === "rest") {
+                setWalkFacing("front");
+                setAction("idle");
+            }
+            else if (paused) {
+                setWalkFacing("front");
+                setAction("pause");
+            }
+            else {
+                setWalkFacing(directionRef.current === -1 ? "left" : "right");
+                setAction("walk");
+            }
 
             if (phase === "rest") {
-                if (idleClipRef.current !== null) {
-                    if (now < idleClipRef.current.until)
-                        return;
-                    finishIdleClip(now);
-                    return;
-                }
                 if (now >= phaseUntil) {
                     startMove(now);
                 }
-                else {
-                    if (rich && now >= nextIdleActAt) {
-                        const kind = pickIdleClip();
-                        idleClipRef.current = { kind, until: now + clipDuration(kind) };
-                        setIdleClip(kind);
-                    }
-                    return;
-                }
+                return;
             }
 
             if (now >= phaseUntil) {
@@ -376,8 +447,6 @@ export default function PetApp() {
         setMood("dragging");
         setAction("idle");
         setWalkFacing("front");
-        idleClipRef.current = null;
-        setIdleClip(null);
         if (reactionTimer.current !== null) {
             window.clearTimeout(reactionTimer.current);
             reactionTimer.current = null;
@@ -412,10 +481,11 @@ export default function PetApp() {
         void invoke("pet_set_visible", { visible: false }).catch(() => { });
     };
 
-    const activeClip: ActiveClip = reactionClip ?? idleClip ?? (action === "walk" ? "walk" : "idle");
-    const rigMode: GptRigMode = reactionClip ?? idleClip ?? (mood === "dragging" ? "dragging" : mood === "poked" ? "poked" : action === "walk" ? "walk" : "idle");
+    const dialogueClip = dialogueMode === "idle" ? null : DIALOGUE_SHEET[dialogueMode];
+    const activeClip = reactionClip ?? dialogueClip ?? (action === "walk" ? "walk" : "idle");
+    const rigMode: GptRigMode = mood === "dragging" ? "dragging" : reactionClip ?? (dialogueMode !== "idle" ? DIALOGUE_RIG[dialogueMode] : mood === "poked" ? "poked" : action === "walk" ? "walk" : "idle");
 
-    return (<main className="pet-shell" data-mood={mood} data-action={action} data-skin={skin} data-clip={activeClip} data-facing={walkFacing}>
+    return (<main className="pet-shell" data-mood={mood} data-action={action} data-skin={skin} data-clip={activeClip} data-dialogue={dialogueMode} data-facing={walkFacing}>
       <div className={`pet-bubble${bubble ? " pet-bubble-show" : ""}`} role="status" aria-live="polite">
         {bubble}
       </div>

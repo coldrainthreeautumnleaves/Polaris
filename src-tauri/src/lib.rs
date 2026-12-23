@@ -148,6 +148,7 @@ pub fn run() {
             pet::pet_set_click_through,
             pet::pet_set_move_frequency,
             pet::pet_set_skin,
+            pet::pet_set_dialogue,
             tasks::list_tasks,
             tasks::create_task,
             tasks::update_task_status,

@@ -8,10 +8,11 @@ import danceStrip from "./assets/dafeiyu-gpt/dance.png";
 import lookStrip from "./assets/dafeiyu-gpt/look.png";
 import sitStrip from "./assets/dafeiyu-gpt/sit.png";
 import dragStrip from "./assets/dafeiyu-gpt/drag.png";
+import talkStrip from "./assets/dafeiyu-gpt/talk.png";
 
-export type GptRigMode = "idle" | "walk" | "look" | "wave" | "cheer" | "stretch" | "dance" | "crouch" | "poked" | "dragging";
+export type GptRigMode = "idle" | "walk" | "look" | "wave" | "cheer" | "stretch" | "dance" | "crouch" | "talk" | "poked" | "dragging";
 type RigFacing = "front" | "left" | "right";
-type GptClipId = "walk" | "idle" | "wave" | "cheer" | "stretch" | "dance" | "look" | "sit" | "drag";
+type GptClipId = "walk" | "idle" | "wave" | "cheer" | "stretch" | "dance" | "look" | "sit" | "drag" | "talk";
 
 type GptClip = { src: string; fps: number; loop: boolean };
 const CLIPS: Record<GptClipId, GptClip> = {
@@ -26,6 +27,7 @@ const CLIPS: Record<GptClipId, GptClip> = {
     look: { src: lookStrip, fps: 4, loop: true },
     sit: { src: sitStrip, fps: 3, loop: false },
     drag: { src: dragStrip, fps: 4, loop: true },
+    talk: { src: talkStrip, fps: 5, loop: true },
 };
 
 const FRAME_W = 384;
@@ -77,6 +79,8 @@ function clipFor(mode: GptRigMode): GptClipId {
         return "sit";
     if (mode === "dragging")
         return "drag";
+    if (mode === "talk")
+        return "talk";
     return "idle";
 }
 
