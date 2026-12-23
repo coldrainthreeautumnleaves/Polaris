@@ -440,3 +440,7 @@ src-tauri/           Tauri 2 Rust host
 ## License
 
 MIT — see [LICENSE](./LICENSE). Copyright (c) 2026 The Project Contributors.
+
+Third-party contents (including the 大肥鱼 state artwork from
+`vlln/whale-girl`, MIT, character credit ZipZipPipe) retain their own
+licenses and credits — see [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md).
