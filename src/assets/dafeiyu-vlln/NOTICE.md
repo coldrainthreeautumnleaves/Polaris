@@ -18,3 +18,13 @@ right-facing rig convention works for both walking directions. Polaris's
 state metadata (frames / fps / playback / pingpong) from `manifest.json`.
 These files are used for the non-commercial open-source Polaris project with
 the upstream author and character credit preserved.
+
+## Character / fan-work rights
+
+The 大肥鱼 / 鲸鱼娘 character is a community fan character: original concept
+溟月 by **上善无形**, DeepSeek maid version by **ZipZipPipe**. Upstream
+projects document the character's fan-use terms as **CC BY-NC-SA 4.0**
+(attribution, non-commercial, share-alike). Polaris uses this appearance only
+for non-commercial, non-endorsed fan use and does not claim ownership of the
+character design. All rights in the character design remain with its
+creators; if a rights holder asks, these assets should be removed or replaced.

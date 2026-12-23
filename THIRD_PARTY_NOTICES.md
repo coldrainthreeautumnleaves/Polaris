@@ -25,6 +25,18 @@ license and credits.
   character credit preserved. Not affiliated with or endorsed by vlln,
   ZipZipPipe, DeepSeek, or any other rights holder.
 
+### 二创角色权利 / fan-character rights
+
+大肥鱼 / 鲸鱼娘 is a community fan character, not an official DeepSeek
+character. Original concept **溟月** by **上善无形**; DeepSeek maid version by
+**ZipZipPipe**. Upstream projects document the character's fan-use terms as
+**CC BY-NC-SA 4.0** (attribution, non-commercial, share-alike):
+<https://creativecommons.org/licenses/by-nc-sa/4.0/deed.zh-hans>. Polaris
+uses the appearance for non-commercial, non-endorsed fan use only, keeps the
+creator credit, and does not claim ownership or register rights in the
+character. If a rights holder objects or asks for removal, remove/replace the
+assets promptly.
+
 ## Studied/reference projects — not bundled
 
 The following projects were consulted while researching Polaris's desktop pet.
