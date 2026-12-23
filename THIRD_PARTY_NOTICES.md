@@ -7,6 +7,9 @@ credits.
 ## 大肥鱼鲸鱼娘桌宠 rig — Pal-AI-Lab/Coopanion
 
 - Upstream project: <https://github.com/Pal-AI-Lab/Coopanion>
+- Official project page: <https://coo.palailab.org>; official license notice:
+  <https://coo.palailab.org/assets/AGPL-3.0.txt>; official whale artwork
+  notice: <https://coo.palailab.org/assets/whale-notices.txt>
 - Package path upstream: `packages/cortico-world-desktop-pet/`
 - License of the included code: **AGPL-3.0-or-later**. The upstream license
   and the package's third-party notice are kept verbatim at
@@ -36,6 +39,9 @@ DeepSeek maid version by **ZipZipPipe**. Upstream projects document the
 character's fan-use terms as **CC BY-NC-SA 4.0** (attribution,
 non-commercial, share-alike):
 <https://creativecommons.org/licenses/by-nc-sa/4.0/deed.zh-hans>.
+The logos printed on the aprons belong to their respective companies and are
+used only to indicate which colour scheme an outfit corresponds to; there is
+no affiliation with or endorsement by those companies.
 
 Polaris uses this appearance for non-commercial, non-endorsed fan use only,
 keeps the creator credits and upstream notice, and does not register or claim
