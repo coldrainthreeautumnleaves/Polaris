@@ -89,3 +89,11 @@ Coopanion 内置的 `大肥鱼`（`web/whale`，也就是"之前的程序"里那
 `PC2005-cloud/dsh-pet` 的代码是 MIT，但大肥鱼角色/动画按
 **CC BY-NC-SA 4.0** 使用；`src/assets/dshpet/NOTICE.md` 应按此修正，
 README/验收文档不能把动画素材写成 MIT。
+
+## 抓取与重力落地（0.2.9 WIP）
+
+- 地面 = 当前显示器 `work_area()` 的底边（任务栏之上）；窗口创建/恢复、改大小都贴地，水平限制在工作区内。
+- 抓取继续用原生 `startDragging()`；它立即返回，不能代表松手。新增 `pet_pointer_down`（Win32 `GetAsyncKeyState(VK_LBUTTON)`）轮询判断左键释放，松手后调用 `pet_start_fall`。
+- 下落用物理像素重力（约 `5200 × scale` px/s²、8ms tick、按经过时间算轨迹），落地时水平 clamp 到工作区并把最终位置写入设置；前端 `mood`: `falling → landed`（挤压回弹约 360ms）`→ idle`。
+- 拖动期间不触发 `pet_save_position`，避免下落启动时写库/钳制造成卡顿。
+- 真机：用 Win32 把窗口抬到 CSS top=400 后触发下落，1400ms 内 rAF 记录 167 帧；窗口从 400 降到 795，350ms 内 26 个位置变化（约 60Hz），落地后 mood 进入 landed→idle。Rust 单测 4 passed。

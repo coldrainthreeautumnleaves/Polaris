@@ -271,6 +271,15 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
         if (cmd === "pet_save_position") {
           return null;
         }
+        if (cmd === "pet_start_fall") {
+          return true;
+        }
+        if (cmd === "pet_cancel_fall") {
+          return null;
+        }
+        if (cmd === "pet_pointer_down") {
+          return false;
+        }
         if (cmd === "pet_walk_step") {
           window.__petWalks = Number(window.__petWalks ?? 0) + 1;
           window.__lastPetWalkDirection = args.direction ?? 1;

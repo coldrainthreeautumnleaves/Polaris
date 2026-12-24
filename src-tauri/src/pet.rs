@@ -1,6 +1,8 @@
 use crate::AppState;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 use tauri::{
     AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, State, WebviewUrl, WebviewWindow,
     WebviewWindowBuilder,
@@ -11,6 +13,61 @@ const PET_WINDOW_LABEL: &str = "pet";
 const DEFAULT_PET_SIZE: u32 = 176;
 const MIN_PET_SIZE: u32 = 112;
 const MAX_PET_SIZE: u32 = 320;
+/// Incremented to cancel an in-flight fall (a new fall or a fresh grab wins).
+static FALL_SEQ: AtomicU64 = AtomicU64::new(0);
+
+// Returns whether the primary mouse button is still held. This is a fast direct
+// `GetAsyncKeyState` call (no event-loop round-trip) so it can be polled while the
+// native window-drag loop is running to learn when the pet was released.
+#[cfg(windows)]
+#[link(name = "user32")]
+unsafe extern "system" {
+    fn GetAsyncKeyState(v_key: i32) -> i16;
+}
+
+#[tauri::command]
+pub fn pet_pointer_down() -> bool {
+    #[cfg(windows)]
+    {
+        // VK_LBUTTON = 0x01; high bit means the key is currently down.
+        unsafe { ((GetAsyncKeyState(0x01) as u16) & 0x8000) != 0 }
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
+/// The usable desktop rectangle (taskbar excluded) in physical pixels:
+/// `(left, top, right, bottom)`.
+fn work_area_bounds(monitor: &tauri::Monitor) -> (i32, i32, i32, i32) {
+    let work = monitor.work_area();
+    if work.size.width > 0 && work.size.height > 0 {
+        return (
+            work.position.x,
+            work.position.y,
+            work.position.x + work.size.width as i32,
+            work.position.y + work.size.height as i32,
+        );
+    }
+    let origin = monitor.position();
+    let area = monitor.size();
+    (
+        origin.x,
+        origin.y,
+        origin.x + area.width as i32,
+        origin.y + area.height as i32,
+    )
+}
+
+fn ground_y_from_rect(work_area: (i32, i32, i32, i32), outer_height: i32) -> i32 {
+    let (_, top, _, bottom) = work_area;
+    (bottom - outer_height.max(0)).max(top)
+}
+
+fn ground_y_for(monitor: &tauri::Monitor, outer_height: i32) -> i32 {
+    ground_y_from_rect(work_area_bounds(monitor), outer_height)
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -124,11 +181,10 @@ fn default_pet_position(app: &AppHandle, size: u32) -> PhysicalPosition<i32> {
     if let Ok(Some(monitor)) = app.primary_monitor() {
         let scale = monitor.scale_factor();
         let pixel_size = (size as f64 * scale).round() as i32;
-        let area = monitor.size();
-        let origin = monitor.position();
+        let (_, _, right, bottom) = work_area_bounds(&monitor);
         return PhysicalPosition::new(
-            origin.x + area.width as i32 - pixel_size - (24.0 * scale) as i32,
-            origin.y + area.height as i32 - pixel_size - (72.0 * scale) as i32,
+            right - pixel_size - (24.0 * scale) as i32,
+            (bottom - pixel_size).max(monitor.work_area().position.y),
         );
     }
     PhysicalPosition::new(960, 640)
@@ -140,22 +196,22 @@ fn clamp_pet_position(
     height: i32,
     mut position: PhysicalPosition<i32>,
 ) -> PhysicalPosition<i32> {
-    let origin = monitor.position();
-    let area = monitor.size();
+    let (left, top, right, bottom) = work_area_bounds(monitor);
     let margin = (12.0 * monitor.scale_factor()).round() as i32;
-    let min_x = origin.x + margin;
-    let min_y = origin.y + margin;
-    let max_x = origin.x + area.width as i32 - width - margin;
-    let max_y = origin.y + area.height as i32 - height - margin;
+    let min_x = left + margin;
+    let min_y = top + margin;
+    let max_x = right - width - margin;
+    // 地面 = 可用桌面（任务栏之上）的最低处，窗口底边贴着地面。
+    let max_y = bottom - height;
     position.x = if max_x >= min_x {
         position.x.clamp(min_x, max_x)
     } else {
-        origin.x
+        left
     };
     position.y = if max_y >= min_y {
         position.y.clamp(min_y, max_y)
     } else {
-        origin.y
+        top
     };
     position
 }
@@ -213,6 +269,8 @@ fn ensure_pet_window(app: &AppHandle, prefs: &PetWindowPrefs) -> Result<WebviewW
     if let Some(monitor) = monitor_for_position(app, position) {
         let pixel_size = (prefs.size as f64 * monitor.scale_factor()).round() as i32;
         position = clamp_pet_position(&monitor, pixel_size, pixel_size, position);
+        // 宠物属于地面：每次窗口创建/恢复都落在可用桌面底部，而不是悬在半空。
+        position.y = ground_y_for(&monitor, pixel_size);
     }
     window
         .set_position(position)
@@ -302,26 +360,21 @@ pub async fn pet_set_size(
             window.outer_position(),
             window.outer_size(),
         ) {
-            let origin = monitor.position();
-            let area = monitor.size();
-            let margin = (12.0 * monitor.scale_factor()).round() as i32;
-            let max_right = origin.x + area.width as i32 - margin;
-            let max_bottom = origin.y + area.height as i32 - margin;
-            let mut x = position.x;
-            let mut y = position.y;
-            if x + outer.width as i32 > max_right {
-                x = max_right - outer.width as i32;
-            }
-            if y + outer.height as i32 > max_bottom {
-                y = max_bottom - outer.height as i32;
-            }
-            if x != position.x || y != position.y {
+            let mut clamped = clamp_pet_position(
+                &monitor,
+                outer.width as i32,
+                outer.height as i32,
+                position,
+            );
+            // Resizing keeps the pet on the ground; it never leaves it floating mid-air.
+            clamped.y = ground_y_for(&monitor, outer.height as i32);
+            if clamped.x != position.x || clamped.y != position.y {
                 window
-                    .set_position(PhysicalPosition::new(x, y))
+                    .set_position(clamped)
                     .map_err(|e| format!("修正桌宠位置失败：{e}"))?;
-                prefs.x = Some(x);
-                prefs.y = Some(y);
             }
+            prefs.x = Some(clamped.x);
+            prefs.y = Some(clamped.y);
         }
     }
     {
@@ -478,12 +531,11 @@ pub async fn pet_walk_step(
         return Ok(direction);
     };
     if let (Ok(position), Ok(outer)) = (window.outer_position(), window.outer_size()) {
-        let origin = monitor.position();
-        let area = monitor.size();
+        let (left, _, right, _) = work_area_bounds(&monitor);
         let scale = monitor.scale_factor();
         let margin = (12.0 * scale).round() as i32;
-        let min_x = origin.x + margin;
-        let max_x = origin.x + area.width as i32 - outer.width as i32 - margin;
+        let min_x = left + margin;
+        let max_x = right - outer.width as i32 - margin;
         let logical_step = step.unwrap_or(2.0).clamp(0.0, 24.0);
         if logical_step <= 0.0 {
             return Ok(direction);
@@ -499,6 +551,93 @@ pub async fn pet_walk_step(
         return Ok(next_direction);
     }
     Ok(direction)
+}
+
+/// Cancel an in-flight fall (called when the pet is grabbed again).
+#[tauri::command]
+pub fn pet_cancel_fall() {
+    FALL_SEQ.fetch_add(1, Ordering::SeqCst);
+}
+
+/// Gravity drop: after the pet is released in mid-air, its bottom edge falls
+/// straight down to the bottom of the monitor's usable work area (the ground).
+/// The motion is driven here in physical pixels so the window itself moves;
+/// on landing the final position is persisted and `pet-landed` is emitted.
+#[tauri::command]
+pub async fn pet_start_fall(app: AppHandle) -> Result<bool, String> {
+    let Some(window) = app.get_webview_window(PET_WINDOW_LABEL) else {
+        return Ok(false);
+    };
+    if !window.is_visible().unwrap_or(false) {
+        return Ok(false);
+    }
+    let Some(monitor) = window.current_monitor().ok().flatten() else {
+        return Ok(false);
+    };
+    let (Ok(position), Ok(outer)) = (window.outer_position(), window.outer_size()) else {
+        return Ok(false);
+    };
+    // This call becomes the only active fall; any earlier loop exits silently.
+    let seq = FALL_SEQ.fetch_add(1, Ordering::SeqCst) + 1;
+    let (left, top, right, _) = work_area_bounds(&monitor);
+    let scale = monitor.scale_factor();
+    let margin = (12.0 * scale).round() as i32;
+    let width = outer.width as i32;
+    let height = outer.height as i32;
+    let min_x = left + margin;
+    let max_x = right - width - margin;
+    let target_x = if max_x >= min_x {
+        position.x.clamp(min_x, max_x)
+    } else {
+        left
+    };
+    let target_y = ground_y_for(&monitor, height).max(top);
+    let fall_distance = (target_y - position.y).max(0) as f64;
+    let gravity = (5200.0 * scale).max(1200.0); // physical px / s²
+    let started = Instant::now();
+    let mut last_y = position.y;
+
+    if fall_distance < 0.5 {
+        // Already on the ground: just clamp horizontally and report a tiny landing.
+        let _ = window.set_position(PhysicalPosition::new(target_x, target_y));
+    } else {
+        loop {
+            // A short tick keeps the fall near display refresh rate; the trajectory
+            // uses elapsed time, so timer/tween overhead never accumulates.
+            tokio::time::sleep(Duration::from_millis(8)).await;
+            if FALL_SEQ.load(Ordering::SeqCst) != seq {
+                return Ok(false);
+            }
+            let t = started.elapsed().as_secs_f64();
+            let y = ((position.y as f64 + 0.5 * gravity * t * t).min(target_y as f64)) as i32;
+            let progress = (((y - position.y) as f64) / fall_distance).clamp(0.0, 1.0);
+            let x = position.x + ((target_x - position.x) as f64 * progress).round() as i32;
+            if y != last_y || x != position.x {
+                let _ = window.set_position(PhysicalPosition::new(x, y));
+                last_y = y;
+            }
+            if y >= target_y || t > 6.0 {
+                break;
+            }
+        }
+    }
+    if FALL_SEQ.load(Ordering::SeqCst) != seq {
+        return Ok(false);
+    }
+    let _ = window.set_position(PhysicalPosition::new(target_x, target_y));
+    {
+        let state = app.state::<AppState>();
+        let mut prefs = {
+            let conn = lock_db(&state)?;
+            read_prefs(&conn)?
+        };
+        prefs.x = Some(target_x);
+        prefs.y = Some(target_y);
+        let conn = lock_db(&state)?;
+        write_prefs(&conn, &prefs)?;
+    }
+    let _ = app.emit("pet-landed", target_y);
+    Ok(true)
 }
 
 pub fn restore_on_startup(app: &AppHandle) -> Result<(), String> {
@@ -558,5 +697,15 @@ mod tests {
         assert!(contains_point(0, 0, 2560, 1600, 2559, 1599));
         assert!(!contains_point(0, 0, 2560, 1600, 2560, 1599));
         assert!(!contains_point(0, 0, 2560, 1600, 100, -1));
+    }
+
+    #[test]
+    fn ground_is_the_bottom_of_the_work_area() {
+        // 1920×1080 monitor with a 40px taskbar: usable desktop ends at y=1040.
+        assert_eq!(ground_y_from_rect((0, 0, 1920, 1040), 280), 760);
+        // A window taller than the desktop is pinned to the work-area top.
+        assert_eq!(ground_y_from_rect((0, 0, 800, 600), 700), 0);
+        // Secondary monitor to the left: ground uses its own physical coordinates.
+        assert_eq!(ground_y_from_rect((-1920, 0, 0, 1080), 240), 840);
     }
 }

@@ -14,6 +14,7 @@ type PetSkin = "star" | "dafeiyu";
 type WalkFacing = "front" | "left" | "right";
 type PetAction = "idle" | "walk" | "pause";
 type PetClipId = "wave" | "cheer";
+type PetMood = "idle" | "poked" | "dragging" | "falling" | "landed";
 type DialogueState = "idle" | "listening" | "thinking" | "talking" | "done" | "error" | "waiting";
 type MotionSchedule = { restMin: number; restMax: number; moveMin: number; moveMax: number };
 const MOTION_SCHEDULES: Record<MoveFrequency, MotionSchedule> = {
@@ -70,7 +71,7 @@ type PointerStart = {
 };
 
 export default function PetApp() {
-    const [mood, setMood] = useState<"idle" | "poked" | "dragging">("idle");
+    const [mood, setMood] = useState<PetMood>("idle");
     const [bubble, setBubble] = useState<string | null>(null);
     const [moveFrequency, setMoveFrequency] = useState<MoveFrequency>("medium");
     const [skin, setSkin] = useState<PetSkin>("star");
@@ -81,6 +82,7 @@ export default function PetApp() {
     const directionRef = useRef<number>(Math.random() < 0.5 ? -1 : 1);
     const pointer = useRef<PointerStart | null>(null);
     const draggingRef = useRef(false);
+    const fallingRef = useRef(false);
     const pokeCount = useRef(0);
     const bubbleTimer = useRef<number | null>(null);
     const moodTimer = useRef<number | null>(null);
@@ -120,37 +122,33 @@ export default function PetApp() {
 
     useEffect(() => {
         let disposed = false;
-        let unlisten: (() => void) | null = null;
-        let saveTimer: number | null = null;
-        let dragEndTimer: number | null = null;
+        let unlistenLand: (() => void) | null = null;
         void (async () => {
             try {
-                unlisten = await getCurrentWindow().onMoved(() => {
-                    if (disposed || !draggingRef.current)
+                unlistenLand = await listen<number>("pet-landed", () => {
+                    if (disposed)
                         return;
-                    if (saveTimer !== null)
-                        window.clearTimeout(saveTimer);
-                    saveTimer = window.setTimeout(() => {
-                        void invoke("pet_save_position").catch(() => { });
-                    }, 220);
-                    if (dragEndTimer !== null)
-                        window.clearTimeout(dragEndTimer);
-                    dragEndTimer = window.setTimeout(() => {
-                        draggingRef.current = false;
-                    }, 1200);
+                    fallingRef.current = false;
+                    if (draggingRef.current)
+                        return;
+                    if (moodTimer.current !== null) {
+                        window.clearTimeout(moodTimer.current);
+                        moodTimer.current = null;
+                    }
+                    setMood("landed");
+                    moodTimer.current = window.setTimeout(() => {
+                        if (alive.current)
+                            setMood("idle");
+                    }, 360);
                 });
             }
             catch {
-                // Position history is best-effort; the pet still works without it.
+                // Landing animation is best-effort; the window itself has already landed.
             }
         })();
         return () => {
             disposed = true;
-            unlisten?.();
-            if (saveTimer !== null)
-                window.clearTimeout(saveTimer);
-            if (dragEndTimer !== null)
-                window.clearTimeout(dragEndTimer);
+            unlistenLand?.();
         };
     }, []);
 
@@ -302,7 +300,7 @@ export default function PetApp() {
         const tick = async () => {
             if (disposed)
                 return;
-            if (draggingRef.current || document.visibilityState !== "visible")
+            if (draggingRef.current || fallingRef.current || document.visibilityState !== "visible")
                 return;
             const now = Date.now();
             if (reactionUntilRef.current > now)
@@ -430,6 +428,29 @@ export default function PetApp() {
         }, 560);
     };
 
+    const finishDrag = () => {
+        draggingRef.current = false;
+        if (!alive.current)
+            return;
+        fallingRef.current = true;
+        setMood("falling");
+        setAction("idle");
+        setWalkFacing("front");
+        void invoke<boolean>("pet_start_fall").then((landed) => {
+            if (!alive.current)
+                return;
+            if (!landed && fallingRef.current) {
+                fallingRef.current = false;
+                setMood((current) => current === "falling" ? "idle" : current);
+            }
+        }).catch(() => {
+            if (!alive.current)
+                return;
+            fallingRef.current = false;
+            setMood((current) => current === "falling" ? "idle" : current);
+        });
+    };
+
     const onPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
         if (event.button !== 0)
             return;
@@ -444,6 +465,13 @@ export default function PetApp() {
             return;
         start.dragging = true;
         draggingRef.current = true;
+        fallingRef.current = false;
+        // Grabbing her in mid-air stops an in-flight fall; she stays where the pointer holds her.
+        void invoke("pet_cancel_fall").catch(() => { });
+        if (moodTimer.current !== null) {
+            window.clearTimeout(moodTimer.current);
+            moodTimer.current = null;
+        }
         setMood("dragging");
         setAction("idle");
         setWalkFacing("front");
@@ -455,15 +483,32 @@ export default function PetApp() {
         setReactionClip(null);
         setBubble(null);
         void (async () => {
+            let released = false;
             try {
+                // Native window dragging is smooth. On Windows its invoke resolves as
+                // soon as the move loop is posted, not when the mouse is released, so
+                // poll the physical left button through a fast Win32 command.
                 await getCurrentWindow().startDragging();
+                while (alive.current && !released) {
+                    const down = await invoke<boolean>("pet_pointer_down");
+                    if (!down) {
+                        released = true;
+                        break;
+                    }
+                    await new Promise((resolve) => window.setTimeout(resolve, 20));
+                }
             }
             catch {
-                // Window dragging is a convenience; it must never break the pet.
+                // If release detection is unavailable, do not drop while the mouse may still be held.
             }
-            finally {
-                if (alive.current)
-                    setMood("idle");
+            if (!alive.current)
+                return;
+            if (released) {
+                finishDrag();
+            }
+            else {
+                draggingRef.current = false;
+                setMood("idle");
             }
         })();
     };
@@ -471,10 +516,21 @@ export default function PetApp() {
     const onPointerUp = (event: ReactPointerEvent<HTMLDivElement>) => {
         const start = pointer.current;
         pointer.current = null;
-        draggingRef.current = false;
-        if (event.button !== 0 || !start || start.dragging)
+        if (!start || event.button !== 0)
             return;
+        if (start.dragging) {
+            // A native drag is in progress; the button-poll loop starts gravity after release.
+            return;
+        }
         poke();
+    };
+
+    const onPointerCancel = () => {
+        const start = pointer.current;
+        pointer.current = null;
+        if (!start)
+            return;
+        // A native drag is finished by the release-poll loop, not by pointercancel.
     };
 
     const hidePet = () => {
@@ -483,7 +539,7 @@ export default function PetApp() {
 
     const dialogueClip = dialogueMode === "idle" ? null : DIALOGUE_SHEET[dialogueMode];
     const activeClip = reactionClip ?? dialogueClip ?? (action === "walk" ? "walk" : "idle");
-    const rigMode: WhaleRigMode = mood === "dragging" ? "dragging" : reactionClip ?? (dialogueMode !== "idle" ? DIALOGUE_RIG[dialogueMode] : mood === "poked" ? "poked" : action === "walk" ? "walk" : "idle");
+    const rigMode: WhaleRigMode = mood === "dragging" || mood === "falling" ? "dragging" : mood === "landed" ? "poked" : reactionClip ?? (dialogueMode !== "idle" ? DIALOGUE_RIG[dialogueMode] : mood === "poked" ? "poked" : action === "walk" ? "walk" : "idle");
 
     return (<main className="pet-shell" data-mood={mood} data-action={action} data-skin={skin} data-clip={activeClip} data-dialogue={dialogueMode} data-facing={walkFacing}>
       <div className={`pet-bubble${bubble ? " pet-bubble-show" : ""}`} role="status" aria-live="polite">
@@ -502,7 +558,7 @@ export default function PetApp() {
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
-        onPointerCancel={() => { pointer.current = null; draggingRef.current = false; }}
+        onPointerCancel={onPointerCancel}
         onKeyDown={(event) => {
             if (event.key === "Enter" || event.key === " ") {
                 event.preventDefault();
