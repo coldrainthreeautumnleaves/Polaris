@@ -35,20 +35,18 @@ The 大肥鱼 / 鲸鱼娘 character is a community fan character, not an officia
 DeepSeek character. The upstream notice says the whale textures were generated
 with ChatGPT from a reference image and split into layers; they are **not**
 covered by AGPL. Credits: original concept **溟月** by **上善无形**;
-DeepSeek maid version by **ZipZipPipe**. Upstream projects document the
-character's fan-use terms as **CC BY-NC-SA 4.0** (attribution,
-non-commercial, share-alike):
+DeepSeek maid version by **ZipZipPipe**. Upstream projects state the
+character's image license as **CC BY-NC-SA 4.0**:
 <https://creativecommons.org/licenses/by-nc-sa/4.0/deed.zh-hans>.
 The logos printed on the aprons belong to their respective companies and are
 used only to indicate which colour scheme an outfit corresponds to; there is
 no affiliation with or endorsement by those companies.
 
-Polaris uses this appearance for non-commercial, non-endorsed fan use only,
-keeps the creator credits and upstream notice, and does not register or claim
-copyright, trademark, or other exclusive rights in the character, its name,
-or the artwork. Those rights remain with their respective creators. If a
-rights holder objects or asks for removal, remove or replace the assets
-promptly.
+Polaris treats this appearance as **开源二创，保留原作者署名与许可**
+(open-source fan creation with original creator credits and upstream license
+preserved). The creator credits above and the upstream notice are kept; the
+character and artwork remain with their respective creators. If a rights
+holder objects or asks for removal, remove or replace the assets promptly.
 
 ## Studied or evaluated, not bundled
 

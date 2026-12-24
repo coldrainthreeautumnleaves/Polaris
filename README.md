@@ -138,8 +138,9 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
   **License:** because this portion bundles AGPL code, distribution of the
   combined app must satisfy AGPL-3.0-or-later for that portion (source
   available, same license, notices kept). The whale textures are generated
-  ChatGPT fan artwork, not covered by AGPL; credits 上善无形 / ZipZipPipe,
-  non-commercial fan use only with attribution — see `THIRD_PARTY_NOTICES.md`.
+  ChatGPT fan artwork, not covered by AGPL; open-source fan creation with
+  original creator credits 上善无形 / ZipZipPipe and upstream license
+  preserved — see `THIRD_PARTY_NOTICES.md`.
   The previous GPT sheets, vlln state sheets and self-made meshes are removed.
 - **File overwrite backups + undo**: every `write_file` stores the previous file
   content, path, task, previous-existence flag and the SHA-256 of the written

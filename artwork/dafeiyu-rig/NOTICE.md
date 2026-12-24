@@ -18,6 +18,6 @@
 补被遮挡区域、添加弹簧/步态/表情，再替换当前运行时的 Coopanion rig。
 
 角色来源与二创权利：大肥鱼 / 鲸鱼娘社区二创，原设「溟月」by 上善无形，
-DeepSeek 女仆版 by ZipZipPipe；本目录的图是新的同人二创，仅供 Polaris
-非商业开源爱好使用，保留角色 credit，不注册或主张原角色版权/商标；权利
-方有异议即撤下替换。原授权说明见根目录 `THIRD_PARTY_NOTICES.md`。
+DeepSeek 女仆版 by ZipZipPipe；本目录的图是新的同人二创，按“开源二创，
+保留原作者署名与许可”使用，保留角色 credit；权利方有异议即撤下替换。
+原授权说明见根目录 `THIRD_PARTY_NOTICES.md`。
