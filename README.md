@@ -116,7 +116,7 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
   伙伴对话 dialog in the sidebar has its own input and history (its task is
   filtered out of the main session list); a user message can be forwarded to
   the main chat and completed main-chat replies are reported back in the dialog.
-- **Switchable pet skin (0.2.9, WIP — not released yet)**: 外观 → 桌面伙伴 adds a 伙伴形象 selector.
+- **Switchable pet skin (0.2.9)**: 外观 → 桌面伙伴 adds a 伙伴形象 selector.
   小极星 (0.2.0 self-drawn SVG) stays the default. 大肥鱼 now directly uses
   **Pal-AI-Lab/Coopanion's open-source whale-girl desktop-pet rig** (the actual
   layered rig with live face, springs, gait and the body kit): AGPL-3.0-or-later
@@ -212,7 +212,7 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
   downloads and installs with the Windows `passive` mode. The password-protected
   private signing key and its password are stored by the user in the GitHub
   Actions repository secrets `TAURI_SIGNING_PRIVATE_KEY` and
-  `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`; the public v0.2.8 release contains the
+  `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`; the public v0.2.9 release contains the
   installer, its `.sig`, and `latest.json`. Verified end-to-end on 2026-12-20:
   a 0.1.0 install updated through 0.1.1 to 0.1.2 via the real UI; later
   versions were installed from their signed NSIS builds.
