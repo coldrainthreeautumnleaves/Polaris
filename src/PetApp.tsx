@@ -4,7 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { t } from "./i18n";
-import { DafeiyuDshPetRig, type DshPetRigMode } from "./DafeiyuDshPetRig";
+import { DafeiyuWhaleRig, type WhaleRigMode } from "./DafeiyuWhaleRig";
 import "./pet.css";
 
 const BUBBLE_KEYS = ["ui_390", "ui_391", "ui_392", "ui_393"] as const;
@@ -33,7 +33,7 @@ const WALK_SPEED_RATIO = 0.30;
 const WALK_RAMP_MS = 250;
 // 对话联动：用户的输入、模型的思考/回复、完成、等待审批和失败，分别驱动
 // 大肥鱼的动作。完成/失败反馈播放结束后自动回到 idle。
-const DIALOGUE_RIG: Record<Exclude<DialogueState, "idle">, DshPetRigMode> = {
+const DIALOGUE_RIG: Record<Exclude<DialogueState, "idle">, WhaleRigMode> = {
     listening: "wave",
     thinking: "look",
     talking: "talk",
@@ -483,7 +483,7 @@ export default function PetApp() {
 
     const dialogueClip = dialogueMode === "idle" ? null : DIALOGUE_SHEET[dialogueMode];
     const activeClip = reactionClip ?? dialogueClip ?? (action === "walk" ? "walk" : "idle");
-    const rigMode: DshPetRigMode = mood === "dragging" ? "dragging" : reactionClip ?? (dialogueMode !== "idle" ? DIALOGUE_RIG[dialogueMode] : mood === "poked" ? "poked" : action === "walk" ? "walk" : "idle");
+    const rigMode: WhaleRigMode = mood === "dragging" ? "dragging" : reactionClip ?? (dialogueMode !== "idle" ? DIALOGUE_RIG[dialogueMode] : mood === "poked" ? "poked" : action === "walk" ? "walk" : "idle");
 
     return (<main className="pet-shell" data-mood={mood} data-action={action} data-skin={skin} data-clip={activeClip} data-dialogue={dialogueMode} data-facing={walkFacing}>
       <div className={`pet-bubble${bubble ? " pet-bubble-show" : ""}`} role="status" aria-live="polite">
@@ -510,7 +510,7 @@ export default function PetApp() {
             }
         }}
       >
-        {skin === "dafeiyu" ? (<DafeiyuDshPetRig mode={rigMode} facing={walkFacing}/>) : (<svg viewBox="0 0 200 200" className="pet-art" aria-hidden="true">
+        {skin === "dafeiyu" ? (<DafeiyuWhaleRig mode={rigMode} facing={walkFacing}/>) : (<svg viewBox="0 0 200 200" className="pet-art" aria-hidden="true">
           <defs>
             <radialGradient id="pet-glow" cx="50%" cy="46%" r="55%">
               <stop offset="0%" stopColor="#fff5c7" stopOpacity="0.95"/>

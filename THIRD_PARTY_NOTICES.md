@@ -1,62 +1,63 @@
 # Third-party notices / 第三方内容来处
 
-Polaris's own source code is MIT-licensed (see `LICENSE`). The bundled
-third-party desktop-pet animation assets and code remain under their own
-license and credits, listed below.
+Polaris's own source code is MIT-licensed (see `LICENSE`). Third-party code
+and artwork included with the repository remain under their own licenses and
+credits.
 
-## 大肥鱼成熟透明动画 — PC2005-cloud/dsh-pet（MIT）
+## 大肥鱼鲸鱼娘桌宠 rig — Pal-AI-Lab/Coopanion
 
-- Upstream project: <https://github.com/PC2005-cloud/dsh-pet>
-- Upstream author / copyright: **PC2005-cloud**, 2026
-- Upstream code license: **MIT** (© 2026 PC2005-cloud). The full upstream
-  `LICENSE` and `README.md` are kept verbatim at `public/dsh-pet/LICENSE` and
-  `public/dsh-pet/README.md`.
-- Bundled assets: **11 unmodified WebM transparent animations** copied from
-  `dsh-pet/assets/webm/` into `public/dsh-pet/webm/`:
-  `待机呼吸休闲`, `开心小跑`, `点击回应-元气挥手`, `工作状态-思考冒泡`,
-  `碎碎念-对屏碎碎念`, `工作状态-雀跃庆祝`, `工作状态-垂头叹气冒汗`,
-  `被鼠标拖拽悬空反馈`, `点击回应-开心跃动`, `优雅女仆舞`, `睡觉-循环`.
-  They are VP9-Alpha WebM, 640×360, 24 fps, about 10 s each.
-- Polaris integration: `src/DafeiyuDshPetRig.tsx` is Polaris's own small
-  `<video>` player adapter (choose the mature clip by conversation/action
-  mode, loop, mirror when facing left). The upstream Electron/DSH plugin code
-  is not copied; only its animation assets are used.
-- Upstream asset terms (README §许可): animations/prompts/source videos are
-  allowed for open-source use, subject to the character prototype's image
-  license; derivative/redressed works based on this project must include the
-  original GitHub URL <https://github.com/PC2005-cloud/dsh-pet> on public
-  channels. The upstream README is included for the full text.
+- Upstream project: <https://github.com/Pal-AI-Lab/Coopanion>
+- Official project page: <https://coo.palailab.org>; official license notice:
+  <https://coo.palailab.org/assets/AGPL-3.0.txt>; official whale artwork
+  notice: <https://coo.palailab.org/assets/whale-notices.txt>
+- Package path upstream: `packages/cortico-world-desktop-pet/`
+- License of the included code: **AGPL-3.0-or-later**. The upstream license
+  and the package's third-party notice are kept verbatim at
+  `public/coopanion/LICENSE` and `public/coopanion/THIRD_PARTY_NOTICES.md`.
+- Included code (unmodified upstream files in `public/coopanion/web/`):
+  `kit/rig.js`, `kit/body.js`, `whale/figure.js`, `whale/model.json`,
+  `whale/figure.json`, and the default-scheme `whale/tex/*.png` and
+  `whale/feat/*.png` artwork.
+- Local integration: `src/DafeiyuWhaleRig.tsx` is Polaris's own adapter that
+  maps Polaris pet modes to the kit's listening / thinking / talk /
+  expressions / motions and makes the walking camera follow the body across a
+  wide virtual stage. No upstream source file is edited.
+- License note: because the desktop-pet portion includes AGPL code, anyone
+  distributing the combined application must satisfy AGPL-3.0-or-later for
+  that portion (source available, same license, notices preserved). Polaris is
+  developed as a public open-source project with its full source in this
+  repository. Do not relicense or redistribute the bundled pet portion as
+  MIT-only or closed source.
 
-### 二创角色权利 / fan-character rights
+### 二创角色 / fan artwork
 
-大肥鱼 / 鲸鱼娘 is a community fan character, **not an official DeepSeek
-character**. Original concept **溟月** by **上善无形**
-(<https://space.bilibili.com/4456176>); DeepSeek maid version by **ZipZipPipe**
-(<https://space.bilibili.com/4168597>). The upstream README states the
-character image license is **CC BY-NC-SA 4.0** (attribution, non-commercial,
-share-alike): <https://creativecommons.org/licenses/by-nc-sa/4.0/deed.zh-hans>.
+The 大肥鱼 / 鲸鱼娘 character is a community fan character, not an official
+DeepSeek character. The upstream notice says the whale textures were generated
+with ChatGPT from a reference image and split into layers; they are **not**
+covered by AGPL. Credits: original concept **溟月** by **上善无形**;
+DeepSeek maid version by **ZipZipPipe**. Upstream projects document the
+character's fan-use terms as **CC BY-NC-SA 4.0** (attribution,
+non-commercial, share-alike):
+<https://creativecommons.org/licenses/by-nc-sa/4.0/deed.zh-hans>.
+The logos printed on the aprons belong to their respective companies and are
+used only to indicate which colour scheme an outfit corresponds to; there is
+no affiliation with or endorsement by those companies.
 
-Polaris uses these animations for non-commercial, non-endorsed open-source
-fan use only, preserves the credits above and the upstream GitHub link, and
-does not register or claim copyright, trademark, or other exclusive rights in
-the character, its name, or the artwork. Those rights remain with their
-respective creators. If a rights holder or upstream author objects or asks
-for removal, remove or replace the assets promptly.
+Polaris uses this appearance for non-commercial, non-endorsed fan use only,
+keeps the creator credits and upstream notice, and does not register or claim
+copyright, trademark, or other exclusive rights in the character, its name,
+or the artwork. Those rights remain with their respective creators. If a
+rights holder objects or asks for removal, remove or replace the assets
+promptly.
 
-## Studied or evaluated — not bundled in the runtime
+## Studied or evaluated, not bundled
 
-- **Pal-AI-Lab/Coopanion** (`cortico-world-desktop-pet`): pet code is
-  AGPL-3.0-or-later; its 大肥鱼 whale textures were separately generated with
-  ChatGPT and are not covered by AGPL. It was integrated and evaluated, then
-  replaced by the mature PC2005-cloud/dsh-pet animations; none of its code or
-  textures are bundled now. Official notices:
-  <https://coo.palailab.org/assets/AGPL-3.0.txt>,
-  <https://coo.palailab.org/assets/whale-notices.txt>.
-- **moeru-ai/airi** (MIT), **ayangweb/BongoCat** (Apache-2.0),
-  **Open-LLM-VTuber/Open-LLM-VTuber** (MIT), **LorisYounger/VPet**
-  (Apache-2.0): evaluated as alternatives; not bundled.
-- **vlln/whale-girl** (MIT): evaluated and removed.
-- **zhouCode/dafeiyu-animation-kit**: evaluated; not used.
-- `artwork/dafeiyu-rig/` (master + parts sheet) and `src/assets/dafeiyu-parts/`:
-  Polaris's own earlier GPT-generated experiment; **not used by the runtime**
-  and kept only as source artwork. See its own NOTICE.
+- `vlln/whale-girl` (MIT) — evaluated and integrated briefly, then replaced;
+  its files are removed from the current tree.
+- `PC2005-cloud/dsh-pet` — code MIT, community artwork CC BY-NC-SA 4.0;
+  evaluated as a reference, not bundled.
+- `zhouCode/dafeiyu-animation-kit` — code MIT; artwork rights stated by its
+  author as unresolved; not used.
+
+If any of these are added later, update this file and the corresponding
+LICENSE files first.
