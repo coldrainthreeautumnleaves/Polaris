@@ -1856,6 +1856,12 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
     errors,
   );
   await page.screenshot({ path: path.join(outDir, "ui-30-pet-settings.png") });
+  // The pet window can hide itself from its own X button. Even if the settings page
+  // still shows the stale "隐藏桌宠" label, one click must read the fresh state and show it again.
+  await page.evaluate(() => { window.__petVisible = false; });
+  await petPanel.getByRole("button", { name: "隐藏桌宠" }).click();
+  await page.waitForTimeout(200);
+  console.log("pet-hide-sync:", "visibleAfterOneClick:", await page.evaluate(() => Boolean(window.__petVisible)), "buttonShowsHide:", (await petPanel.getByRole("button", { name: "隐藏桌宠" }).count()) === 1, "errors:", errors);
   await browser.close();
 }
 

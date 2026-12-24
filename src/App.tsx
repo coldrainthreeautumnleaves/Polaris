@@ -3854,13 +3854,41 @@ function AppearancePage({ theme, onThemeChange, }: {
                 window.clearTimeout(petSizeTimer.current);
         };
     }, []);
+    useEffect(() => {
+        let active = true;
+        let unlisten: (() => void) | null = null;
+        void (async () => {
+            try {
+                unlisten = await listen<boolean>("pet-visibility-changed", (event) => {
+                    if (!active)
+                        return;
+                    setPetState((prev) => prev ? { ...prev, visible: Boolean(event.payload) } : prev);
+                });
+                if (!active) {
+                    unlisten();
+                    unlisten = null;
+                }
+            }
+            catch {
+                // Fallback: togglePet reads fresh state before changing visibility.
+            }
+        })();
+        return () => {
+            active = false;
+            unlisten?.();
+        };
+    }, []);
     const togglePet = async () => {
-        if (!petState || petBusy)
+        if (petBusy)
             return;
         setPetBusy(true);
         setPetError(null);
         try {
-            setPetState(await invoke<PetWindowState>("pet_set_visible", { visible: !petState.visible }));
+            // The pet can hide itself from its own close button; read the authoritative
+            // state first so one click on the settings button always does the right thing.
+            const current = await invoke<PetWindowState>("pet_get_state");
+            setPetState(current);
+            setPetState(await invoke<PetWindowState>("pet_set_visible", { visible: !current.visible }));
         }
         catch (err) {
             setPetError(errorText(err));

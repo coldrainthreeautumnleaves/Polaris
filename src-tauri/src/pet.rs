@@ -275,6 +275,9 @@ pub async fn pet_set_visible(
         let conn = lock_db(&state)?;
         write_prefs(&conn, &prefs)?;
     }
+    // The pet window can hide itself with its own close button; let the settings panel
+    // (and any other listener) learn the new visibility immediately.
+    let _ = app.emit("pet-visibility-changed", visible);
     Ok(current_state(&app, &prefs))
 }
 
