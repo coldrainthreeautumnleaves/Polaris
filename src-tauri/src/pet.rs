@@ -69,6 +69,31 @@ fn ground_y_for(monitor: &tauri::Monitor, outer_height: i32) -> i32 {
     ground_y_from_rect(work_area_bounds(monitor), outer_height)
 }
 
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PetLanding {
+    /// Physical pixels fallen before hitting the ground.
+    height: f64,
+    /// Fallen height divided by the pet window height.
+    ratio: f64,
+    /// Physical impact speed (px/s) at touch-down.
+    speed: f64,
+    level: &'static str,
+    settle_ms: u32,
+}
+
+fn landing_level(ratio: f64) -> (&'static str, u32) {
+    if ratio < 0.30 {
+        ("soft", 500)
+    } else if ratio < 0.85 {
+        ("medium", 1600)
+    } else if ratio < 1.55 {
+        ("hard", 2800)
+    } else {
+        ("extreme", 3400)
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PetWindowPrefs {
@@ -636,7 +661,16 @@ pub async fn pet_start_fall(app: AppHandle) -> Result<bool, String> {
         let conn = lock_db(&state)?;
         write_prefs(&conn, &prefs)?;
     }
-    let _ = app.emit("pet-landed", target_y);
+    let ratio = fall_distance / (height.max(1) as f64);
+    let (level, settle_ms) = landing_level(ratio);
+    let landing = PetLanding {
+        height: fall_distance.round(),
+        ratio,
+        speed: (2.0 * gravity * fall_distance).sqrt(),
+        level,
+        settle_ms,
+    };
+    let _ = app.emit("pet-landed", landing);
     Ok(true)
 }
 
@@ -707,5 +741,17 @@ mod tests {
         assert_eq!(ground_y_from_rect((0, 0, 800, 600), 700), 0);
         // Secondary monitor to the left: ground uses its own physical coordinates.
         assert_eq!(ground_y_from_rect((-1920, 0, 0, 1080), 240), 840);
+    }
+
+    #[test]
+    fn higher_falls_pick_harder_pain_tiers() {
+        assert_eq!(landing_level(0.0), ("soft", 500));
+        assert_eq!(landing_level(0.29), ("soft", 500));
+        assert_eq!(landing_level(0.30), ("medium", 1600));
+        assert_eq!(landing_level(0.84), ("medium", 1600));
+        assert_eq!(landing_level(0.85), ("hard", 2800));
+        assert_eq!(landing_level(1.54), ("hard", 2800));
+        assert_eq!(landing_level(1.55), ("extreme", 3400));
+        assert_eq!(landing_level(2.8), ("extreme", 3400));
     }
 }

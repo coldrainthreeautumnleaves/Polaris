@@ -97,3 +97,10 @@ README/验收文档不能把动画素材写成 MIT。
 - 下落用物理像素重力（约 `5200 × scale` px/s²、8ms tick、按经过时间算轨迹），落地时水平 clamp 到工作区并把最终位置写入设置；前端 `mood`: `falling → landed`（挤压回弹约 360ms）`→ idle`。
 - 拖动期间不触发 `pet_save_position`，避免下落启动时写库/钳制造成卡顿。
 - 真机：用 Win32 把窗口抬到 CSS top=400 后触发下落，1400ms 内 rAF 记录 167 帧；窗口从 400 降到 795，350ms 内 26 个位置变化（约 60Hz），落地后 mood 进入 landed→idle。Rust 单测 4 passed。
+
+### 按摔落高度分级疼痛 + Polaris 自制动作表情（0.2.9 WIP）
+
+- 高度比 = fall_distance / 窗口高度：<0.30 soft、<0.85 medium、<1.55 hard、≥1.55 extreme；pet-landed 载荷带 height/ratio/speed/level/settleMs。
+- 借用 Coopanion rig 的表情/动作做基础反应（惊讶；shiver+sad；sit+cry；dizzy），再叠加 Polaris 自己写的 FallFx：冲击圈、尘土、汗滴、黄星、蓝泪、红痛标、绕头眩晕星，以及自制表情贴纸（＞﹏＜ / T﹏T / ＠_＠）、摔疼气泡；CSS 变量 --fall-impact 控制挤压幅度，并随等级延长落地摇晃。
+- 恢复期暂停走动，结束后回 idle；真机四档抬窗验证与 UI pet-fall-tiers 全通过，Rust 5 passed。
+

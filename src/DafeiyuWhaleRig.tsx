@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 
-export type WhaleRigMode = "idle" | "walk" | "look" | "wave" | "cheer" | "stretch" | "dance" | "crouch" | "talk" | "poked" | "dragging" | "error";
+export type WhaleRigMode = "idle" | "walk" | "look" | "wave" | "cheer" | "stretch" | "dance" | "crouch" | "talk" | "poked" | "dragging" | "error" | "bump" | "hurt" | "cry" | "dizzy";
 
 type Facing = "front" | "left" | "right";
 type BodyController = {
@@ -51,6 +51,7 @@ export function DafeiyuWhaleRig({ mode, facing }: { mode: WhaleRigMode; facing: 
     const facingRef = useRef(facing);
     const ctlRef = useRef<BodyController | null>(null);
     const walkRef = useRef({ id: 0, seq: 0, dir: 0 });
+    const appliedModeRef = useRef<WhaleRigMode | null>(null);
     modeRef.current = mode;
     facingRef.current = facing;
 
@@ -59,6 +60,9 @@ export function DafeiyuWhaleRig({ mode, facing }: { mode: WhaleRigMode; facing: 
         const ctl = ctlRef.current;
         if (!ctl)
             return;
+        // These reactions leave the body seated / dizzy; stand up before anything else.
+        if ((appliedModeRef.current === "cry" || appliedModeRef.current === "dizzy") && nextMode !== appliedModeRef.current)
+            ctl.doWord("stand");
         ctl.setListening(false);
         ctl.setThinking(false);
         switch (nextMode) {
@@ -101,7 +105,23 @@ export function DafeiyuWhaleRig({ mode, facing }: { mode: WhaleRigMode; facing: 
             case "dragging":
                 ctl.setExpr("dragged", 5);
                 break;
+            // Custom landing-pain reaction tiers, selected by fall height in PetApp.
+            case "bump":
+                ctl.setExpr("surprised", 0.85);
+                break;
+            case "hurt":
+                ctl.doWord("shiver");
+                ctl.setExpr("sad", 2.2);
+                break;
+            case "cry":
+                ctl.doWord("sit");
+                ctl.setExpr("cry", 2.8);
+                break;
+            case "dizzy":
+                ctl.doWord("dizzy");
+                break;
         }
+        appliedModeRef.current = nextMode;
     };
     const applyModeRef = useRef(applyMode);
     applyModeRef.current = applyMode;

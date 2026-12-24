@@ -128,9 +128,67 @@ html.pet-document body {
 
 @keyframes pet-land {
   0% { transform: translateY(-1.5%) scale(1.015, 0.98); }
-  38% { transform: translateY(1.2%) scale(1.055, 0.925); }
-  68% { transform: translateY(-0.8%) scale(0.985, 1.02); }
+  38% { transform: translateY(1.2%) scale(calc(1 + 0.055 * var(--fall-impact, 0.3)), calc(1 - 0.07 * var(--fall-impact, 0.3))); }
+  68% { transform: translateY(-0.8%) scale(calc(1 - 0.015 * var(--fall-impact, 0.3)), calc(1 + 0.022 * var(--fall-impact, 0.3))); }
   100% { transform: translateY(0) scale(1, 1); }
+}
+
+@keyframes pet-hurt-wobble {
+  0%, 100% { transform: translateX(0) rotate(0deg); }
+  25% { transform: translateX(-2.4%) rotate(-1.5deg); }
+  75% { transform: translateX(2.4%) rotate(1.5deg); }
+}
+
+@keyframes pet-fall-ring {
+  0% { opacity: 0.95; transform: translate(-50%, 50%) scale(0.25); }
+  65% { opacity: 0.55; }
+  100% { opacity: 0; transform: translate(-50%, 50%) scale(var(--ring-end, 1.35)); }
+}
+
+@keyframes pet-fall-dust {
+  0% { opacity: 0; transform: translate(-50%, 50%) scale(0.22); }
+  18% { opacity: 0.92; }
+  100% { opacity: 0; transform: translate(calc(-50% + var(--dx, 0%)), calc(50% + var(--dy, 0%))) scale(var(--s, 1)); }
+}
+
+@keyframes pet-fall-sweat {
+  0% { opacity: 0; transform: translate(-50%, -50%) scale(0.3) rotate(28deg); }
+  18% { opacity: 1; }
+  100% { opacity: 0; transform: translate(calc(-50% + var(--dx, 0%)), calc(-50% + var(--dy, 0%))) scale(0.95) rotate(28deg); }
+}
+
+@keyframes pet-fall-star {
+  0% { opacity: 0; transform: translate(-50%, -50%) scale(0.25) rotate(0deg); }
+  18% { opacity: 1; }
+  100% { opacity: 0; transform: translate(calc(-50% + var(--dx, 0%)), calc(-50% + var(--dy, 0%))) scale(0.92) rotate(var(--rot, 0deg)); }
+}
+
+@keyframes pet-fall-tear {
+  0% { opacity: 0; transform: translate(-50%, -50%) scale(0.3); }
+  15% { opacity: 1; }
+  100% { opacity: 0; transform: translate(calc(-50% + var(--dx, 0%)), calc(-50% + var(--dy, 0%))) scale(0.85); }
+}
+
+@keyframes pet-fall-ache {
+  0% { opacity: 0; transform: scale(0.3) rotate(-20deg); }
+  22% { opacity: 1; transform: scale(1.15) rotate(0deg); }
+  70% { opacity: 0.9; }
+  100% { opacity: 0; transform: scale(0.85) rotate(8deg); }
+}
+
+@keyframes pet-fall-orbit-spin {
+  0% { opacity: 0; transform: rotate(0deg); }
+  10% { opacity: 1; }
+  88% { opacity: 1; }
+  100% { opacity: 0; transform: rotate(360deg); }
+}
+
+@keyframes pet-fall-emote {
+  0% { opacity: 0; transform: translateY(12%) scale(0.4) rotate(-13deg); }
+  22% { opacity: 1; transform: translateY(0) scale(1.12) rotate(-6deg); }
+  42% { transform: translateY(0) scale(0.96) rotate(-4deg); }
+  82% { opacity: 1; transform: translateY(0) scale(1) rotate(-4deg); }
+  100% { opacity: 0; transform: translateY(-8%) scale(0.92) rotate(-3deg); }
 }
 
 .pet-shell[data-mood="poked"] .pet-body-group {
@@ -239,6 +297,199 @@ html.pet-document body {
   animation: pet-drag 0.35s ease-in-out infinite alternate;
 }
 
+/* 摔落恢复：越高的落地越疼 —— 身体摇晃更久，并叠加 Polaris 自制的落地特效。 */
+.pet-shell[data-impact="medium"] .pet-whale-rig,
+.pet-shell[data-impact="medium"][data-skin="star"] .pet-art {
+  animation: pet-hurt-wobble 0.34s ease-in-out 0.26s 2;
+  transform-origin: 50% 100%;
+}
+
+.pet-shell[data-impact="hard"] .pet-whale-rig,
+.pet-shell[data-impact="hard"][data-skin="star"] .pet-art {
+  animation: pet-hurt-wobble 0.30s ease-in-out 0.26s 4;
+  transform-origin: 50% 100%;
+}
+
+.pet-shell[data-impact="extreme"] .pet-whale-rig,
+.pet-shell[data-impact="extreme"][data-skin="star"] .pet-art {
+  animation: pet-hurt-wobble 0.28s ease-in-out 0.26s 5;
+  transform-origin: 50% 100%;
+}
+
+.pet-fall-fx {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.pet-fall-ring {
+  position: absolute;
+  left: 50%;
+  bottom: 4.5%;
+  width: 48%;
+  height: 8%;
+  border: 2px solid rgba(255, 255, 255, 0.9);
+  border-radius: 50%;
+  box-shadow: 0 0 10px rgba(160, 190, 255, 0.45);
+  opacity: 0;
+  animation: pet-fall-ring 0.55s ease-out both;
+}
+
+.pet-fall-ring-2 {
+  border-color: rgba(205, 220, 255, 0.55);
+  animation-delay: 0.08s;
+}
+
+.pet-fall-fx-medium { --ring-end: 1.45; }
+.pet-fall-fx-hard { --ring-end: 1.7; }
+.pet-fall-fx-extreme { --ring-end: 2.0; }
+.pet-fall-fx-hard .pet-fall-ring { animation-duration: 0.65s; border-width: 2.5px; }
+.pet-fall-fx-extreme .pet-fall-ring { animation-duration: 0.75s; border-width: 3px; }
+
+.pet-fall-dust {
+  position: absolute;
+  left: 50%;
+  bottom: 6%;
+  width: 15%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  opacity: 0;
+  background: radial-gradient(circle at 38% 32%, rgba(255, 255, 255, 0.95), rgba(205, 220, 255, 0.55) 50%, rgba(205, 220, 255, 0) 72%);
+  animation: pet-fall-dust 0.62s ease-out both;
+}
+
+.pet-fall-dust-1 { --dx: -170%; --dy: -20%; --s: 1.1; animation-delay: 0.02s; }
+.pet-fall-dust-2 { --dx: 120%; --dy: -15%; --s: 0.95; animation-delay: 0.05s; }
+.pet-fall-dust-3 { --dx: -90%; --dy: -90%; --s: 0.8; animation-delay: 0.01s; }
+.pet-fall-dust-4 { --dx: 90%; --dy: -80%; --s: 1.0; animation-delay: 0.04s; }
+.pet-fall-dust-5 { --dx: -230%; --dy: 10%; --s: 0.7; animation-delay: 0.07s; }
+.pet-fall-dust-6 { --dx: 220%; --dy: 5%; --s: 0.75; animation-delay: 0.06s; }
+
+.pet-fall-sweat {
+  position: absolute;
+  width: 5.5%;
+  aspect-ratio: 0.7;
+  border-radius: 70% 30% 60% 40% / 70% 50% 50% 30%;
+  background: linear-gradient(#e8f7ff, #62b8ff);
+  opacity: 0;
+  animation: pet-fall-sweat 0.75s ease-out both;
+}
+
+.pet-fall-sweat-1 { left: 31%; top: 34%; --dx: -100%; --dy: 70%; }
+.pet-fall-sweat-2 { left: 67%; top: 31%; --dx: 110%; --dy: 60%; animation-delay: 0.06s; }
+.pet-fall-sweat-3 { left: 27%; top: 25%; width: 4.3%; --dx: -70%; --dy: -30%; animation-delay: 0.12s; }
+
+.pet-fall-star {
+  position: absolute;
+  left: 50%;
+  top: 26%;
+  width: 6.5%;
+  aspect-ratio: 1;
+  background: #ffe36b;
+  clip-path: polygon(50% 0%, 61% 35%, 98% 35%, 68% 57%, 79% 91%, 50% 70%, 21% 91%, 32% 57%, 2% 35%, 39% 35%);
+  filter: drop-shadow(0 1px 2px rgba(110, 70, 0, 0.35));
+  opacity: 0;
+  animation: pet-fall-star 0.85s cubic-bezier(0.15, 0.8, 0.3, 1) both;
+}
+
+.pet-fall-star-1 { --dx: -165%; --dy: -75%; --rot: -90deg; }
+.pet-fall-star-2 { --dx: 170%; --dy: -65%; --rot: 90deg; animation-delay: 0.04s; }
+.pet-fall-star-3 { --dx: -235%; --dy: -5%; --rot: -130deg; animation-delay: 0.07s; }
+.pet-fall-star-4 { --dx: 235%; --dy: 0%; --rot: 140deg; animation-delay: 0.05s; }
+.pet-fall-star-5 { --dx: 15%; --dy: -160%; --rot: 40deg; animation-delay: 0.1s; }
+
+.pet-fall-tear {
+  position: absolute;
+  width: 4.5%;
+  aspect-ratio: 0.65;
+  border-radius: 70% 30% 60% 40% / 70% 50% 50% 30%;
+  background: linear-gradient(#e6f8ff, #57b6ff);
+  opacity: 0;
+  animation: pet-fall-tear 0.85s ease-out both;
+}
+
+.pet-fall-tear-1 { left: 41%; top: 37%; --dx: -170%; --dy: 90%; }
+.pet-fall-tear-2 { left: 59%; top: 37%; --dx: 170%; --dy: 90%; animation-delay: 0.04s; }
+.pet-fall-tear-3 { left: 38%; top: 40%; --dx: -110%; --dy: 170%; animation-delay: 0.1s; }
+.pet-fall-tear-4 { left: 62%; top: 40%; --dx: 110%; --dy: 170%; animation-delay: 0.14s; }
+
+.pet-fall-ache {
+  position: absolute;
+  top: 25%;
+  width: 8%;
+  aspect-ratio: 1;
+  opacity: 0;
+  animation: pet-fall-ache 0.9s ease-out both;
+}
+
+.pet-fall-ache::before,
+.pet-fall-ache::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 100%;
+  height: 18%;
+  border-radius: 99px;
+  background: #ff5565;
+  box-shadow: 0 1px 2px rgba(80, 0, 0, 0.25);
+}
+
+.pet-fall-ache::before { transform: translate(-50%, -50%) rotate(45deg); }
+.pet-fall-ache::after { transform: translate(-50%, -50%) rotate(-45deg); }
+.pet-fall-ache-1 { left: 62%; }
+.pet-fall-ache-2 { left: 28%; top: 21%; width: 5.5%; animation-delay: 0.08s; }
+
+.pet-fall-orbit {
+  position: absolute;
+  left: 50%;
+  top: 41%;
+  width: 62%;
+  aspect-ratio: 1;
+  margin-left: -31%;
+  margin-top: -31%;
+  animation: pet-fall-orbit-spin 3.2s linear both;
+}
+
+.pet-fall-orbit-star {
+  position: absolute;
+  width: 8.5%;
+  aspect-ratio: 1;
+  background: #ffe36b;
+  clip-path: polygon(50% 0%, 61% 35%, 98% 35%, 68% 57%, 79% 91%, 50% 70%, 21% 91%, 32% 57%, 2% 35%, 39% 35%);
+  filter: drop-shadow(0 1px 2px rgba(110, 70, 0, 0.35));
+}
+
+.pet-fall-orbit-star-1 { left: 46%; top: 2%; }
+.pet-fall-orbit-star-2 { left: 80%; top: 26%; }
+.pet-fall-orbit-star-3 { left: 72%; top: 78%; }
+.pet-fall-orbit-star-4 { left: 19%; top: 78%; }
+.pet-fall-orbit-star-5 { left: 12%; top: 26%; }
+
+/* Polaris 自制的摔疼表情贴纸（不是 rig 自带的表情）。 */
+.pet-fall-emote {
+  position: absolute;
+  right: 2%;
+  top: 27%;
+  padding: 0.12em 0.35em;
+  border: 1px solid rgba(86, 107, 168, 0.2);
+  border-radius: 0.6em;
+  background: rgba(255, 255, 255, 0.94);
+  box-shadow: 0 0.2rem 0.5rem rgba(43, 59, 110, 0.18);
+  color: #4a5b8a;
+  font-size: clamp(10px, 7.2vmin, 22px);
+  font-weight: 800;
+  line-height: 1.15;
+  white-space: nowrap;
+  opacity: 0;
+  animation: pet-fall-emote 1.25s ease-out both;
+}
+
+.pet-fall-fx-hard .pet-fall-emote { animation-duration: 1.9s; }
+.pet-fall-fx-extreme .pet-fall-emote { animation-duration: 2.4s; }
+
 .pet-shell[data-mood="poked"] .pet-art-dafeiyu {
   animation: pet-poke 0.56s cubic-bezier(0.2, 1.2, 0.4, 1);
 }
@@ -272,7 +523,7 @@ html.pet-document body {
   position: absolute;
   top: 0;
   left: 50%;
-  z-index: 2;
+  z-index: 5;
   max-width: calc(100vw - 8px);
   box-sizing: border-box;
   padding: 0.38em 0.72em;
@@ -299,7 +550,7 @@ html.pet-document body {
   position: absolute;
   top: 1px;
   right: 0;
-  z-index: 3;
+  z-index: 6;
   width: 1.35rem;
   height: 1.35rem;
   display: grid;

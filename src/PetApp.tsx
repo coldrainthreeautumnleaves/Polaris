@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { PointerEvent as ReactPointerEvent } from "react";
+import type { CSSProperties, PointerEvent as ReactPointerEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -15,6 +15,16 @@ type WalkFacing = "front" | "left" | "right";
 type PetAction = "idle" | "walk" | "pause";
 type PetClipId = "wave" | "cheer";
 type PetMood = "idle" | "poked" | "dragging" | "falling" | "landed";
+type FallLevel = "soft" | "medium" | "hard" | "extreme";
+type FallImpact = { height: number; ratio: number; speed: number; level: FallLevel; settleMs: number };
+const FALL_RIG: Record<FallLevel, WhaleRigMode> = { soft: "bump", medium: "hurt", hard: "cry", extreme: "dizzy" };
+const FALL_BUBBLE: Record<FallLevel, string> = { soft: "ui_491", medium: "ui_492", hard: "ui_493", extreme: "ui_494" };
+const FALL_FALLBACK: Record<FallLevel, FallImpact> = {
+    soft: { height: 0, ratio: 0, speed: 0, level: "soft", settleMs: 500 },
+    medium: { height: 0, ratio: 0.5, speed: 0, level: "medium", settleMs: 1600 },
+    hard: { height: 0, ratio: 1.1, speed: 0, level: "hard", settleMs: 2800 },
+    extreme: { height: 0, ratio: 1.7, speed: 0, level: "extreme", settleMs: 3400 },
+};
 type DialogueState = "idle" | "listening" | "thinking" | "talking" | "done" | "error" | "waiting";
 type MotionSchedule = { restMin: number; restMax: number; moveMin: number; moveMax: number };
 const MOTION_SCHEDULES: Record<MoveFrequency, MotionSchedule> = {
@@ -63,6 +73,52 @@ function isDialogueState(value: unknown): value is DialogueState {
 function randomBetween(min: number, max: number): number {
     return min + Math.floor(Math.random() * (max - min + 1));
 }
+function normalizeFallImpact(value: unknown): FallImpact {
+    if (!value || typeof value !== "object")
+        return FALL_FALLBACK.soft;
+    const raw = value as Partial<FallImpact>;
+    const level: FallLevel = raw.level === "soft" || raw.level === "medium" || raw.level === "hard" || raw.level === "extreme" ? raw.level : "soft";
+    return {
+        ...FALL_FALLBACK[level],
+        ...raw,
+        level,
+        settleMs: typeof raw.settleMs === "number" && raw.settleMs >= 300 ? raw.settleMs : FALL_FALLBACK[level].settleMs,
+    };
+}
+
+/** Polaris's own landing FX: rings, dust, sweat, pain stars, tears and a dizzy orbit. */
+function FallFx({ impact }: { impact: FallImpact }) {
+    const level = impact.level;
+    const hard = level === "hard" || level === "extreme";
+    return (
+        <div className={`pet-fall-fx pet-fall-fx-${level}`} aria-hidden="true">
+            <i className="pet-fall-ring pet-fall-ring-1"/>
+            <i className="pet-fall-ring pet-fall-ring-2"/>
+            {level !== "soft" && (
+                <>
+                    {[1, 2, 3, 4, 5, 6].map((n) => <i key={`dust-${n}`} className={`pet-fall-dust pet-fall-dust-${n}`}/>)}
+                    {[1, 2, 3].map((n) => <i key={`sweat-${n}`} className={`pet-fall-sweat pet-fall-sweat-${n}`}/>)}
+                </>
+            )}
+            {hard && (
+                <>
+                    {[1, 2, 3, 4, 5].map((n) => <i key={`star-${n}`} className={`pet-fall-star pet-fall-star-${n}`}/>)}
+                    {[1, 2, 3, 4].map((n) => <i key={`tear-${n}`} className={`pet-fall-tear pet-fall-tear-${n}`}/>)}
+                    <i className="pet-fall-ache pet-fall-ache-1"/>
+                    <i className="pet-fall-ache pet-fall-ache-2"/>
+                </>
+            )}
+            {level === "extreme" && (
+                <span className="pet-fall-orbit">
+                    {[1, 2, 3, 4, 5].map((n) => <i key={`orbit-${n}`} className={`pet-fall-orbit-star pet-fall-orbit-star-${n}`}/>)}
+                </span>
+            )}
+            {level !== "soft" && (
+                <span className="pet-fall-emote">{level === "medium" ? "＞﹏＜" : level === "hard" ? "T﹏T" : "＠_＠"}</span>
+            )}
+        </div>
+    );
+}
 
 type PointerStart = {
     x: number;
@@ -79,10 +135,12 @@ export default function PetApp() {
     const [action, setAction] = useState<PetAction>("idle");
     const [dialogueMode, setDialogueMode] = useState<DialogueState>("idle");
     const [reactionClip, setReactionClip] = useState<PetClipId | null>(null);
+    const [fallImpact, setFallImpact] = useState<FallImpact | null>(null);
     const directionRef = useRef<number>(Math.random() < 0.5 ? -1 : 1);
     const pointer = useRef<PointerStart | null>(null);
     const draggingRef = useRef(false);
     const fallingRef = useRef(false);
+    const recoveringRef = useRef(false);
     const pokeCount = useRef(0);
     const bubbleTimer = useRef<number | null>(null);
     const moodTimer = useRef<number | null>(null);
@@ -125,21 +183,36 @@ export default function PetApp() {
         let unlistenLand: (() => void) | null = null;
         void (async () => {
             try {
-                unlistenLand = await listen<number>("pet-landed", () => {
+                unlistenLand = await listen<unknown>("pet-landed", (event) => {
                     if (disposed)
                         return;
                     fallingRef.current = false;
                     if (draggingRef.current)
                         return;
+                    const impact = normalizeFallImpact(event.payload);
                     if (moodTimer.current !== null) {
                         window.clearTimeout(moodTimer.current);
                         moodTimer.current = null;
                     }
+                    recoveringRef.current = true;
+                    setFallImpact(impact);
                     setMood("landed");
-                    moodTimer.current = window.setTimeout(() => {
+                    setBubble(t(FALL_BUBBLE[impact.level]));
+                    if (bubbleTimer.current !== null)
+                        window.clearTimeout(bubbleTimer.current);
+                    bubbleTimer.current = window.setTimeout(() => {
+                        bubbleTimer.current = null;
                         if (alive.current)
-                            setMood("idle");
-                    }, 360);
+                            setBubble(null);
+                    }, Math.min(3600, impact.settleMs + 500));
+                    moodTimer.current = window.setTimeout(() => {
+                        moodTimer.current = null;
+                        if (!alive.current)
+                            return;
+                        recoveringRef.current = false;
+                        setFallImpact(null);
+                        setMood((current) => current === "landed" ? "idle" : current);
+                    }, impact.settleMs);
                 });
             }
             catch {
@@ -300,7 +373,7 @@ export default function PetApp() {
         const tick = async () => {
             if (disposed)
                 return;
-            if (draggingRef.current || fallingRef.current || document.visibilityState !== "visible")
+            if (draggingRef.current || fallingRef.current || recoveringRef.current || document.visibilityState !== "visible")
                 return;
             const now = Date.now();
             if (reactionUntilRef.current > now)
@@ -416,13 +489,18 @@ export default function PetApp() {
     const poke = () => {
         const key = BUBBLE_KEYS[pokeCount.current % BUBBLE_KEYS.length];
         pokeCount.current += 1;
+        if (moodTimer.current !== null) {
+            window.clearTimeout(moodTimer.current);
+            moodTimer.current = null;
+        }
+        recoveringRef.current = false;
+        setFallImpact(null);
         setMood("poked");
         showBubble(t(key));
         if (skin === "dafeiyu")
             triggerReaction(pokeCount.current % 2 === 1 ? "wave" : "cheer");
-        if (moodTimer.current !== null)
-            window.clearTimeout(moodTimer.current);
         moodTimer.current = window.setTimeout(() => {
+            moodTimer.current = null;
             if (alive.current)
                 setMood("idle");
         }, 560);
@@ -430,6 +508,12 @@ export default function PetApp() {
 
     const finishDrag = () => {
         draggingRef.current = false;
+        recoveringRef.current = false;
+        setFallImpact(null);
+        if (moodTimer.current !== null) {
+            window.clearTimeout(moodTimer.current);
+            moodTimer.current = null;
+        }
         if (!alive.current)
             return;
         fallingRef.current = true;
@@ -472,6 +556,8 @@ export default function PetApp() {
             window.clearTimeout(moodTimer.current);
             moodTimer.current = null;
         }
+        recoveringRef.current = false;
+        setFallImpact(null);
         setMood("dragging");
         setAction("idle");
         setWalkFacing("front");
@@ -481,6 +567,10 @@ export default function PetApp() {
         }
         reactionUntilRef.current = 0;
         setReactionClip(null);
+        if (bubbleTimer.current !== null) {
+            window.clearTimeout(bubbleTimer.current);
+            bubbleTimer.current = null;
+        }
         setBubble(null);
         void (async () => {
             let released = false;
@@ -539,9 +629,11 @@ export default function PetApp() {
 
     const dialogueClip = dialogueMode === "idle" ? null : DIALOGUE_SHEET[dialogueMode];
     const activeClip = reactionClip ?? dialogueClip ?? (action === "walk" ? "walk" : "idle");
-    const rigMode: WhaleRigMode = mood === "dragging" || mood === "falling" ? "dragging" : mood === "landed" ? "poked" : reactionClip ?? (dialogueMode !== "idle" ? DIALOGUE_RIG[dialogueMode] : mood === "poked" ? "poked" : action === "walk" ? "walk" : "idle");
+    const fallRig: WhaleRigMode | null = mood === "landed" && fallImpact ? FALL_RIG[fallImpact.level] : null;
+    const rigMode: WhaleRigMode = mood === "dragging" || mood === "falling" ? "dragging" : reactionClip ?? (dialogueMode !== "idle" ? DIALOGUE_RIG[dialogueMode] : fallRig ?? (mood === "poked" ? "poked" : action === "walk" ? "walk" : "idle"));
+    const fallStrength = fallImpact ? Math.min(1.6, Math.max(0.3, fallImpact.ratio)) : 0.3;
 
-    return (<main className="pet-shell" data-mood={mood} data-action={action} data-skin={skin} data-clip={activeClip} data-dialogue={dialogueMode} data-facing={walkFacing}>
+    return (<main className="pet-shell" data-mood={mood} data-action={action} data-skin={skin} data-clip={activeClip} data-dialogue={dialogueMode} data-facing={walkFacing} data-impact={fallImpact?.level ?? "none"} style={{ "--fall-impact": fallStrength } as CSSProperties}>
       <div className={`pet-bubble${bubble ? " pet-bubble-show" : ""}`} role="status" aria-live="polite">
         {bubble}
       </div>
@@ -550,6 +642,7 @@ export default function PetApp() {
           <path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round"/>
         </svg>
       </button>
+      {fallImpact ? <FallFx impact={fallImpact}/> : null}
       <div
         className="pet-sprite"
         role="button"

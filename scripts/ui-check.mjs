@@ -1893,6 +1893,41 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
   await browser.close();
 }
 
+{
+  // Landing pain tiers: higher fall → stronger reaction and richer self-made FX.
+  const { browser, page, errors } = await open(makeMocks({ petSkin: "dafeiyu" }), { width: 280, height: 280 }, "/pet.html");
+  await page.waitForTimeout(350);
+  const tiers = [
+    { level: "soft", settleMs: 500, ratio: 0.15, rig: "bump", text: "唔…" },
+    { level: "medium", settleMs: 1600, ratio: 0.55, rig: "hurt", text: "好疼…" },
+    { level: "hard", settleMs: 2800, ratio: 1.1, rig: "cry", text: "呜哇——好疼！" },
+    { level: "extreme", settleMs: 3400, ratio: 1.75, rig: "dizzy", text: "晕…晕乎乎的…" },
+  ];
+  const results = [];
+  for (const tier of tiers) {
+    await page.evaluate((tier) => window.__tauriMockEmit("pet-landed", { height: Math.round(tier.ratio * 272), ratio: tier.ratio, speed: Math.round(tier.ratio * 900), level: tier.level, settleMs: tier.settleMs }), tier);
+    await page.waitForTimeout(180);
+    const state = await page.evaluate(() => {
+      const shell = document.querySelector(".pet-shell");
+      const rig = document.querySelector(".pet-rig");
+      return {
+        impact: shell?.dataset.impact, mood: shell?.dataset.mood, rig: rig?.dataset.rig,
+        bubble: document.querySelector(".pet-bubble")?.textContent?.trim(),
+        dust: document.querySelectorAll(".pet-fall-dust").length,
+        stars: document.querySelectorAll(".pet-fall-star").length,
+        orbit: document.querySelectorAll(".pet-fall-orbit-star").length,
+        emote: document.querySelectorAll(".pet-fall-emote").length,
+      };
+    });
+    const fxOk = tier.level === "soft" ? state.dust === 0 && state.stars === 0 && state.orbit === 0 && state.emote === 0 : state.dust > 0 && state.emote === 1 && (tier.level !== "hard" && tier.level !== "extreme" || state.stars > 0) && (tier.level !== "extreme" || state.orbit > 0);
+    results.push({ level: tier.level, impactOk: state.impact === tier.level, rigOk: state.rig === tier.rig, bubbleOk: state.bubble === tier.text, fxOk });
+    await page.screenshot({ path: path.join(outDir, `ui-33-pet-fall-${tier.level}.png`), omitBackground: true });
+    await page.waitForTimeout(60);
+  }
+  console.log("pet-fall-tiers:", JSON.stringify(results), "allOk:", results.every((r) => r.impactOk && r.rigOk && r.bubbleOk && r.fxOk), "errors:", errors);
+  await browser.close();
+}
+
 // 27) Voice input fills the composer; reading the latest assistant reply uses speechSynthesis.
 {
   const nowIso = new Date().toISOString();
