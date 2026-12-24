@@ -694,18 +694,18 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
   const rig = page.locator(".pet-rig");
   await page.locator(".pet-rig[data-rig='walk']").waitFor();
   await page.waitForFunction(() => (window.__petWalks ?? 0) > 0);
-  await page.locator("svg.pet-whale-svg").waitFor();
+  await page.locator("video.pet-dshpet-video[data-active='true']").waitFor();
   await page.waitForTimeout(350);
   const rigInfo = await rig.evaluate((element) => {
-    const svg = element.querySelector("svg.pet-whale-svg");
-    return { engine: element.dataset.rigEngine, viewBox: svg?.getAttribute("viewBox") ?? "", nodes: svg ? svg.querySelectorAll("*").length : 0 };
+    const video = element.querySelector("video.pet-dshpet-video[data-active='true']");
+    return { engine: element.dataset.rigEngine, width: video?.videoWidth ?? 0, height: video?.videoHeight ?? 0, readyState: video?.readyState ?? 0, paused: video?.paused ?? true };
   });
   const kitLayout = await rig.evaluate((element) => {
     const rect = element.getBoundingClientRect();
-    const canvas = element.querySelector("canvas");
-    const cr = canvas?.getBoundingClientRect();
+    const video = element.querySelector("video.pet-dshpet-video[data-active='true']");
+    const cr = video?.getBoundingClientRect();
     const style = getComputedStyle(element);
-    return { rect: [Math.round(rect.x), Math.round(rect.y), Math.round(rect.width), Math.round(rect.height)], canvasRect: cr ? [Math.round(cr.width), Math.round(cr.height)] : null, scale: style.scale, aspect: style.aspectRatio };
+    return { rect: [Math.round(rect.x), Math.round(rect.y), Math.round(rect.width), Math.round(rect.height)], videoRect: cr ? [Math.round(cr.width), Math.round(cr.height)] : null, scale: style.scale, aspect: style.aspectRatio };
   });
   const frameA = await page.locator(".pet-sprite").screenshot();
   await page.waitForTimeout(220);
@@ -716,7 +716,7 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
   const clipId = await rig.getAttribute("data-clip-id");
   const mirrored = await rig.getAttribute("data-mirrored");
   const facingOk = clipId === "walk" && mirrored === String(facingDirection === -1);
-  console.log("pet-skin-dafeiyu:", "rig:", "walk", "engine:", rigInfo.engine, "svgNodes:", rigInfo.nodes, "viewBox:", rigInfo.viewBox, "clip:", clipId, "layout:", JSON.stringify(kitLayout), "framesChanged:", framesChanged, "facingDirection:", facingDirection, "facingOk:", facingOk, "errors:", errors);
+  console.log("pet-skin-dafeiyu:", "rig:", "walk", "video:", `${rigInfo.width}x${rigInfo.height}`, "engine:", rigInfo.engine, "readyState:", rigInfo.readyState, "paused:", rigInfo.paused, "clip:", clipId, "layout:", JSON.stringify(kitLayout), "framesChanged:", framesChanged, "facingDirection:", facingDirection, "facingOk:", facingOk, "errors:", errors);
   await page.screenshot({ path: path.join(outDir, "ui-37-pet-dafeiyu.png") });
   if (process.env.UI_RIG_SEQUENCE) {
     for (let i = 0; i < 12; i++) {

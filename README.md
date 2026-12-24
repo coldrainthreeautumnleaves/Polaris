@@ -117,30 +117,32 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
   filtered out of the main session list); a user message can be forwarded to
   the main chat and completed main-chat replies are reported back in the dialog.
 - **Switchable pet skin (0.2.9, WIP — not released yet)**: 外观 → 桌面伙伴 adds a 伙伴形象 selector.
-  小极星 (0.2.0 self-drawn SVG) stays the default. 大肥鱼 now directly uses
-  **Pal-AI-Lab/Coopanion's open-source whale-girl desktop-pet rig** (the actual
-  layered rig with live face, springs, gait and the body kit): AGPL-3.0-or-later
-  code in `public/coopanion/web/` — `kit/rig.js`, `kit/body.js`,
-  `whale/figure.js`, `whale/model.json`, `whale/figure.json`, plus the default
-  DeepSeek-scheme textures. Upstream `LICENSE` and `THIRD_PARTY_NOTICES.md` are
-  kept in `public/coopanion/`; project-wide provenance is in
-  `THIRD_PARTY_NOTICES.md`. `src/DafeiyuWhaleRig.tsx` is Polaris's own adapter:
-  it maps pet modes to the kit's listening / thinking / talk / expressions /
-  motions and follows walking across a wide virtual stage with a camera-follow
-  viewBox. UI mapping: idle/walk; listening → listening + wave; thinking and
-  waiting → thinking; talking → periodic talk() mouth motion; done → flap +
-  happy; error → sad; click wave/cheer use the kit's wave/flap; drag → dragged
-  expression. Conversation linkage still uses `pet_set_dialogue` →
-  `pet-dialogue-changed` (done/error return to idle after 2.6 s); random idle
-  actions and in-place step/pacing were removed earlier. The window moves at
-  0.30× pet height/s with 20 ms steps and a 250 ms ramp; its speed matches the
-  kit's walking target (128 stage px/s).
-  **License:** because this portion bundles AGPL code, distribution of the
-  combined app must satisfy AGPL-3.0-or-later for that portion (source
-  available, same license, notices kept). The whale textures are generated
-  ChatGPT fan artwork, not covered by AGPL; credits 上善无形 / ZipZipPipe,
-  non-commercial fan use only with attribution — see `THIRD_PARTY_NOTICES.md`.
-  The previous GPT sheets, vlln state sheets and self-made meshes are removed.
+  小极星 (0.2.0 self-drawn SVG) stays the default. 大肥鱼 now directly
+  plays the **mature transparent animations from
+  [PC2005-cloud/dsh-pet](https://github.com/PC2005-cloud/dsh-pet)** (MIT code,
+  © 2026 PC2005-cloud). Eleven unmodified VP9-Alpha WebM clips (640×360, 24 fps,
+  about 10 s each) are bundled in `public/dsh-pet/webm/`; the upstream
+  `LICENSE` and `README.md` are kept verbatim in `public/dsh-pet/`.
+  `src/DafeiyuDshPetRig.tsx` is Polaris's own `<video>` adapter mapping pet
+  modes to mature clips: idle → 待机呼吸休闲; walk → 开心小跑; listening/wave →
+  点击回应-元气挥手; thinking/waiting → 工作状态-思考冒泡; talking →
+  碎碎念-对屏碎碎念; done → 工作状态-雀跃庆祝; error →
+  工作状态-垂头叹气冒汗; drag → 被鼠标拖拽悬空反馈; click → 点击回应-开心跃动;
+  dance/stretch → 优雅女仆舞; crouch → 睡觉-循环. 渐入式镜像朝左由 CSS
+  `scaleX(-1)` 完成；视频在 Polaris 小窗内放大居中、透明叠加。对话联动仍走
+  `pet_set_dialogue` → `pet-dialogue-changed`（done/error 2.6 s 后回 idle）；
+  窗口以 0.30× 身高/秒移动，20 ms 步进，250 ms 加速，中/高频率走到一半停顿后
+  继续。The previous GPT strips, vlln sheets, self-made meshes and Coopanion
+  rig are removed from the runtime.
+  **Credits / fan-work rights:** animations are from PC2005-cloud/dsh-pet
+  (code MIT; animations allowed for open-source use subject to the character
+  prototype's CC BY-NC-SA 4.0 terms; public derivatives must link the upstream
+  GitHub URL). 大肥鱼 / 鲸鱼娘 is a community fan character, not an official
+  DeepSeek character — original concept 溟月 by 上善无形, DeepSeek maid version
+  by ZipZipPipe; non-commercial fan use only, attribution kept, no claim or
+  registration of copyright/trademark in the character or artwork, removal on
+  a rights-holder request. Full details: `THIRD_PARTY_NOTICES.md` and upstream
+  `README.md` §许可.
 - **File overwrite backups + undo**: every `write_file` stores the previous file
   content, path, task, previous-existence flag and the SHA-256 of the written
   content in the `file_backups` table before touching the file. Settings → 数据与审计
