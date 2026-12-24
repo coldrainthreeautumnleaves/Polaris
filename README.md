@@ -130,7 +130,13 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
   viewBox. UI mapping: idle/walk; listening → listening + wave; thinking and
   waiting → thinking; talking → periodic talk() mouth motion; done → flap +
   happy; error → sad; click wave/cheer use the kit's wave/flap; drag → dragged
-  expression. Conversation linkage still uses `pet_set_dialogue` →
+  expression, and swinging in circles → dizzy alongside Polaris's own spin
+  orbit, speed arcs, emote sticker and tiered speech lines. Landing pain is
+  graded by fall height and by how many turns the pet was swung through while
+  held. Polaris also stacks its own CSS-only beauty layer (soft halo, twinkling
+  stardust, colour-grade/rim-light filter) and hand-written reaction overlays
+  over the unmodified rig; those additions are identified in
+  `THIRD_PARTY_NOTICES.md`. Conversation linkage still uses `pet_set_dialogue` →
   `pet-dialogue-changed` (done/error return to idle after 2.6 s); random idle
   actions and in-place step/pacing were removed earlier. The window moves at
   0.30× pet height/s with 20 ms steps and a 250 ms ramp; its speed matches the

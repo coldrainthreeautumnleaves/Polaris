@@ -1,6 +1,8 @@
 use crate::AppState;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
+use std::ffi::c_void;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 use tauri::{
@@ -16,26 +18,201 @@ const MAX_PET_SIZE: u32 = 320;
 /// Incremented to cancel an in-flight fall (a new fall or a fresh grab wins).
 static FALL_SEQ: AtomicU64 = AtomicU64::new(0);
 
-// Returns whether the primary mouse button is still held. This is a fast direct
-// `GetAsyncKeyState` call (no event-loop round-trip) so it can be polled while the
-// native window-drag loop is running to learn when the pet was released.
 #[cfg(windows)]
 #[link(name = "user32")]
 unsafe extern "system" {
     fn GetAsyncKeyState(v_key: i32) -> i16;
+    fn GetCursorPos(lp_point: *mut CursorPoint) -> i32;
+    fn GetWindowRect(hwnd: *mut c_void, rect: *mut WinRect) -> i32;
+    fn SetWindowPos(
+        hwnd: *mut c_void,
+        insert_after: *mut c_void,
+        x: i32,
+        y: i32,
+        cx: i32,
+        cy: i32,
+        flags: u32,
+    ) -> i32;
 }
 
+#[cfg(windows)]
+#[repr(C)]
+struct CursorPoint {
+    x: i32,
+    y: i32,
+}
+
+#[cfg(windows)]
+#[repr(C)]
+#[derive(Default)]
+struct WinRect {
+    left: i32,
+    top: i32,
+    right: i32,
+    bottom: i32,
+}
+
+#[cfg(windows)]
+fn left_button_down() -> bool {
+    // VK_LBUTTON = 0x01; the high bit means the key is currently held.
+    unsafe { ((GetAsyncKeyState(0x01) as u16) & 0x8000) != 0 }
+}
+
+#[cfg(not(windows))]
+fn left_button_down() -> bool {
+    false
+}
+
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DragState {
+    pub active: bool,
+    pub done: bool,
+    pub revolutions: f64,
+    pub signed_degrees: f64,
+    pub direction: i32,
+}
+
+const EMPTY_DRAG: DragState = DragState {
+    active: false,
+    done: false,
+    revolutions: 0.0,
+    signed_degrees: 0.0,
+    direction: 0,
+};
+/// Incremented to cancel/restart the pointer-following drag worker.
+static DRAG_SEQ: AtomicU64 = AtomicU64::new(0);
+static DRAG_STATE: Mutex<DragState> = Mutex::new(EMPTY_DRAG);
+
+fn drag_lock() -> std::sync::MutexGuard<'static, DragState> {
+    DRAG_STATE.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Snapshot of the background pointer-following drag (for live spin speech/action).
 #[tauri::command]
-pub fn pet_pointer_down() -> bool {
+pub fn pet_drag_state() -> DragState {
+    *drag_lock()
+}
+
+/// Begin following the real pointer on a background thread. Using direct Win32
+/// reads + `SetWindowPos` keeps the webview/event loop free while dragging, so live
+/// spin progress can be polled and the release reliably starts gravity.
+#[tauri::command]
+pub fn pet_drag_start(app: AppHandle) -> Result<(), String> {
+    let Some(window) = app.get_webview_window(PET_WINDOW_LABEL) else {
+        return Ok(());
+    };
+    let token = DRAG_SEQ.fetch_add(1, Ordering::SeqCst) + 1;
     #[cfg(windows)]
     {
-        // VK_LBUTTON = 0x01; high bit means the key is currently down.
-        unsafe { ((GetAsyncKeyState(0x01) as u16) & 0x8000) != 0 }
+        let hwnd = window
+            .hwnd()
+            .map_err(|e| format!("读取桌宠窗口句柄失败：{e}"))?
+            .0 as *mut c_void;
+        let mut rect = WinRect::default();
+        let mut cursor = CursorPoint { x: 0, y: 0 };
+        let ok = unsafe { GetWindowRect(hwnd, &mut rect) != 0 && GetCursorPos(&mut cursor) != 0 };
+        if !ok || !left_button_down() {
+            let mut state = drag_lock();
+            if DRAG_SEQ.load(Ordering::SeqCst) == token {
+                *state = DragState { done: true, ..EMPTY_DRAG };
+            }
+            return Ok(());
+        }
+        {
+            let mut state = drag_lock();
+            *state = DragState { active: true, ..EMPTY_DRAG };
+        }
+        // Raw pointers are not Send; pass the HWND as an integer into the worker.
+        let hwnd_addr = hwnd as usize;
+        std::thread::Builder::new()
+            .name("pet-drag".into())
+            .spawn(move || {
+                let hwnd = hwnd_addr as *mut c_void;
+                const SWP_NOSIZE: u32 = 0x0001;
+                const SWP_NOZORDER: u32 = 0x0004;
+                const SWP_NOACTIVATE: u32 = 0x0010;
+                let mut last_pos: Option<(i32, i32)> = None;
+                let mut last_heading: Option<f64> = None;
+                let mut signed_degrees = 0.0f64;
+                while left_button_down() && DRAG_SEQ.load(Ordering::SeqCst) == token {
+                    let mut point = CursorPoint { x: 0, y: 0 };
+                    if unsafe { GetCursorPos(&mut point) != 0 } {
+                        let dx = point.x - cursor.x;
+                        let dy = point.y - cursor.y;
+                        unsafe {
+                            SetWindowPos(
+                                hwnd,
+                                std::ptr::null_mut(),
+                                rect.left + dx,
+                                rect.top + dy,
+                                0,
+                                0,
+                                SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+                            );
+                        }
+                        if let Some((last_x, last_y)) = last_pos {
+                            let mx = (point.x - last_x) as f64;
+                            let my = (point.y - last_y) as f64;
+                            if mx * mx + my * my >= 6.25 {
+                                // The window follows the pointer, so circles are measured from
+                                // the rotation of the pointer's own movement heading.
+                                let heading = my.atan2(mx);
+                                if let Some(previous) = last_heading {
+                                    let mut delta = heading - previous;
+                                    while delta > std::f64::consts::PI {
+                                        delta -= std::f64::consts::TAU;
+                                    }
+                                    while delta < -std::f64::consts::PI {
+                                        delta += std::f64::consts::TAU;
+                                    }
+                                    // Straight/back-and-forth jitter flips heading by ~π; a real
+                                    // circle turns it gradually, so only count small turns.
+                                    if delta.abs() <= 2.6 {
+                                        signed_degrees += delta.to_degrees();
+                                    }
+                                }
+                                last_heading = Some(heading);
+                                last_pos = Some((point.x, point.y));
+                            }
+                        } else {
+                            last_pos = Some((point.x, point.y));
+                        }
+                        let mut state = drag_lock();
+                        if DRAG_SEQ.load(Ordering::SeqCst) != token {
+                            break;
+                        }
+                        state.active = true;
+                        state.done = false;
+                        state.revolutions = signed_degrees.abs() / 360.0;
+                        state.signed_degrees = signed_degrees;
+                        state.direction = if signed_degrees > 15.0 {
+                            1
+                        } else if signed_degrees < -15.0 {
+                            -1
+                        } else {
+                            0
+                        };
+                    }
+                    std::thread::sleep(Duration::from_millis(8));
+                }
+                if DRAG_SEQ.load(Ordering::SeqCst) == token {
+                    let mut state = drag_lock();
+                    state.active = false;
+                    state.done = true;
+                }
+            })
+            .map_err(|e| format!("启动拖动线程失败：{e}"))?;
     }
     #[cfg(not(windows))]
     {
-        false
+        let _ = window;
+        let mut state = drag_lock();
+        if DRAG_SEQ.load(Ordering::SeqCst) == token {
+            *state = DragState { done: true, ..EMPTY_DRAG };
+        }
     }
+    Ok(())
 }
 
 /// The usable desktop rectangle (taskbar excluded) in physical pixels:
@@ -80,6 +257,8 @@ struct PetLanding {
     speed: f64,
     level: &'static str,
     settle_ms: u32,
+    /// Number of full turns the cursor made while the pet was held.
+    spin_revolutions: f64,
 }
 
 fn landing_level(ratio: f64) -> (&'static str, u32) {
@@ -92,6 +271,44 @@ fn landing_level(ratio: f64) -> (&'static str, u32) {
     } else {
         ("extreme", 3400)
     }
+}
+
+/// Combine fall height with how many full circles the pet was swung through while held.
+/// A little spin adds pain; a full circle+ adds dizziness (extreme); more circles keep
+/// extending the dizzy recovery so each extra spin is felt.
+fn landing_level_with_spin(ratio: f64, spin_revolutions: f64) -> (&'static str, u32) {
+    let (base_level, _) = landing_level(ratio);
+    let base_rank = match base_level {
+        "soft" => 0,
+        "medium" => 1,
+        "hard" => 2,
+        _ => 3,
+    };
+    let spins = if spin_revolutions.is_finite() { spin_revolutions.abs() } else { 0.0 };
+    let mut rank = base_rank;
+    if spins >= 0.25 {
+        rank = rank.max(1);
+    }
+    // Already sore from the fall + any spin at all → completely dizzy.
+    if spins >= 0.35 && base_rank >= 2 {
+        rank = 3;
+    }
+    if spins >= 0.75 {
+        rank = 3;
+    }
+    let (level, base_settle) = match rank {
+        0 => ("soft", 500),
+        1 => ("medium", 1600),
+        2 => ("hard", 2800),
+        _ => ("extreme", 3400),
+    };
+    let settle_ms = if rank == 3 {
+        let extra_turns = (spins / 0.75 - 1.0).max(0.0);
+        (base_settle + (extra_turns * 350.0) as u32).min(6500)
+    } else {
+        base_settle
+    };
+    (level, settle_ms)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -589,7 +806,7 @@ pub fn pet_cancel_fall() {
 /// The motion is driven here in physical pixels so the window itself moves;
 /// on landing the final position is persisted and `pet-landed` is emitted.
 #[tauri::command]
-pub async fn pet_start_fall(app: AppHandle) -> Result<bool, String> {
+pub async fn pet_start_fall(app: AppHandle, spin_revolutions: Option<f64>) -> Result<bool, String> {
     let Some(window) = app.get_webview_window(PET_WINDOW_LABEL) else {
         return Ok(false);
     };
@@ -662,13 +879,18 @@ pub async fn pet_start_fall(app: AppHandle) -> Result<bool, String> {
         write_prefs(&conn, &prefs)?;
     }
     let ratio = fall_distance / (height.max(1) as f64);
-    let (level, settle_ms) = landing_level(ratio);
+    let spins = spin_revolutions
+        .filter(|value| value.is_finite())
+        .map(|value| value.abs().min(8.0))
+        .unwrap_or(0.0);
+    let (level, settle_ms) = landing_level_with_spin(ratio, spins);
     let landing = PetLanding {
         height: fall_distance.round(),
         ratio,
         speed: (2.0 * gravity * fall_distance).sqrt(),
         level,
         settle_ms,
+        spin_revolutions: spins,
     };
     let _ = app.emit("pet-landed", landing);
     Ok(true)
@@ -753,5 +975,26 @@ mod tests {
         assert_eq!(landing_level(1.54), ("hard", 2800));
         assert_eq!(landing_level(1.55), ("extreme", 3400));
         assert_eq!(landing_level(2.8), ("extreme", 3400));
+    }
+
+    #[test]
+    fn spinning_while_held_adds_pain_and_turns_more_dizzy() {
+        // Same low drop: no spin stays soft; a bit of spin hurts more.
+        assert_eq!(landing_level_with_spin(0.1, 0.0).0, "soft");
+        assert_eq!(landing_level_with_spin(0.1, 0.25).0, "medium");
+        // One full circle or more → dizzy, even from a low height.
+        assert_eq!(landing_level_with_spin(0.1, 0.75).0, "extreme");
+        assert_eq!(landing_level_with_spin(0.1, -1.4).0, "extreme");
+        // Already hard fall + spin → extreme.
+        assert_eq!(landing_level_with_spin(1.0, 0.35).0, "extreme");
+        // More turns keep adding dizzy recovery time (capped).
+        let one = landing_level_with_spin(0.1, 0.75).1;
+        let two = landing_level_with_spin(0.1, 1.5).1;
+        let three = landing_level_with_spin(0.1, 2.25).1;
+        assert!(one < two && two < three);
+        assert_eq!(landing_level_with_spin(0.1, 2.25).1, 4100);
+        assert_eq!(landing_level_with_spin(0.1, 99.0).1, 6500);
+        // Non-finite input never corrupts the tier.
+        assert_eq!(landing_level_with_spin(0.1, f64::NAN).0, "soft");
     }
 }

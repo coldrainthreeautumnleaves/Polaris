@@ -27,6 +27,8 @@ html.pet-document body {
 }
 
 .pet-sprite {
+  position: relative;
+  z-index: 1;
   width: 94%;
   height: 94%;
   display: flex;
@@ -53,6 +55,11 @@ html.pet-document body {
   overflow: visible;
   filter: drop-shadow(0 0.45rem 0.55rem rgba(38, 52, 95, 0.24));
   pointer-events: none;
+}
+
+/* 小极星也统一一点柔光与通透度，让两个形象的正常观感一致。 */
+.pet-shell[data-skin="star"] .pet-art {
+  filter: saturate(1.08) contrast(1.02) brightness(1.03) drop-shadow(0 0.4rem 0.55rem rgba(38, 52, 95, 0.22)) drop-shadow(0 0 0.32rem rgba(255, 230, 160, 0.4));
 }
 
 .pet-body-group,
@@ -183,6 +190,36 @@ html.pet-document body {
   100% { opacity: 0; transform: rotate(360deg); }
 }
 
+@keyframes pet-orbit-spin-loop {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+@keyframes pet-beauty-aura {
+  0% { opacity: 0.66; transform: translateX(-50%) scale(0.96); }
+  100% { opacity: 1; transform: translateX(-50%) scale(1.04); }
+}
+
+@keyframes pet-beauty-twinkle {
+  0%, 100% { opacity: 0.1; transform: scale(0.7) rotate(0deg); }
+  50% { opacity: 0.78; transform: scale(1.04) rotate(14deg); }
+}
+
+@keyframes pet-spin-halo {
+  0%, 100% { opacity: 0.35; transform: translate(-50%, -50%) scale(0.92); }
+  50% { opacity: 0.95; transform: translate(-50%, -50%) scale(1.08); }
+}
+
+@keyframes pet-spin-emote {
+  from { transform: rotate(-7deg) translateY(5%); }
+  to { transform: rotate(8deg) translateY(-5%); }
+}
+
+@keyframes pet-spin-tilt {
+  from { transform: rotate(calc(-6deg * var(--spin-strength, 0.3))); }
+  to { transform: rotate(calc(6deg * var(--spin-strength, 0.3))); }
+}
+
 @keyframes pet-fall-emote {
   0% { opacity: 0; transform: translateY(12%) scale(0.4) rotate(-13deg); }
   22% { opacity: 1; transform: translateY(0) scale(1.12) rotate(-6deg); }
@@ -251,6 +288,8 @@ html.pet-document body {
   width: 100%;
   height: 100%;
   overflow: visible;
+  /* Polaris 自制的观感美化：常驻于所有状态；更通透的配色 + 细白轮廓高光 + 淡蓝柔光，不改动 rig 分件与造型。 */
+  filter: saturate(1.14) contrast(1.035) brightness(1.04) drop-shadow(0 0 0.18rem rgba(255, 255, 255, 0.55)) drop-shadow(0 0 0.55rem rgba(156, 199, 255, 0.42));
 }
 
 .pet-whale-shadow {
@@ -281,6 +320,11 @@ html.pet-document body {
 
 .pet-shell[data-mood="dragging"] .pet-rig-outer {
   animation: pet-drag 0.55s ease-in-out infinite alternate;
+}
+
+.pet-shell[data-mood="dragging"][data-spin="true"] .pet-rig-outer {
+  animation: pet-spin-tilt 0.55s ease-in-out infinite alternate;
+  transform-origin: 50% 70%;
 }
 
 .pet-shell[data-mood="landed"] .pet-rig-outer {
@@ -450,7 +494,8 @@ html.pet-document body {
   aspect-ratio: 1;
   margin-left: -31%;
   margin-top: -31%;
-  animation: pet-fall-orbit-spin 3.2s linear both;
+  opacity: 0.95;
+  animation: pet-orbit-spin-loop var(--dizzy-speed, 2.4s) linear infinite;
 }
 
 .pet-fall-orbit-star {
@@ -467,7 +512,8 @@ html.pet-document body {
 .pet-fall-orbit-star-3 { left: 72%; top: 78%; }
 .pet-fall-orbit-star-4 { left: 19%; top: 78%; }
 .pet-fall-orbit-star-5 { left: 12%; top: 26%; }
-
+.pet-fall-orbit-star-6 { left: 7%; top: 56%; }
+.pet-fall-orbit-star-7 { left: 28%; top: 92%; }
 /* Polaris 自制的摔疼表情贴纸（不是 rig 自带的表情）。 */
 .pet-fall-emote {
   position: absolute;
@@ -489,6 +535,114 @@ html.pet-document body {
 
 .pet-fall-fx-hard .pet-fall-emote { animation-duration: 1.9s; }
 .pet-fall-fx-extreme .pet-fall-emote { animation-duration: 2.4s; }
+
+/* Polaris 自制的转圈动作特效：被拖在手里转圈时的淡光环、3–5 颗旋转星和表情贴纸。 */
+.pet-spin-fx {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.pet-spin-halo {
+  position: absolute;
+  left: 50%;
+  top: 48%;
+  width: 88%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(166, 205, 255, 0) 38%, rgba(150, 205, 255, 0.2) 59%, rgba(255, 186, 228, 0.18) 71%, rgba(255, 240, 180, 0.1) 79%, transparent 84%);
+  filter: blur(1px);
+  transform: translate(-50%, -50%);
+  animation: pet-spin-halo var(--spin-speed, 1.2s) ease-in-out infinite alternate;
+}
+
+.pet-spin-orbit {
+  position: absolute;
+  left: 50%;
+  top: 47%;
+  width: 72%;
+  aspect-ratio: 1;
+  margin-left: -36%;
+  margin-top: -36%;
+  animation: pet-orbit-spin-loop var(--spin-speed, 1.2s) linear infinite;
+}
+
+.pet-spin-fx-reverse .pet-spin-orbit {
+  animation-direction: reverse;
+}
+
+.pet-spin-star {
+  position: absolute;
+  width: 9%;
+  aspect-ratio: 1;
+  background: linear-gradient(140deg, #fffce0 0%, #ffe27a 55%, #ffc6de 100%);
+  clip-path: polygon(50% 0%, 61% 35%, 98% 35%, 68% 57%, 79% 91%, 50% 70%, 21% 91%, 32% 57%, 2% 35%, 39% 35%);
+  filter: drop-shadow(0 0 3px rgba(255, 226, 130, 0.9));
+}
+
+.pet-spin-star-1 { left: 46%; top: 0%; }
+.pet-spin-star-2 { left: 82%; top: 18%; }
+.pet-spin-star-3 { left: 89%; top: 54%; }
+.pet-spin-star-4 { left: 70%; top: 85%; }
+.pet-spin-star-5 { left: 38%; top: 92%; }
+.pet-spin-star-6 { left: 9%; top: 76%; }
+.pet-spin-star-7 { left: 1%; top: 42%; }
+.pet-spin-star-8 { left: 16%; top: 15%; }
+
+.pet-spin-emote {
+  position: absolute;
+  right: 0;
+  top: 24%;
+  padding: 0.1em 0.32em;
+  border: 1px solid rgba(86, 107, 168, 0.2);
+  border-radius: 0.6em;
+  background: rgba(255, 255, 255, 0.94);
+  box-shadow: 0 0.2rem 0.5rem rgba(43, 59, 110, 0.18);
+  color: #4a5b8a;
+  font-size: clamp(10px, 7.2vmin, 22px);
+  font-weight: 800;
+  line-height: 1.15;
+  white-space: nowrap;
+  animation: pet-spin-emote 0.6s ease-in-out infinite alternate;
+}
+
+/* Polaris 自制的观感美化层：柔和光环 + 3 颗小星屑，两个形象的正常状态都常驻；不改上游文件。 */
+.pet-beauty {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.pet-beauty-aura {
+  position: absolute;
+  left: 50%;
+  bottom: 2%;
+  width: 88%;
+  aspect-ratio: 1.12;
+  border-radius: 50%;
+  background: radial-gradient(ellipse at 50% 54%, rgba(150, 200, 255, 0.3) 0%, rgba(188, 170, 255, 0.18) 36%, rgba(255, 184, 224, 0.1) 56%, rgba(255, 184, 224, 0) 72%);
+  filter: blur(5px);
+  transform: translateX(-50%);
+  animation: pet-beauty-aura 5.6s ease-in-out infinite alternate;
+}
+
+.pet-beauty-spark {
+  position: absolute;
+  aspect-ratio: 1;
+  background: linear-gradient(140deg, #fffce2 0%, #ffe27a 58%, #ffc4df 100%);
+  clip-path: polygon(50% 0%, 61% 35%, 98% 35%, 68% 57%, 79% 91%, 50% 70%, 21% 91%, 32% 57%, 2% 35%, 39% 35%);
+  filter: drop-shadow(0 0 4px rgba(255, 232, 150, 0.75));
+  opacity: 0.12;
+  animation: pet-beauty-twinkle 4.4s ease-in-out infinite;
+}
+
+.pet-beauty-spark-1 { left: 14%; top: 25%; width: 4.8%; animation-delay: -0.3s; }
+.pet-beauty-spark-2 { right: 11%; top: 20%; width: 4%; animation-delay: -1.7s; animation-duration: 3.8s; }
+.pet-beauty-spark-3 { left: 9%; top: 53%; width: 3.2%; animation-delay: -2.6s; animation-duration: 4.9s; }
 
 .pet-shell[data-mood="poked"] .pet-art-dafeiyu {
   animation: pet-poke 0.56s cubic-bezier(0.2, 1.2, 0.4, 1);

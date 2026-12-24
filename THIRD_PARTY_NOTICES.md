@@ -48,6 +48,18 @@ preserved). The creator credits above and the upstream notice are kept; the
 character and artwork remain with their respective creators. If a rights
 holder objects or asks for removal, remove or replace the assets promptly.
 
+**Polaris additions / 标明改动：** Polaris does not edit the upstream rig's
+geometry, layers, textures or model files. The following are Polaris's own
+presentation and reaction layers stacked around the unmodified rig: the
+Coopanion adapter (`src/DafeiyuWhaleRig.tsx`), the CSS-only beauty layer
+(soft halo, twinkling stardust, colour-grade/rim-light filter on the rendered
+SVG), and the hand-written reaction overlays in `src/PetApp.tsx` / `src/pet.css`
+(landing rings, dust, sweat, pain stars, tears, dizzy orbits, spin orbit,
+speed arcs, emote stickers and speech bubbles). These additions are described
+here so the changes are identified; the fan character and upstream artwork
+remain under the creators' credits and the image license stated above
+(attribution, indicate changes, non-commercial, share-alike).
+
 ## Studied or evaluated, not bundled
 
 - `vlln/whale-girl` (MIT) — evaluated and integrated briefly, then replaced;

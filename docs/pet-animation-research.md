@@ -104,3 +104,13 @@ README/验收文档不能把动画素材写成 MIT。
 - 借用 Coopanion rig 的表情/动作做基础反应（惊讶；shiver+sad；sit+cry；dizzy），再叠加 Polaris 自己写的 FallFx：冲击圈、尘土、汗滴、黄星、蓝泪、红痛标、绕头眩晕星，以及自制表情贴纸（＞﹏＜ / T﹏T / ＠_＠）、摔疼气泡；CSS 变量 --fall-impact 控制挤压幅度，并随等级延长落地摇晃。
 - 恢复期暂停走动，结束后回 idle；真机四档抬窗验证与 UI pet-fall-tiers 全通过，Rust 5 passed。
 
+### 转圈疼晕联动 + 动作台词 + 减量美化（0.2.9 WIP）
+
+- 拖动实现改为 Rust 后台线程：`pet_drag_start` 记录窗口外框与真实光标起点，线程每 8ms 用 `GetAsyncKeyState` 检查左键、`GetCursorPos` 读光标、`SetWindowPos` 按光标位移移动窗口（不同步等 Tauri 主循环，保持 WebView 与拖动线程都能工作）；`pet_drag_state` 返回 `{active,done,revolutions,signedDegrees,direction}`。
+- 圈数由光标**移动方向**的累计转角计算（窗口跟随光标，所以相对窗口的位移恒定）：每步位移 ≥2.5px 才更新 heading，单次 heading 变化 >2.6rad 视为折返抖动不计；累计角度 /360° 即圈数，顺/逆时针以符号区分，来回摆动不会误计圈数。
+- 拖动反馈：≥0.12 圈显示 Polaris 自制旋转星环（3 颗，≥1.4 圈 5 颗）/淡光环/轻摆；≥0.60 圈 rig 进入 dizzy；≥0.70 圈显示 ＠_＠ 贴纸；气泡按 0.18/0.70/1.40/2.25 圈切换「转…转圈圈啦～」→「晕了晕了…别转啦～」→「天旋地转…救命～」→「再转就要吐了…＠_＠」；开始拖动「哇啊——放我下来～」、下落「啊啊啊——！」。速度弧与更大星数已按用户“特效太多”反馈去掉。
+- 落地合并规则 `landing_level_with_spin(ratio, spins)`：先按高度得 soft/medium/hard/extreme，spins≥0.25 提升到至少 medium；spins≥0.35 且原等级 hard 及以上 → extreme；spins≥0.75 → extreme；extreme 恢复 3400ms + `(spins/0.75 - 1) × 350ms`（最高 6500ms），spins 非有限值按 0、最多计 8 圈。`PetLanding` 增加 `spinRevolutions`。
+- 落地反馈（减量版）：常规仅 1 个冲击圈；medium 3 尘土+1 汗滴+贴纸；hard 再加 3 星+2 泪+1 红痛标+贴纸；extreme 眩晕星环 3 / 5 / 7 颗（按 0/1.4/2.25 圈），旋转周期 2.4s 随圈数降到最低 1.2s；圈数 ≥1.4 使用「天旋地转…救命～」、≥2.25 使用「再转就要吐了…＠_＠」；圈数 ≥1.4 时落地贴纸改「＠﹏＠」；恢复时长随圈数增加。
+- 状态动作 + 台词：走路「出去溜达一下～」、思考/等待「让我想想…」、聆听「我在听哦～」、说话「嗯嗯…」、完成「好耶！搞定啦～」、出错「呜…出错了…」；点击/拖动/转圈/下落/落地疼痛原有气泡保留。新增 i18n key ui_495–ui_506（zh-CN 共 500 条）。
+- **正常观感统一美化（两个形象、所有状态常驻）**：Polaris 自制的 `.pet-beauty` 在两个形象背后常驻——淡雅柔光光环 `.pet-beauty-aura` + 仅 3 颗 `.pet-beauty-spark` 小星屑；大肥鱼 `.pet-whale-svg` 常驻 `saturate(1.14) contrast(1.035) brightness(1.04)` + 细白轮廓高光 + 淡蓝柔光；小极星 `.pet-art` 常驻 `saturate(1.08)` 等通透配色 + 暖色轮廓光。不改动上游 rig 的分件、贴图、模型；上游署名/许可与“标明改动”见 `THIRD_PARTY_NOTICES.md`。
+- 验证：UI `pet-fall-tiers` 精确数量与新增 `pet-spin-beautify` 全过；真机 WebView2 用 SendInput 真实按住并绕 1.5 圈：窗口沿圆轨迹移动（930,795 → 866,709 等），拖动中 spinTier=2、rig=dizzy、气泡「晕了晕了…别转啦～」、SpinFx 1 个/3 颗星/「＠_＠」；松手落地 extreme/dizzy、5 颗眩晕星、3 尘/3 星/2 泪、「＠﹏＠」、「天旋地转…救命～」，screenY 回到地面 795。另真机四组带圈数落地（低摔+0.3 圈→medium/hurt 3 尘约1.61s；低摔+1.5→extreme 5 星约3.73s；低摔+2.4→extreme 7 星约4.17s；硬摔+0.4→extreme 3 星约3.39s）全部通过。`cargo test pet` 6 passed；`pnpm typecheck`、`pnpm i18n:check`、`pnpm ui:check` 全过。

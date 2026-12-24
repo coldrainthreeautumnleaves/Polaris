@@ -272,13 +272,24 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
           return null;
         }
         if (cmd === "pet_start_fall") {
+          window.__lastFallArgs = args ?? {};
           return true;
         }
         if (cmd === "pet_cancel_fall") {
           return null;
         }
-        if (cmd === "pet_pointer_down") {
-          return false;
+        if (cmd === "pet_drag_start") {
+          window.__petDragStartedAt = performance.now();
+          return null;
+        }
+        if (cmd === "pet_drag_state") {
+          const elapsed = performance.now() - Number(window.__petDragStartedAt ?? 0);
+          if (!Number.isFinite(elapsed) || elapsed < 0) return { active: false, done: false, revolutions: 0, signedDegrees: 0, direction: 0 };
+          if (elapsed < 950) {
+            const revolutions = Math.min(1.499, elapsed / 600);
+            return { active: true, done: false, revolutions, signedDegrees: revolutions * 360, direction: 1 };
+          }
+          return { active: false, done: true, revolutions: 1.5, signedDegrees: 540, direction: 1 };
         }
         if (cmd === "pet_walk_step") {
           window.__petWalks = Number(window.__petWalks ?? 0) + 1;
@@ -1913,18 +1924,97 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
       return {
         impact: shell?.dataset.impact, mood: shell?.dataset.mood, rig: rig?.dataset.rig,
         bubble: document.querySelector(".pet-bubble")?.textContent?.trim(),
+        ring: document.querySelectorAll(".pet-fall-ring").length,
         dust: document.querySelectorAll(".pet-fall-dust").length,
+        sweat: document.querySelectorAll(".pet-fall-sweat").length,
         stars: document.querySelectorAll(".pet-fall-star").length,
+        tears: document.querySelectorAll(".pet-fall-tear").length,
         orbit: document.querySelectorAll(".pet-fall-orbit-star").length,
         emote: document.querySelectorAll(".pet-fall-emote").length,
       };
     });
-    const fxOk = tier.level === "soft" ? state.dust === 0 && state.stars === 0 && state.orbit === 0 && state.emote === 0 : state.dust > 0 && state.emote === 1 && (tier.level !== "hard" && tier.level !== "extreme" || state.stars > 0) && (tier.level !== "extreme" || state.orbit > 0);
+    // Kept deliberately sparse: one ring; medium adds 3 dust + 1 sweat; hard adds 3 stars + 2 tears + 1 ache; extreme adds a 3-star orbit.
+    const expectedFx = tier.level === "soft" ? { ring: 1, dust: 0, sweat: 0, stars: 0, tears: 0, orbit: 0, emote: 0 }
+      : tier.level === "medium" ? { ring: 1, dust: 3, sweat: 1, stars: 0, tears: 0, orbit: 0, emote: 1 }
+        : tier.level === "hard" ? { ring: 1, dust: 3, sweat: 1, stars: 3, tears: 2, orbit: 0, emote: 1 }
+          : { ring: 1, dust: 3, sweat: 1, stars: 3, tears: 2, orbit: 3, emote: 1 };
+    const fxOk = Object.entries(expectedFx).every(([key, value]) => state[key] === value);
     results.push({ level: tier.level, impactOk: state.impact === tier.level, rigOk: state.rig === tier.rig, bubbleOk: state.bubble === tier.text, fxOk });
     await page.screenshot({ path: path.join(outDir, `ui-33-pet-fall-${tier.level}.png`), omitBackground: true });
     await page.waitForTimeout(60);
   }
   console.log("pet-fall-tiers:", JSON.stringify(results), "allOk:", results.every((r) => r.impactOk && r.rigOk && r.bubbleOk && r.fxOk), "errors:", errors);
+  await browser.close();
+}
+
+{
+  // Swinging the held pet in circles: live spin speech/FX, passed to pet_start_fall,
+  // stronger dizzy landing, plus beautification layer and speech on ordinary states.
+  const { browser, page, errors } = await open(makeMocks({ petSkin: "dafeiyu" }), { width: 280, height: 280 }, "/pet.html");
+  await page.waitForTimeout(350);
+  const beauty = await page.evaluate(() => ({
+    aura: document.querySelectorAll(".pet-beauty-aura").length,
+    sparks: document.querySelectorAll(".pet-beauty-spark").length,
+    filter: getComputedStyle(document.querySelector(".pet-whale-svg")).filter,
+  }));
+  await page.screenshot({ path: path.join(outDir, "ui-34-pet-beauty.png"), omitBackground: true });
+  const readSpeech = async (state) => {
+    await page.evaluate((value) => window.__tauriMockEmit("pet-dialogue-changed", value), state);
+    await page.waitForTimeout(160);
+    return page.evaluate(() => ({
+      rig: document.querySelector(".pet-rig")?.dataset.rig,
+      bubble: document.querySelector(".pet-bubble")?.textContent?.trim(),
+    }));
+  };
+  const speech = {
+    thinking: await readSpeech("thinking"),
+    talking: await readSpeech("talking"),
+    done: await readSpeech("done"),
+    error: await readSpeech("error"),
+  };
+  await page.evaluate(() => window.__tauriMockEmit("pet-dialogue-changed", "idle"));
+  await page.waitForTimeout(120);
+  await page.evaluate(() => { window.__petDragStartedAt = undefined; window.__lastFallArgs = null; });
+  await page.mouse.move(140, 150);
+  await page.mouse.down();
+  await page.mouse.move(150, 150, { steps: 2 });
+  await page.waitForFunction(() => document.querySelector(".pet-shell")?.dataset.spinTier === "2", null, { timeout: 4000 }).catch(() => {});
+  const midSpin = await page.evaluate(() => {
+    const shell = document.querySelector(".pet-shell");
+    return {
+      spinTier: shell?.dataset.spinTier, rig: document.querySelector(".pet-rig")?.dataset.rig,
+      bubble: document.querySelector(".pet-bubble")?.textContent?.trim(),
+      fx: document.querySelectorAll(".pet-spin-fx").length,
+      stars: document.querySelectorAll(".pet-spin-star").length,
+      emote: document.querySelector(".pet-spin-emote")?.textContent ?? null,
+    };
+  });
+  await page.screenshot({ path: path.join(outDir, "ui-35-pet-drag-spin.png"), omitBackground: true });
+  await page.waitForFunction(() => window.__lastFallArgs && Number.isFinite(window.__lastFallArgs.spinRevolutions), null, { timeout: 5000 }).catch(() => {});
+  const fallArgs = await page.evaluate(() => window.__lastFallArgs);
+  await page.mouse.up();
+  await page.evaluate(() => window.__tauriMockEmit("pet-landed", { height: 34, ratio: 0.125, speed: 600, level: "extreme", settleMs: 3730, spinRevolutions: 1.5 }));
+  await page.waitForTimeout(200);
+  const landed = await page.evaluate(() => ({
+    impact: document.querySelector(".pet-shell")?.dataset.impact,
+    rig: document.querySelector(".pet-rig")?.dataset.rig,
+    bubble: document.querySelector(".pet-bubble")?.textContent?.trim(),
+    orbit: document.querySelectorAll(".pet-fall-orbit-star").length,
+    emote: document.querySelector(".pet-fall-emote")?.textContent ?? null,
+    dust: document.querySelectorAll(".pet-fall-dust").length,
+    stars: document.querySelectorAll(".pet-fall-star").length,
+    tears: document.querySelectorAll(".pet-fall-tear").length,
+  }));
+  await page.screenshot({ path: path.join(outDir, "ui-36-pet-spin-landed.png"), omitBackground: true });
+  const speechOk = speech.thinking.rig === "look" && speech.thinking.bubble === "让我想想…"
+    && speech.talking.rig === "talk" && speech.talking.bubble === "嗯嗯…"
+    && speech.done.rig === "cheer" && speech.done.bubble === "好耶！搞定啦～"
+    && speech.error.rig === "error" && speech.error.bubble === "呜…出错了…";
+  const spinOk = midSpin.spinTier === "2" && midSpin.fx === 1 && midSpin.stars === 3 && Boolean(midSpin.bubble)
+    && Number(fallArgs?.spinRevolutions) > 1.4
+    && landed.impact === "extreme" && landed.rig === "dizzy" && landed.bubble === "天旋地转…救命～"
+    && landed.orbit === 5 && landed.emote === "＠﹏＠" && landed.dust === 3 && landed.stars === 3 && landed.tears === 2;
+  console.log("pet-spin-beautify:", JSON.stringify({ beauty: { aura: beauty.aura, sparks: beauty.sparks }, speech, midSpin, fallArgs, landed }), "speechOk:", speechOk, "spinOk:", spinOk, "beautyOk:", beauty.aura === 1 && beauty.sparks === 3 && beauty.filter !== "none", "errors:", errors);
   await browser.close();
 }
 

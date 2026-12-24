@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from "react";
 import type { CSSProperties, PointerEvent as ReactPointerEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { getCurrentWindow } from "@tauri-apps/api/window";
 import { t } from "./i18n";
 import { DafeiyuWhaleRig, type WhaleRigMode } from "./DafeiyuWhaleRig";
 import "./pet.css";
@@ -16,9 +15,43 @@ type PetAction = "idle" | "walk" | "pause";
 type PetClipId = "wave" | "cheer";
 type PetMood = "idle" | "poked" | "dragging" | "falling" | "landed";
 type FallLevel = "soft" | "medium" | "hard" | "extreme";
-type FallImpact = { height: number; ratio: number; speed: number; level: FallLevel; settleMs: number };
+type FallImpact = { height: number; ratio: number; speed: number; level: FallLevel; settleMs: number; spinRevolutions?: number };
 const FALL_RIG: Record<FallLevel, WhaleRigMode> = { soft: "bump", medium: "hurt", hard: "cry", extreme: "dizzy" };
 const FALL_BUBBLE: Record<FallLevel, string> = { soft: "ui_491", medium: "ui_492", hard: "ui_493", extreme: "ui_494" };
+type DragState = { active: boolean; done: boolean; revolutions: number; signedDegrees: number; direction: number };
+type DragSpin = { revolutions: number; signedDegrees: number; direction: -1 | 0 | 1 };
+const ZERO_SPIN: DragSpin = { revolutions: 0, signedDegrees: 0, direction: 0 };
+// 0 = held normally; 1..4 = increasingly many circles while held.
+const SPIN_LINES = ["ui_495", "ui_496", "ui_497", "ui_498", "ui_499"] as const;
+const SPEECH_BY_RIG: Partial<Record<WhaleRigMode, string>> = {
+    walk: "ui_501",
+    look: "ui_502",
+    wave: "ui_503",
+    talk: "ui_504",
+    cheer: "ui_505",
+    error: "ui_506",
+};
+function spinTier(revolutions: number): 0 | 1 | 2 | 3 | 4 {
+    if (revolutions >= 2.25)
+        return 4;
+    if (revolutions >= 1.4)
+        return 3;
+    if (revolutions >= 0.7)
+        return 2;
+    if (revolutions >= 0.18)
+        return 1;
+    return 0;
+}
+function fallBubbleKey(impact: FallImpact): string {
+    if (impact.level === "extreme") {
+        const spins = impact.spinRevolutions ?? 0;
+        if (spins >= 2.25)
+            return "ui_499";
+        if (spins >= 1.4)
+            return "ui_498";
+    }
+    return FALL_BUBBLE[impact.level];
+}
 const FALL_FALLBACK: Record<FallLevel, FallImpact> = {
     soft: { height: 0, ratio: 0, speed: 0, level: "soft", settleMs: 500 },
     medium: { height: 0, ratio: 0.5, speed: 0, level: "medium", settleMs: 1600 },
@@ -83,39 +116,71 @@ function normalizeFallImpact(value: unknown): FallImpact {
         ...raw,
         level,
         settleMs: typeof raw.settleMs === "number" && raw.settleMs >= 300 ? raw.settleMs : FALL_FALLBACK[level].settleMs,
+        spinRevolutions: typeof raw.spinRevolutions === "number" && Number.isFinite(raw.spinRevolutions) ? Math.max(0, Math.abs(raw.spinRevolutions)) : 0,
     };
 }
 
-/** Polaris's own landing FX: rings, dust, sweat, pain stars, tears and a dizzy orbit. */
+/** Polaris's own landing FX, kept sparse: one ring, fewer dust/sweat/stars/tears, and a small dizzy orbit. */
 function FallFx({ impact }: { impact: FallImpact }) {
     const level = impact.level;
     const hard = level === "hard" || level === "extreme";
+    const spins = impact.spinRevolutions ?? 0;
+    const orbitCount = level === "extreme" ? (spins >= 2.25 ? 7 : spins >= 1.4 ? 5 : 3) : 0;
+    const orbitPositions = orbitCount >= 7 ? [1, 2, 3, 4, 5, 6, 7] : orbitCount >= 5 ? [1, 2, 3, 4, 5] : [1, 3, 5];
+    const orbitSpeed = Math.max(1.2, 2.4 - spins * 0.4);
+    const emote = level === "medium" ? "＞﹏＜" : level === "hard" ? "T﹏T" : spins >= 1.4 ? "＠﹏＠" : "＠_＠";
     return (
-        <div className={`pet-fall-fx pet-fall-fx-${level}`} aria-hidden="true">
+        <div className={`pet-fall-fx pet-fall-fx-${level}`} aria-hidden="true" style={{ "--dizzy-speed": `${orbitSpeed}s` } as CSSProperties}>
             <i className="pet-fall-ring pet-fall-ring-1"/>
-            <i className="pet-fall-ring pet-fall-ring-2"/>
             {level !== "soft" && (
                 <>
-                    {[1, 2, 3, 4, 5, 6].map((n) => <i key={`dust-${n}`} className={`pet-fall-dust pet-fall-dust-${n}`}/>)}
-                    {[1, 2, 3].map((n) => <i key={`sweat-${n}`} className={`pet-fall-sweat pet-fall-sweat-${n}`}/>)}
+                    {[1, 2, 3].map((n) => <i key={`dust-${n}`} className={`pet-fall-dust pet-fall-dust-${n}`}/>)}
+                    <i className="pet-fall-sweat pet-fall-sweat-1"/>
                 </>
             )}
             {hard && (
                 <>
-                    {[1, 2, 3, 4, 5].map((n) => <i key={`star-${n}`} className={`pet-fall-star pet-fall-star-${n}`}/>)}
-                    {[1, 2, 3, 4].map((n) => <i key={`tear-${n}`} className={`pet-fall-tear pet-fall-tear-${n}`}/>)}
+                    {[1, 2, 3].map((n) => <i key={`star-${n}`} className={`pet-fall-star pet-fall-star-${n}`}/>)}
+                    {[1, 2].map((n) => <i key={`tear-${n}`} className={`pet-fall-tear pet-fall-tear-${n}`}/>)}
                     <i className="pet-fall-ache pet-fall-ache-1"/>
-                    <i className="pet-fall-ache pet-fall-ache-2"/>
                 </>
             )}
             {level === "extreme" && (
                 <span className="pet-fall-orbit">
-                    {[1, 2, 3, 4, 5].map((n) => <i key={`orbit-${n}`} className={`pet-fall-orbit-star pet-fall-orbit-star-${n}`}/>)}
+                    {orbitPositions.map((n) => <i key={`orbit-${n}`} className={`pet-fall-orbit-star pet-fall-orbit-star-${n}`}/>)}
                 </span>
             )}
             {level !== "soft" && (
-                <span className="pet-fall-emote">{level === "medium" ? "＞﹏＜" : level === "hard" ? "T﹏T" : "＠_＠"}</span>
+                <span className="pet-fall-emote">{emote}</span>
             )}
+        </div>
+    );
+}
+
+/** Polaris's own spin FX while the pet is swung in circles during a drag. */
+function SpinFx({ spin }: { spin: DragSpin }) {
+    const revs = spin.revolutions;
+    const spinPositions = revs >= 1.4 ? [1, 2, 3, 4, 5] : [1, 3, 5];
+    const speed = Math.max(0.8, 1.6 - Math.min(0.7, revs * 0.25));
+    const tilt = Math.min(14, revs * 6) * (spin.direction < 0 ? -1 : 1);
+    const emote = revs >= 0.7 ? "＠_＠" : "◕﹏◕";
+    return (
+        <div className={`pet-spin-fx${spin.direction < 0 ? " pet-spin-fx-reverse" : ""}`} aria-hidden="true" style={{ "--spin-speed": `${speed}s`, "--spin-tilt": `${tilt}deg` } as CSSProperties}>
+            <span className="pet-spin-halo"/>
+            <span className="pet-spin-orbit">
+                {spinPositions.map((n) => <i key={`spin-star-${n}`} className={`pet-spin-star pet-spin-star-${n}`}/>)}
+            </span>
+            {revs >= 0.7 ? <span className="pet-spin-emote">{emote}</span> : null}
+        </div>
+    );
+}
+
+/** Polaris's own quiet beauty layer for both skins: a soft halo + just three tiny stardust glints. */
+function PetBeautyFx() {
+    return (
+        <div className="pet-beauty" aria-hidden="true">
+            <span className="pet-beauty-aura"/>
+            {[1, 2, 3].map((n) => <i key={`beauty-spark-${n}`} className={`pet-beauty-spark pet-beauty-spark-${n}`}/>)}
         </div>
     );
 }
@@ -136,11 +201,14 @@ export default function PetApp() {
     const [dialogueMode, setDialogueMode] = useState<DialogueState>("idle");
     const [reactionClip, setReactionClip] = useState<PetClipId | null>(null);
     const [fallImpact, setFallImpact] = useState<FallImpact | null>(null);
+    const [dragSpin, setDragSpin] = useState<DragSpin>(ZERO_SPIN);
     const directionRef = useRef<number>(Math.random() < 0.5 ? -1 : 1);
     const pointer = useRef<PointerStart | null>(null);
     const draggingRef = useRef(false);
     const fallingRef = useRef(false);
     const recoveringRef = useRef(false);
+    const dragSpinRef = useRef<DragSpin>(ZERO_SPIN);
+    const spokenModeRef = useRef<WhaleRigMode | null>(null);
     const pokeCount = useRef(0);
     const bubbleTimer = useRef<number | null>(null);
     const moodTimer = useRef<number | null>(null);
@@ -156,6 +224,7 @@ export default function PetApp() {
     skinRef.current = skin;
 
     useEffect(() => {
+        alive.current = true;
         document.documentElement.classList.add("pet-document");
         document.body.classList.add("pet-document");
         const hideMenu = (event: MouseEvent) => event.preventDefault();
@@ -197,14 +266,14 @@ export default function PetApp() {
                     recoveringRef.current = true;
                     setFallImpact(impact);
                     setMood("landed");
-                    setBubble(t(FALL_BUBBLE[impact.level]));
+                    setBubble(t(fallBubbleKey(impact)));
                     if (bubbleTimer.current !== null)
                         window.clearTimeout(bubbleTimer.current);
                     bubbleTimer.current = window.setTimeout(() => {
                         bubbleTimer.current = null;
                         if (alive.current)
                             setBubble(null);
-                    }, Math.min(3600, impact.settleMs + 500));
+                    }, Math.min(5600, impact.settleMs + 500));
                     moodTimer.current = window.setTimeout(() => {
                         moodTimer.current = null;
                         if (!alive.current)
@@ -461,14 +530,14 @@ export default function PetApp() {
         };
     }, [moveFrequency]);
 
-    const showBubble = (text: string) => {
+    const showBubble = (text: string, duration = 2800) => {
         setBubble(text);
         if (bubbleTimer.current !== null)
             window.clearTimeout(bubbleTimer.current);
         bubbleTimer.current = window.setTimeout(() => {
             if (alive.current)
                 setBubble(null);
-        }, 2800);
+        }, duration);
     };
 
     const triggerReaction = (kind: PetClipId) => {
@@ -506,10 +575,12 @@ export default function PetApp() {
         }, 560);
     };
 
-    const finishDrag = () => {
+    const finishDrag = (spinRevolutions: number) => {
         draggingRef.current = false;
         recoveringRef.current = false;
         setFallImpact(null);
+        setDragSpin(ZERO_SPIN);
+        dragSpinRef.current = ZERO_SPIN;
         if (moodTimer.current !== null) {
             window.clearTimeout(moodTimer.current);
             moodTimer.current = null;
@@ -520,7 +591,8 @@ export default function PetApp() {
         setMood("falling");
         setAction("idle");
         setWalkFacing("front");
-        void invoke<boolean>("pet_start_fall").then((landed) => {
+        showBubble(t("ui_500"), 1500);
+        void invoke<boolean>("pet_start_fall", { spinRevolutions }).then((landed) => {
             if (!alive.current)
                 return;
             if (!landed && fallingRef.current) {
@@ -571,21 +643,52 @@ export default function PetApp() {
             window.clearTimeout(bubbleTimer.current);
             bubbleTimer.current = null;
         }
-        setBubble(null);
+        setDragSpin(ZERO_SPIN);
+        dragSpinRef.current = ZERO_SPIN;
+        showBubble(t(SPIN_LINES[0]), 8000);
         void (async () => {
             let released = false;
             try {
-                // Native window dragging is smooth. On Windows its invoke resolves as
-                // soon as the move loop is posted, not when the mouse is released, so
-                // poll the physical left button through a fast Win32 command.
-                await getCurrentWindow().startDragging();
-                while (alive.current && !released) {
-                    const down = await invoke<boolean>("pet_pointer_down");
-                    if (!down) {
+                // A Rust worker follows the real pointer with direct Win32 calls, so the
+                // drag stays smooth while live spin progress and release are polled here.
+                await invoke("pet_drag_start");
+                let lastUiAt = 0;
+                let lastTier: 0 | 1 | 2 | 3 | 4 = 0;
+                while (alive.current && draggingRef.current && !released) {
+                    const state = await invoke<DragState>("pet_drag_state");
+                    if (!state || typeof state !== "object")
+                        break;
+                    if (state.done) {
                         released = true;
+                        dragSpinRef.current = {
+                            revolutions: Math.max(0, state.revolutions),
+                            signedDegrees: state.signedDegrees,
+                            direction: state.direction > 0 ? 1 : state.direction < 0 ? -1 : 0,
+                        };
                         break;
                     }
-                    await new Promise((resolve) => window.setTimeout(resolve, 20));
+                    if (state.active) {
+                        const revolutions = Math.max(0, state.revolutions);
+                        const spin: DragSpin = {
+                            revolutions,
+                            signedDegrees: state.signedDegrees,
+                            direction: state.direction > 0 ? 1 : state.direction < 0 ? -1 : 0,
+                        };
+                        dragSpinRef.current = spin;
+                        const tier = spinTier(revolutions);
+                        let tierChanged = false;
+                        if (tier !== lastTier) {
+                            tierChanged = true;
+                            lastTier = tier;
+                            showBubble(t(SPIN_LINES[tier]), 8000);
+                        }
+                        const now = performance.now();
+                        if (now - lastUiAt >= 60 || tierChanged) {
+                            lastUiAt = now;
+                            setDragSpin(spin);
+                        }
+                    }
+                    await new Promise((resolve) => window.setTimeout(resolve, 24));
                 }
             }
             catch {
@@ -594,10 +697,12 @@ export default function PetApp() {
             if (!alive.current)
                 return;
             if (released) {
-                finishDrag();
+                finishDrag(dragSpinRef.current.revolutions);
             }
             else {
                 draggingRef.current = false;
+                setDragSpin(ZERO_SPIN);
+                dragSpinRef.current = ZERO_SPIN;
                 setMood("idle");
             }
         })();
@@ -630,10 +735,24 @@ export default function PetApp() {
     const dialogueClip = dialogueMode === "idle" ? null : DIALOGUE_SHEET[dialogueMode];
     const activeClip = reactionClip ?? dialogueClip ?? (action === "walk" ? "walk" : "idle");
     const fallRig: WhaleRigMode | null = mood === "landed" && fallImpact ? FALL_RIG[fallImpact.level] : null;
-    const rigMode: WhaleRigMode = mood === "dragging" || mood === "falling" ? "dragging" : reactionClip ?? (dialogueMode !== "idle" ? DIALOGUE_RIG[dialogueMode] : fallRig ?? (mood === "poked" ? "poked" : action === "walk" ? "walk" : "idle"));
+    const spinActive = mood === "dragging" && dragSpin.revolutions >= 0.12;
+    const spinDizzy = mood === "dragging" && dragSpin.revolutions >= 0.6;
+    const rigMode: WhaleRigMode = mood === "falling" ? "dragging" : mood === "dragging" ? (spinDizzy ? "dizzy" : "dragging") : reactionClip ?? (dialogueMode !== "idle" ? DIALOGUE_RIG[dialogueMode] : fallRig ?? (mood === "poked" ? "poked" : action === "walk" ? "walk" : "idle"));
     const fallStrength = fallImpact ? Math.min(1.6, Math.max(0.3, fallImpact.ratio)) : 0.3;
+    const spinStrength = Math.min(1, Math.max(0, dragSpin.revolutions / 2.25));
 
-    return (<main className="pet-shell" data-mood={mood} data-action={action} data-skin={skin} data-clip={activeClip} data-dialogue={dialogueMode} data-facing={walkFacing} data-impact={fallImpact?.level ?? "none"} style={{ "--fall-impact": fallStrength } as CSSProperties}>
+    // Every expressive state has its own short line (poke, dragging, spinning and landing
+    // bubbles are handled where those actions start so they are not overwritten here).
+    useEffect(() => {
+        if ((mood === "idle" || mood === "poked") && reactionClip === null) {
+            const key = SPEECH_BY_RIG[rigMode];
+            if (key && spokenModeRef.current !== rigMode)
+                showBubble(t(key), 2300);
+        }
+        spokenModeRef.current = rigMode;
+    }, [rigMode, mood, reactionClip]);
+
+    return (<main className="pet-shell" data-mood={mood} data-action={action} data-skin={skin} data-clip={activeClip} data-dialogue={dialogueMode} data-facing={walkFacing} data-impact={fallImpact?.level ?? "none"} data-spin={dragSpin.revolutions >= 0.12 ? "true" : "false"} data-spin-tier={spinTier(dragSpin.revolutions)} style={{ "--fall-impact": fallStrength, "--spin-strength": spinStrength, "--spin-angle": `${dragSpin.signedDegrees}deg` } as CSSProperties}>
       <div className={`pet-bubble${bubble ? " pet-bubble-show" : ""}`} role="status" aria-live="polite">
         {bubble}
       </div>
@@ -643,6 +762,8 @@ export default function PetApp() {
         </svg>
       </button>
       {fallImpact ? <FallFx impact={fallImpact}/> : null}
+      {mood === "dragging" && spinActive ? <SpinFx spin={dragSpin}/> : null}
+      <PetBeautyFx/>
       <div
         className="pet-sprite"
         role="button"
