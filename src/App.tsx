@@ -13,6 +13,7 @@ import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
 import "./App.css";
 import "./visual-refresh.css";
+import "./minimal.css";
 type SettingsTab = "provider" | "data" | "memory" | "knowledge" | "terminal" | "capabilities" | "appearance" | "reminders";
 type ThemeId = "navy" | "mist" | "clay" | "ink" | "violet";
 type ThemePreset = {
@@ -3470,12 +3471,15 @@ function DataSettingsPage({ overview, refreshOverview, }: {
             <h3>{t("ui_343")}</h3>
             <p className="muted">{t("ui_344")}</p>
           </div>
-          <button className="button button-ghost button-small" type="button" disabled={auditExportBusy} onClick={() => void exportAuditLog()}>
-            <HardDriveDownload size={13}/>
-            {auditExportBusy ? t("ui_298") : t("ui_345")}
-          </button>
-          <button className="button button-ghost button-small" type="button" onClick={() => void loadData()}>
-            <RefreshCw size={13}/>{t("ui_190")}</button>
+          <div className="header-actions">
+            <button className="button button-ghost button-small" type="button" disabled={auditExportBusy} onClick={() => void exportAuditLog()}>
+              <HardDriveDownload size={13}/>
+              {auditExportBusy ? t("ui_298") : t("ui_345")}
+            </button>
+            <button className="button button-ghost button-small" type="button" onClick={() => void loadData()}>
+              <RefreshCw size={13}/>{t("ui_190")}
+            </button>
+          </div>
         </div>
         {auditExportNotice ? (<div className="export-notice">
             <Notice tone="ok">{auditExportNotice}</Notice>
