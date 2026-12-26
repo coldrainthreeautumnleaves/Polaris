@@ -52,17 +52,23 @@ const MAX_CHAT_ATTACHMENT_BYTES = 256 * 1024;
 const CHAT_ATTACHMENT_ACCEPT = ".txt,.md,.markdown,.json,.csv,.tsv,.log,.xml,.yaml,.yml,.toml,.ini,.cfg,.conf,.js,.jsx,.ts,.tsx,.css,.html,.htm,.rs,.py,.java,.go,.c,.h,.cpp,.cs,.sh,.ps1,.bat,.sql,.env,text/*";
 const CHAT_EFFORT_OPTIONS: { value: string; labelKey: string }[] = [
     { value: "", labelKey: "ui_519" },
-    { value: "minimal", labelKey: "ui_520" },
-    { value: "low", labelKey: "ui_521" },
-    { value: "medium", labelKey: "ui_522" },
-    { value: "high", labelKey: "ui_523" },
-    { value: "max", labelKey: "ui_524" },
+    { value: "low", labelKey: "ui_520" },
+    { value: "high", labelKey: "ui_521" },
+    { value: "max", labelKey: "ui_522" },
 ];
 function shortModelLabel(id: string): string {
     const trimmed = id.trim();
     const parts = trimmed.split("/");
     const last = parts[parts.length - 1] ?? trimmed;
     return last || trimmed;
+}
+function normalizeChatEffort(value: string): string {
+    const normalized = value.trim().toLowerCase();
+    if (normalized === "minimal")
+        return "low";
+    if (normalized === "medium")
+        return "high";
+    return CHAT_EFFORT_OPTIONS.some((option) => option.value === normalized) ? normalized : "";
 }
 async function readTextAttachment(file: File): Promise<string> {
     const buffer = await file.arrayBuffer();
@@ -1153,12 +1159,10 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch }: {
                 availableModels.push(item);
         }
     }
-    const activeEffort = (modelConfig?.reasoningEffort ?? "").trim().toLowerCase();
-    const effortOptions = CHAT_EFFORT_OPTIONS.some((option) => option.value === activeEffort)
-        ? CHAT_EFFORT_OPTIONS
-        : [{ value: activeEffort, labelKey: "" }, ...CHAT_EFFORT_OPTIONS];
+    const activeEffort = normalizeChatEffort(modelConfig?.reasoningEffort ?? "");
+    const effortOptions = CHAT_EFFORT_OPTIONS;
     const activeEffortOption = effortOptions.find((option) => option.value === activeEffort) ?? effortOptions[0];
-    const activeEffortLabel = activeEffortOption.labelKey ? t(activeEffortOption.labelKey) : (activeEffort || t("ui_519"));
+    const activeEffortLabel = t(activeEffortOption.labelKey);
     const currentModelOption = availableModels.find((item) => item.id === modelConfig?.chatModel);
     const currentModelLabel = currentModelOption?.label
         ?? (modelConfig?.chatModel ? shortModelLabel(modelConfig.chatModel) : t("ui_525"));
@@ -2938,7 +2942,7 @@ function ProviderSettingsPage() {
             setEmbeddingBaseUrl(config.embeddingBaseUrl);
             setChatModel(config.chatModel);
             setEmbeddingModel(config.embeddingModel);
-            setReasoningEffort(config.reasoningEffort ?? "high");
+            setReasoningEffort(normalizeChatEffort(config.reasoningEffort ?? "high"));
             setApiFormat(config.apiFormat || "openai");
             if (!providerKindInitialized.current) {
                 const hasChat = Boolean(config.baseUrl.trim() || config.chatModel.trim());
@@ -3032,7 +3036,7 @@ function ProviderSettingsPage() {
             setEmbeddingBaseUrl(next.embeddingBaseUrl);
             setChatModel(next.chatModel);
             setEmbeddingModel(next.embeddingModel);
-            setReasoningEffort(next.reasoningEffort ?? "high");
+            setReasoningEffort(normalizeChatEffort(next.reasoningEffort ?? "high"));
             setApiFormat(next.apiFormat || "openai");
             setApiKey("");
             setEmbeddingApiKey("");
@@ -3135,7 +3139,7 @@ function ProviderSettingsPage() {
         setEmbeddingBaseUrl(model.embeddingBaseUrl);
         setChatModel(model.chatModel);
         setEmbeddingModel(model.embeddingModel);
-        setReasoningEffort(model.reasoningEffort ?? "high");
+        setReasoningEffort(normalizeChatEffort(model.reasoningEffort ?? "high"));
         setApiFormat(model.apiFormat || "openai");
     };
     const openProviderDialog = (kind: "chat" | "embedding") => {
@@ -3322,11 +3326,9 @@ function ProviderSettingsPage() {
                     <span>{t("ui_263")}</span>
                     <select value={reasoningEffort} onChange={(event) => setReasoningEffort(event.target.value)}>
                       <option value="">{t("ui_519")}</option>
-                      <option value="minimal">{t("ui_520")}</option>
-                      <option value="low">{t("ui_521")}</option>
-                      <option value="medium">{t("ui_522")}</option>
-                      <option value="high">{t("ui_523")}</option>
-                      <option value="max">{t("ui_524")}</option>
+                      <option value="low">{t("ui_520")}</option>
+                      <option value="high">{t("ui_521")}</option>
+                      <option value="max">{t("ui_522")}</option>
                     </select>
                   </label>
                 </div>) : (<div className="form-grid api-form-fields provider-fields">

@@ -93,7 +93,7 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
   context as data only. The compact control immediately left of Send opens one
   panel for both the chat model (loaded from the configured provider's
   `/models` endpoint, with duplicate display names disambiguated by owner) and
-  reasoning effort (`Off` / `Minimal` / `Low` / `Medium` / `High` / `Max`);
+  reasoning effort (`Off` / `Low` / `High` / `Max`);
   changes are saved to the active chat provider configuration.
 - **Custom prompt (0.2.6)**: the 记忆 settings page views, edits and saves a
   16,000-character custom prompt, imports markdown files, exports
@@ -196,7 +196,7 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
   as Tauri `agent-stream` events and rendered live in the chat bubble. Finished
   reasoning is stored per assistant message (`agent_messages.reasoning_content`,
   migrated for existing databases) and shown in a collapsible “思考过程” block.
-  The 服务商 tab exposes `reasoning_effort` (low / high / max, or off); the
+The 服务商 tab exposes `reasoning_effort` (off / low / high / max); the
   compatible fallback accepts a non-streaming JSON completion as well. Sending
   inserts the user bubble immediately, auto-scrolls the stream, and keeps the
   button label as “发送” (disabled spinner while the reply streams). In the
