@@ -1277,6 +1277,38 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
   await browser.close();
 }
 
+// 16b) The terminal page is one panel with two tabs: interactive and single command.
+{
+  const { browser, page, errors } = await open(makeMocks());
+  await page.waitForTimeout(250);
+  await page.locator(".sidebar-settings-button").click();
+  await page.locator(".settings-tab").filter({ hasText: "终端" }).click();
+  await page.waitForTimeout(250);
+  const singlePanel = (await page.locator(".terminal-workspace").count()) === 1;
+  const tabLabels = await page.locator(".terminal-tabs [role=tab]").allInnerTexts();
+  const interactiveBefore = await page.locator(".terminal-interactive-pane").isVisible();
+  const commandBefore = await page.locator(".terminal-command-pane").isVisible();
+  await page.screenshot({ path: path.join(outDir, "ui-03-settings-terminal.png") });
+  await page.getByRole("tab", { name: "单次命令" }).click();
+  await page.waitForTimeout(150);
+  const interactiveAfter = await page.locator(".terminal-interactive-pane").isVisible();
+  const commandAfter = await page.locator(".terminal-command-pane").isVisible();
+  await page.screenshot({ path: path.join(outDir, "ui-20a-terminal-command-tab.png") });
+  await page.getByRole("tab", { name: "交互式终端" }).click();
+  await page.waitForTimeout(150);
+  const interactiveAgain = await page.locator(".terminal-interactive-pane").isVisible();
+  console.log(
+    "terminal-tabs:",
+    "singlePanel:", singlePanel,
+    "tabs:", JSON.stringify(tabLabels),
+    "defaultInteractive:", interactiveBefore && !commandBefore,
+    "commandTab:", !interactiveAfter && commandAfter,
+    "backToInteractive:", interactiveAgain,
+    "errors:", errors,
+  );
+  await browser.close();
+}
+
 // 17) Cancel a running terminal command from the Settings terminal page.
 {
   const { browser, page, errors } = await open(makeMocks());
@@ -1284,7 +1316,9 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
   await page.locator(".sidebar-settings-button").click();
   await page.locator(".settings-tab").filter({ hasText: "终端" }).click();
   await page.waitForTimeout(200);
-  await page.locator(".terminal-panel textarea").fill("long task");
+  await page.getByRole("tab", { name: "单次命令" }).click();
+  await page.waitForTimeout(150);
+  await page.locator(".terminal-command-pane textarea").fill("long task");
   await page.getByRole("button", { name: "运行", exact: true }).click();
   await page.waitForTimeout(200);
   const cancelVisible = await page.getByRole("button", { name: "取消运行" }).isVisible();
@@ -1313,14 +1347,16 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
   await page.locator(".sidebar-settings-button").click();
   await page.locator(".settings-tab").filter({ hasText: "终端" }).click();
   await page.waitForTimeout(200);
-  await page.locator(".terminal-panel textarea").fill("background finish");
+  await page.getByRole("tab", { name: "单次命令" }).click();
+  await page.waitForTimeout(150);
+  await page.locator(".terminal-command-pane textarea").fill("background finish");
   await page.getByRole("button", { name: "后台运行" }).click();
   await page.waitForTimeout(220);
   const startedCard = page.locator(".background-task").filter({ hasText: "background finish" });
   const startedText = (await startedCard.innerText()).replace(/\s+/g, " ");
   await page.waitForTimeout(1100);
   const finishedText = (await startedCard.innerText()).replace(/\s+/g, " ");
-  await page.locator(".terminal-panel textarea").fill("background long");
+  await page.locator(".terminal-command-pane textarea").fill("background long");
   await page.getByRole("button", { name: "后台运行" }).click();
   await page.waitForTimeout(300);
   const runningCard = page.locator(".background-task").filter({ hasText: "background long" });

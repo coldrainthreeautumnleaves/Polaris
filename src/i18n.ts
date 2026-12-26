@@ -458,6 +458,8 @@ export const zhCN: Record<string, string> = {
   "ui_525": "未配置模型",
   "ui_526": "模型列表加载失败：{p0}",
   "ui_527": "「{p0}」是空文件，无法添加。",
+  "ui_528": "在真实的系统 ConPTY 中运行 PowerShell / PowerShell 7 / cmd；可切换持续交互终端，或运行单次命令与后台任务。",
+  "ui_529": "单次命令",
 };
 
 export function t(key: string, params?: Record<string, unknown>): string {

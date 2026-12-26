@@ -2174,6 +2174,7 @@ function TerminalPage({ defaultCwd }: {
     const [interactiveSession, setInteractiveSession] = useState<InteractiveTerminalInfo | null>(null);
     const [interactiveBusy, setInteractiveBusy] = useState(false);
     const [interactiveError, setInteractiveError] = useState<string | null>(null);
+    const [terminalTab, setTerminalTab] = useState<"interactive" | "command">("interactive");
     const inputRef = useRef<HTMLTextAreaElement>(null);
     const runIdRef = useRef<string | null>(null);
     const interactiveHostRef = useRef<HTMLDivElement | null>(null);
@@ -2479,139 +2480,134 @@ function TerminalPage({ defaultCwd }: {
     const example = shell === "cmd" ? "cd" : "Get-Location";
     const interactiveShellAvailable = shells.find((item) => item.id === shell)?.available !== false;
     return (<div className="page-stack">
-      <section className="panel interactive-terminal-panel">
+      <section className="panel terminal-panel interactive-terminal-panel terminal-workspace">
         <div className="panel-header">
           <div>
-            <h2>{t("ui_368")}</h2>
-            <p className="muted">{t("ui_369")}</p>
+            <h2>{t("ui_019")}</h2>
+            <p className="muted">{t("ui_528")}</p>
           </div>
+          <Tag tone="warn">{t("ui_154")}</Tag>
         </div>
-        <div className="interactive-terminal-controls">
+
+        <div className="terminal-tabs" role="tablist" aria-label={t("ui_019")}>
+          <button className={`terminal-tab ${terminalTab === "interactive" ? "terminal-tab-active" : ""}`} type="button" role="tab" aria-selected={terminalTab === "interactive"} onClick={() => setTerminalTab("interactive")}>
+            {t("ui_368")}
+          </button>
+          <button className={`terminal-tab ${terminalTab === "command" ? "terminal-tab-active" : ""}`} type="button" role="tab" aria-selected={terminalTab === "command"} onClick={() => setTerminalTab("command")}>
+            {t("ui_529")}
+          </button>
+        </div>
+
+        <div className="interactive-terminal-controls terminal-shared-controls">
           <label className="field interactive-terminal-shell-field">
             <span>{t("ui_155")}</span>
-            <select aria-label={t("ui_376")} value={shell} disabled={interactiveSession !== null || interactiveBusy} onChange={(event) => setShell(event.target.value as typeof shell)}>
+            <select aria-label={t("ui_376")} value={shell} disabled={terminalTab === "interactive" && (interactiveSession !== null || interactiveBusy)} onChange={(event) => setShell(event.target.value as typeof shell)}>
               {shells.map((item) => (<option key={item.id} value={item.id} disabled={!item.available}>{item.label}{item.available ? "" : t("ui_157")}</option>))}
             </select>
           </label>
           <label className="field interactive-terminal-cwd-field">
             <span>{t("ui_158")}</span>
-            <input value={cwd} disabled={interactiveSession !== null || interactiveBusy} onChange={(event) => setCwd(event.target.value)} spellCheck={false}/>
+            <input value={cwd} disabled={terminalTab === "interactive" && (interactiveSession !== null || interactiveBusy)} onChange={(event) => setCwd(event.target.value)} spellCheck={false}/>
           </label>
-          <div className="interactive-terminal-buttons">
-            <button className="button button-primary" type="button" disabled={interactiveBusy || !interactiveShellAvailable} onClick={() => void startInteractive()}>
-              {interactiveBusy ? (interactiveSession ? t("ui_375") : t("ui_371")) : interactiveSession ? t("ui_374") : t("ui_370")}
-            </button>
-            {interactiveSession ? (<button className="button button-small" type="button" disabled={interactiveBusy} onClick={() => void closeInteractive()}>
-                {interactiveBusy ? t("ui_373") : t("ui_372")}
-              </button>) : null}
-          </div>
+          {terminalTab === "interactive" ? (<div className="interactive-terminal-buttons">
+              <button className="button button-primary" type="button" disabled={interactiveBusy || !interactiveShellAvailable} onClick={() => void startInteractive()}>
+                {interactiveBusy ? (interactiveSession ? t("ui_375") : t("ui_371")) : interactiveSession ? t("ui_374") : t("ui_370")}
+              </button>
+              {interactiveSession ? (<button className="button button-small" type="button" disabled={interactiveBusy} onClick={() => void closeInteractive()}>
+                  {interactiveBusy ? t("ui_373") : t("ui_372")}
+                </button>) : null}
+            </div>) : null}
         </div>
-        {interactiveError ? <Notice tone="error">{interactiveError}</Notice> : null}
-        <div className="interactive-terminal-host" ref={interactiveHostRef} aria-label={t("ui_368")}/>
-        <p className="small muted interactive-terminal-meta">
-          {interactiveSession
+
+        <div className="terminal-tab-panel terminal-interactive-pane" role="tabpanel" hidden={terminalTab !== "interactive"}>
+          {interactiveError ? <Notice tone="error">{interactiveError}</Notice> : null}
+          <div className="interactive-terminal-host" ref={interactiveHostRef} aria-label={t("ui_368")}/>
+          <p className="small muted interactive-terminal-meta">
+            {interactiveSession
                 ? t("ui_378", { p0: interactiveSession.shell, p1: interactiveSession.cwd })
                 : t("ui_379")}
-        </p>
-      </section>
-      <section className="panel terminal-panel">
-        <div className="panel-header">
-          <div>
-            <span className="eyebrow">{t("ui_151")}</span>
-            <h2>{t("ui_152")}</h2>
-            <p className="muted">{t("ui_153")}</p>
-          </div>
-          <Tag tone="warn">{t("ui_154")}</Tag>
+          </p>
         </div>
 
-        <div className="shell-tabs" role="tablist" aria-label={t("ui_155")}>
-          {shells.map((item) => (<button key={item.id} role="tab" aria-selected={shell === item.id} disabled={!item.available} title={item.available ? undefined : t("ui_156")} className={`shell-tab ${shell === item.id ? "shell-tab-active" : ""}`} onClick={() => setShell(item.id as typeof shell)}>
-              {item.label}
-              {!item.available ? t("ui_157") : ""}
-            </button>))}
-        </div>
+        <div className="terminal-tab-panel terminal-command-pane" role="tabpanel" hidden={terminalTab !== "command"}>
+          <form onSubmit={run}>
+            <label className="field">
+              <span>{t("ui_159")}</span>
+              <textarea ref={inputRef} rows={3} value={command} onChange={(event) => setCommand(event.target.value)} placeholder={shell === "cmd" ? t("ui_160") : t("ui_161")} spellCheck={false} onKeyDown={(event) => {
+                if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
+                    void run(event);
+                }
+            }}/>
+            </label>
+            <div className="form-actions">
+              <button className="button button-ghost button-small" type="button" onClick={() => setCommand(example)}>{t("ui_162")}</button>
+              <button className="button button-small" type="button" disabled={running || backgroundStarting || !command.trim()} onClick={() => void runInBackground()} title={t("ui_163")}>
+                {backgroundStarting ? t("ui_164") : t("ui_165")}
+              </button>
+              <button className="button button-primary" type="submit" disabled={running || !command.trim()}>
+                {running ? t("ui_166") : t("ui_167")}
+              </button>
+              {running ? (<button className="button button-small composer-stop" type="button" disabled={stopRequested} onClick={() => void cancelRun()}>
+                  <Square size={11}/>
+                  {stopRequested ? t("ui_168") : t("ui_169")}
+                </button>) : null}
+            </div>
+          </form>
 
-        <form onSubmit={run}>
-          <label className="field">
-            <span>{t("ui_158")}</span>
-            <input value={cwd} onChange={(event) => setCwd(event.target.value)} spellCheck={false}/>
-          </label>
-          <label className="field">
-            <span>{t("ui_159")}</span>
-            <textarea ref={inputRef} rows={3} value={command} onChange={(event) => setCommand(event.target.value)} placeholder={shell === "cmd" ? t("ui_160") : t("ui_161")} spellCheck={false} onKeyDown={(event) => {
-            if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
-                void run(event);
-            }
-        }}/>
-          </label>
-          <div className="form-actions">
-            <button className="button button-ghost button-small" type="button" onClick={() => setCommand(example)}>{t("ui_162")}</button>
-            <button className="button button-small" type="button" disabled={running || backgroundStarting || !command.trim()} onClick={() => void runInBackground()} title={t("ui_163")}>
-              {backgroundStarting ? t("ui_164") : t("ui_165")}
-            </button>
-            <button className="button button-primary" type="submit" disabled={running || !command.trim()}>
-              {running ? t("ui_166") : t("ui_167")}
-            </button>
-            {running ? (<button className="button button-small composer-stop" type="button" disabled={stopRequested} onClick={() => void cancelRun()}>
-                <Square size={11}/>
-                {stopRequested ? t("ui_168") : t("ui_169")}
-              </button>) : null}
-          </div>
-        </form>
+          {error ? <Notice tone="error">{error}</Notice> : null}
 
-        {error ? <Notice tone="error">{error}</Notice> : null}
-
-        {result ? (<div className="terminal-result">
-            <div className="terminal-meta">
-              <Tag tone={result.cancelled || result.timedOut ? "warn" : result.exitCode === 0 ? "ok" : "warn"}>
-                {result.cancelled
+          {result ? (<div className="terminal-result">
+              <div className="terminal-meta">
+                <Tag tone={result.cancelled || result.timedOut ? "warn" : result.exitCode === 0 ? "ok" : "warn"}>
+                  {result.cancelled
                 ? t("ui_042") : result.timedOut
                 ? t("ui_149") : result.exitCode === null
                 ? t("ui_170") : t("ui_171", { p0: result.exitCode })}
-              </Tag>
-              <span className="small muted">{result.durationMs} ms</span>
-            </div>
-            <pre className="terminal-output">{stripAnsi(result.output) || t("ui_172")}</pre>
-          </div>) : (<div className="terminal-placeholder">
-            <span className="prompt-glyph">›_</span>
-            <span>{t("ui_173")}</span>
-          </div>)}
-
-        {backgroundTasks.length > 0 ? (<div className="background-terminal">
-            <div className="background-terminal-head">
-              <h3>{t("ui_174")}</h3>
-              <div className="background-terminal-tools">
-                <span className="small muted">{t("ui_175")}</span>
-                {backgroundTasks.some((task) => task.status !== "running") ? (<button className="button button-ghost button-small" type="button" disabled={backgroundBusy !== null} onClick={() => void clearFinishedBackgroundTasks()}>{t("ui_176")}</button>) : null}
+                </Tag>
+                <span className="small muted">{result.durationMs} ms</span>
               </div>
-            </div>
-            <div className="background-task-list">
-              {backgroundTasks.map((task) => (<article className="background-task" key={task.id}>
-                  <div className="background-task-meta">
-                    <Tag tone={task.status === "completed"
+              <pre className="terminal-output">{stripAnsi(result.output) || t("ui_172")}</pre>
+            </div>) : (<div className="terminal-placeholder">
+              <span className="prompt-glyph">›_</span>
+              <span>{t("ui_173")}</span>
+            </div>)}
+
+          {backgroundTasks.length > 0 ? (<div className="background-terminal">
+              <div className="background-terminal-head">
+                <h3>{t("ui_174")}</h3>
+                <div className="background-terminal-tools">
+                  <span className="small muted">{t("ui_175")}</span>
+                  {backgroundTasks.some((task) => task.status !== "running") ? (<button className="button button-ghost button-small" type="button" disabled={backgroundBusy !== null} onClick={() => void clearFinishedBackgroundTasks()}>{t("ui_176")}</button>) : null}
+                </div>
+              </div>
+              <div className="background-task-list">
+                {backgroundTasks.map((task) => (<article className="background-task" key={task.id}>
+                    <div className="background-task-meta">
+                      <Tag tone={task.status === "completed"
                     ? "ok"
                     : task.status === "running"
                         ? "neutral"
                         : "warn"}>
-                      {backgroundStatusLabel(task.status)}
-                    </Tag>
-                    <span className="small muted">
-                      {formatDate(task.startedAt)}
-                      {task.durationMs !== null ? ` · ${task.durationMs} ms` : ""}
-                    </span>
-                  </div>
-                  <code className="background-task-command">{task.command}</code>
-                  {task.error ? <Notice tone="error">{task.error}</Notice> : null}
-                  {task.output ? (<pre className="terminal-output">{stripAnsi(task.output)}</pre>) : null}
-                  {task.status === "running" ? (<div className="form-actions">
-                      <button className="button button-small composer-stop" type="button" disabled={backgroundBusy !== null} onClick={() => void cancelBackgroundTask(task.id)}>
-                        <Square size={11}/>
-                        {backgroundBusy === task.id ? t("ui_168") : t("ui_177")}
-                      </button>
-                    </div>) : null}
-                </article>))}
-            </div>
-          </div>) : null}
+                        {backgroundStatusLabel(task.status)}
+                      </Tag>
+                      <span className="small muted">
+                        {formatDate(task.startedAt)}
+                        {task.durationMs !== null ? ` · ${task.durationMs} ms` : ""}
+                      </span>
+                    </div>
+                    <code className="background-task-command">{task.command}</code>
+                    {task.error ? <Notice tone="error">{task.error}</Notice> : null}
+                    {task.output ? (<pre className="terminal-output">{stripAnsi(task.output)}</pre>) : null}
+                    {task.status === "running" ? (<div className="form-actions">
+                        <button className="button button-small composer-stop" type="button" disabled={backgroundBusy !== null} onClick={() => void cancelBackgroundTask(task.id)}>
+                          <Square size={11}/>
+                          {backgroundBusy === task.id ? t("ui_168") : t("ui_177")}
+                        </button>
+                      </div>) : null}
+                  </article>))}
+              </div>
+            </div>) : null}
+        </div>
       </section>
     </div>);
 }

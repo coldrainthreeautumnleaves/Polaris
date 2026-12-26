@@ -29,8 +29,10 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
   `terminal.exec` capability config `allowedPaths` list (absolute directory
   paths). This is a lexical guard, not a sandbox: computed/env-expanded paths
   are still covered by the per-call user approval boundary.
-- **Persistent interactive terminal**: the 终端 page also has a dark xterm.js
-  terminal over a long-lived Rust ConPTY session (PowerShell / pwsh / cmd).
+- **Persistent interactive terminal**: the 终端 page uses one terminal panel
+  with two tabs, 交互式终端 and 单次命令 (the command tab also lists background
+  tasks). The interactive tab has a dark xterm.js terminal over a long-lived
+  Rust ConPTY session (PowerShell / pwsh / cmd).
   Output streams as raw bytes to the WebView; keystrokes, paste, Ctrl+C,
   history, Tab completion and ANSI/TUI programs go through the real shell.
   The PTY is resized with the terminal view and the process tree is closed when
