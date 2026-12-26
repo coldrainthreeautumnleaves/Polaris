@@ -1716,10 +1716,8 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
   await page.waitForTimeout(450);
   const composer = page.locator(".composer");
   const addButton = page.getByRole("button", { name: "添加文件" });
-  const modelSelect = page.getByRole("combobox", { name: "切换模型" });
-  const effortSelect = page.getByRole("combobox", { name: "思考强度" });
-  const modelOptionTexts = await modelSelect.locator("option").allInnerTexts();
-  const effortOptionTexts = await effortSelect.locator("option").allInnerTexts();
+  const preferenceTrigger = page.getByRole("button", { name: "模型与思考强度" });
+  const triggerInitial = (await preferenceTrigger.innerText()).replace(/\s+/g, " ").trim();
   await composer.locator('input[type="file"]').setInputFiles({
     name: "notes.txt",
     mimeType: "text/plain",
@@ -1729,13 +1727,20 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
   const chipVisible = (await composer.locator(".composer-attachment").count()) === 1;
   const addDisabled = await addButton.isDisabled();
   await page.screenshot({ path: path.join(outDir, "ui-35-composer-attachments.png") });
-  await modelSelect.selectOption("deepseek-reasoner");
-  await page.waitForTimeout(200);
-  await effortSelect.selectOption("max");
-  await page.waitForTimeout(200);
+  await preferenceTrigger.click();
+  const menu = page.locator(".composer-preferences-menu");
+  await menu.waitFor();
+  const modelOptionTexts = await menu.locator(".composer-menu-option").allInnerTexts();
+  const effortOptionTexts = await menu.locator(".composer-effort-option").allInnerTexts();
+  await menu.locator(".composer-menu-option").filter({ hasText: "DeepSeek Reasoner" }).click();
+  await page.waitForTimeout(300);
+  const menuOpenAfterModel = await menu.count();
+  await page.screenshot({ path: path.join(outDir, "ui-37-composer-preferences.png") });
+  await menu.locator(".composer-effort-option").filter({ hasText: /^Max$/ }).click();
+  await page.waitForTimeout(300);
   const preferences = await page.evaluate(() => window.__chatPreferences ?? null);
-  const modelValue = await modelSelect.inputValue();
-  const effortValue = await effortSelect.inputValue();
+  const triggerAfter = (await preferenceTrigger.innerText()).replace(/\s+/g, " ").trim();
+  const menuClosedAfterEffort = (await page.locator(".composer-preferences-menu").count()) === 0;
   await page.locator(".composer textarea").fill("请阅读附件并回答");
   await page.getByRole("button", { name: "发送" }).click();
   await page.waitForTimeout(1700);
@@ -1749,11 +1754,15 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
     "composer-attachments:",
     "addFileButton:", (await addButton.count()) === 1,
     "addDisabledAtLimit:", addDisabled,
+    "triggerInitial:", JSON.stringify(triggerInitial),
+    "triggerAfter:", JSON.stringify(triggerAfter),
     "modelOptions:", JSON.stringify(modelOptionTexts),
     "effortOptions:", JSON.stringify(effortOptionTexts),
     "chip:", chipVisible,
-    "model:", modelValue === "deepseek-reasoner",
-    "effort:", effortValue === "max",
+    "model:", triggerAfter.includes("DeepSeek Reasoner"),
+    "effort:", triggerAfter.includes("Max"),
+    "menuOpenAfterModel:", menuOpenAfterModel === 1,
+    "menuClosedAfterEffort:", menuClosedAfterEffort,
     "prefs:", JSON.stringify(preferences),
     "sentFiles:", JSON.stringify((sent?.attachments ?? []).map((item) => item.name)),
     "sentFirst:", JSON.stringify(sent?.attachments?.[0]?.content ?? ""),

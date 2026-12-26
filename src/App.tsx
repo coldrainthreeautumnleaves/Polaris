@@ -6,7 +6,7 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { check as checkForUpdate } from "@tauri-apps/plugin-updater";
 import { register as registerGlobalShortcut, unregister as unregisterGlobalShortcut } from "@tauri-apps/plugin-global-shortcut";
-import { Bell, BookOpen, BrainCircuit, Check, Copy, Database, Download, HardDriveDownload, Mic, Minus, Palette, Paperclip, Pause, Play, Plus, RefreshCw, RotateCcw, Save, Send, Server, Settings, Shapes, Sparkles, Square, SquareTerminal, Trash2, Upload, X, } from "lucide-react";
+import { Bell, BookOpen, BrainCircuit, Check, ChevronDown, Copy, Database, Download, HardDriveDownload, Mic, Minus, Palette, Paperclip, Pause, Play, Plus, RefreshCw, RotateCcw, Save, Send, Server, Settings, Shapes, Sparkles, Square, SquareTerminal, Trash2, Upload, X, } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { Terminal as XTerm } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
@@ -471,11 +471,13 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch }: {
     const [modelOptions, setModelOptions] = useState<ChatModelOption[]>([]);
     const [modelListError, setModelListError] = useState<string | null>(null);
     const [preferenceBusy, setPreferenceBusy] = useState(false);
+    const [preferencesOpen, setPreferencesOpen] = useState(false);
     const chatStreamRef = useRef<HTMLElement | null>(null);
     const stickToBottomRef = useRef(true);
     const lastChatScrollTopRef = useRef(0);
     const composerRef = useRef<HTMLTextAreaElement | null>(null);
     const attachmentInputRef = useRef<HTMLInputElement | null>(null);
+    const preferencesRef = useRef<HTMLDivElement | null>(null);
     const enterHoldTimerRef = useRef<number | null>(null);
     const enterHeldRef = useRef(false);
     const [voiceListening, setVoiceListening] = useState(false);
@@ -493,6 +495,24 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch }: {
         if (live === null)
             setPaused(false);
     }, [live]);
+    useEffect(() => {
+        if (!preferencesOpen)
+            return;
+        const onMouseDown = (event: MouseEvent) => {
+            if (event.target instanceof Node && !preferencesRef.current?.contains(event.target))
+                setPreferencesOpen(false);
+        };
+        const onKeyDown = (event: KeyboardEvent) => {
+            if (event.key === "Escape")
+                setPreferencesOpen(false);
+        };
+        document.addEventListener("mousedown", onMouseDown);
+        window.addEventListener("keydown", onKeyDown);
+        return () => {
+            document.removeEventListener("mousedown", onMouseDown);
+            window.removeEventListener("keydown", onKeyDown);
+        };
+    }, [preferencesOpen]);
     useEffect(() => {
         setVoiceInputSupported(getSpeechRecognitionCtor() !== null);
         return () => {
@@ -1137,14 +1157,23 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch }: {
     const effortOptions = CHAT_EFFORT_OPTIONS.some((option) => option.value === activeEffort)
         ? CHAT_EFFORT_OPTIONS
         : [{ value: activeEffort, labelKey: "" }, ...CHAT_EFFORT_OPTIONS];
-    const preferenceLocked = preferenceBusy ||
-        sending ||
+    const activeEffortOption = effortOptions.find((option) => option.value === activeEffort) ?? effortOptions[0];
+    const activeEffortLabel = activeEffortOption.labelKey ? t(activeEffortOption.labelKey) : (activeEffort || t("ui_519"));
+    const currentModelOption = availableModels.find((item) => item.id === modelConfig?.chatModel);
+    const currentModelLabel = currentModelOption?.label
+        ?? (modelConfig?.chatModel ? shortModelLabel(modelConfig.chatModel) : t("ui_525"));
+    const runLocked = sending ||
         deciding !== null ||
         cancelling ||
         live !== null ||
         pendingCount > 0 ||
         modelReady !== true ||
         !modelConfig;
+    const preferenceLocked = preferenceBusy || runLocked;
+    useEffect(() => {
+        if (runLocked)
+            setPreferencesOpen(false);
+    }, [runLocked]);
     const suggestions = [
         t("ui_034"),
         t("ui_035"),
@@ -1432,12 +1461,41 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch }: {
                   </button>) : null}
                 {canRetry ? (<button className="button button-small" type="button" disabled={sending || deciding !== null} onClick={() => void retryRun()}>
                     <RotateCcw size={13}/>{t("ui_094")}</button>) : null}
-                <select className="composer-select composer-model-select" aria-label={t("ui_516")} title={modelListError ? t("ui_526", { p0: modelListError }) : (modelConfig?.chatModel ?? t("ui_525"))} value={modelConfig?.chatModel ?? ""} disabled={preferenceLocked} onChange={(event) => void updateChatPreferences({ model: event.target.value })}>
-                  {availableModels.length === 0 ? (<option value="">{t("ui_525")}</option>) : (availableModels.map((item) => (<option key={item.id} value={item.id} title={item.id}>{t("ui_518", { p0: item.label })}</option>)))}
-                </select>
-                <select className="composer-select composer-effort-select" aria-label={t("ui_517")} title={t("ui_517")} value={activeEffort} disabled={preferenceLocked} onChange={(event) => void updateChatPreferences({ reasoningEffort: event.target.value })}>
-                  {effortOptions.map((option) => (<option key={option.value} value={option.value}>{option.labelKey ? t(option.labelKey) : option.value}</option>))}
-                </select>
+                <div className="composer-preferences" ref={preferencesRef}>
+                  <button className="composer-model-trigger" type="button" disabled={preferenceLocked} aria-haspopup="dialog" aria-expanded={preferencesOpen} aria-label={t("ui_516")} title={modelListError ? t("ui_526", { p0: modelListError }) : (modelConfig?.chatModel ?? t("ui_525"))} onClick={() => setPreferencesOpen((open) => !open)}>
+                    <span className="composer-model-name">{currentModelLabel}</span>
+                    {modelConfig ? <span className="composer-model-effort">{activeEffortLabel}</span> : null}
+                    <ChevronDown size={12} aria-hidden="true"/>
+                  </button>
+                  {preferencesOpen ? (<div className="composer-preferences-menu" role="dialog" aria-label={t("ui_516")}>
+                      <div className="composer-menu-section" role="group" aria-label={t("ui_252")}>
+                        <span className="composer-menu-heading">{t("ui_252")}</span>
+                        <div className="composer-menu-options">
+                          {availableModels.length === 0 ? (<span className="small muted">{t("ui_525")}</span>) : (availableModels.map((item) => {
+                            const active = item.id === modelConfig?.chatModel;
+                            return (<button className={`composer-menu-option${active ? " is-selected" : ""}`} key={item.id} type="button" aria-pressed={active} title={item.id} disabled={preferenceLocked} onClick={() => void updateChatPreferences({ model: item.id })}>
+                                <span>{item.label}</span>
+                                {active ? <Check size={13} aria-hidden="true"/> : null}
+                              </button>);
+                        }))}
+                        </div>
+                      </div>
+                      <div className="composer-menu-section" role="group" aria-label={t("ui_517")}>
+                        <span className="composer-menu-heading">{t("ui_517")}</span>
+                        <div className="composer-effort-grid">
+                          {effortOptions.map((option) => {
+                            const active = option.value === activeEffort;
+                            return (<button className={`composer-effort-option${active ? " is-selected" : ""}`} key={option.value} type="button" aria-pressed={active} disabled={preferenceLocked} onClick={() => {
+                                void updateChatPreferences({ reasoningEffort: option.value });
+                                setPreferencesOpen(false);
+                            }}>
+                                {option.labelKey ? t(option.labelKey) : option.value}
+                              </button>);
+                        })}
+                        </div>
+                      </div>
+                    </div>) : null}
+                </div>
                 <button className="button button-primary" type="submit" disabled={sending || pendingCount > 0 || modelReady === false || (draft.trim().length === 0 && attachments.length === 0)} aria-busy={sending}>
                   {sending ? <RefreshCw size={15} className="spin"/> : <Send size={15}/>}{t("ui_095")}</button>
               </div>
@@ -3263,12 +3321,12 @@ function ProviderSettingsPage() {
                   <label className="field span-2">
                     <span>{t("ui_263")}</span>
                     <select value={reasoningEffort} onChange={(event) => setReasoningEffort(event.target.value)}>
-                      <option value="">{t("ui_264")}</option>
-                      <option value="minimal">minimal</option>
-                      <option value="low">low</option>
-                      <option value="medium">medium</option>
-                      <option value="high">high</option>
-                      <option value="max">max</option>
+                      <option value="">{t("ui_519")}</option>
+                      <option value="minimal">{t("ui_520")}</option>
+                      <option value="low">{t("ui_521")}</option>
+                      <option value="medium">{t("ui_522")}</option>
+                      <option value="high">{t("ui_523")}</option>
+                      <option value="max">{t("ui_524")}</option>
                     </select>
                   </label>
                 </div>) : (<div className="form-grid api-form-fields provider-fields">

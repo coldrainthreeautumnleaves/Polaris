@@ -998,47 +998,176 @@ body {
   min-width: 0;
 }
 
-.app-shell .composer-select {
-  flex: 0 1 auto;
-  width: auto;
-  max-width: 200px;
-  min-width: 0;
+.app-shell .composer-preferences {
+  position: relative;
+  flex: 0 0 auto;
+}
+
+.app-shell .composer-model-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 300px;
   height: 32px;
-  padding: 0 26px 0 9px;
+  padding: 0 7px 0 9px;
   color: var(--ui-ink-soft);
   font-size: 12px;
   font-weight: 500;
-  text-overflow: ellipsis;
-  background-color: transparent;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2363636d' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
-  background-repeat: no-repeat;
-  background-position: right 8px center;
+  background: transparent;
   border: 1px solid transparent;
   border-radius: 9px;
-  box-shadow: none;
-  appearance: none;
-  -webkit-appearance: none;
-  cursor: pointer;
   transition: background-color 120ms ease, color 120ms ease;
 }
 
-.app-shell .composer-select:hover:not(:disabled) {
+.app-shell .composer-model-trigger:hover:not(:disabled),
+.app-shell .composer-model-trigger[aria-expanded="true"] {
   color: var(--ui-ink);
-  background-color: #f4f4f5;
+  background: #f4f4f5;
 }
 
-.app-shell .composer-select:focus-visible {
+.app-shell .composer-model-trigger:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
 
-.app-shell .composer-select:disabled {
+.app-shell .composer-model-trigger:disabled {
   opacity: 0.5;
   cursor: not-allowed;
 }
 
-.app-shell .composer-effort-select {
-  max-width: 132px;
+.app-shell .composer-model-name {
+  min-width: 0;
+  max-width: 210px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.app-shell .composer-model-effort {
+  flex: 0 0 auto;
+  padding: 1px 6px;
+  color: var(--accent-700);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.5;
+  background: var(--accent-50);
+  border-radius: 5px;
+}
+
+.app-shell .composer-model-trigger > svg {
+  flex: 0 0 auto;
+  color: var(--ui-muted);
+}
+
+.app-shell .composer-preferences-menu {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 10px);
+  z-index: 40;
+  width: 320px;
+  max-height: min(360px, 56vh);
+  padding: 10px;
+  overflow-y: auto;
+  color: var(--ui-ink);
+  background: var(--ui-surface);
+  border: 1px solid var(--ui-border);
+  border-radius: 14px;
+  box-shadow: 0 14px 40px rgba(24, 24, 27, 0.14), 0 2px 6px rgba(24, 24, 27, 0.05);
+}
+
+.app-shell .composer-menu-section + .composer-menu-section {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--ui-border-soft);
+}
+
+.app-shell .composer-menu-heading {
+  display: block;
+  margin: 1px 4px 6px;
+  color: var(--ui-muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+}
+
+.app-shell .composer-menu-options {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.app-shell .composer-menu-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 8px;
+  color: var(--ui-ink-soft);
+  font-size: 12.5px;
+  text-align: left;
+  background: transparent;
+  border: 0;
+  border-radius: 8px;
+}
+
+.app-shell .composer-menu-option > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.app-shell .composer-menu-option > svg {
+  flex: 0 0 auto;
+  color: var(--accent-700);
+}
+
+.app-shell .composer-menu-option:hover:not(:disabled) {
+  color: var(--ui-ink);
+  background: #f4f4f5;
+}
+
+.app-shell .composer-menu-option.is-selected {
+  color: var(--accent-800);
+  font-weight: 550;
+  background: var(--accent-25);
+}
+
+.app-shell .composer-effort-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.app-shell .composer-effort-option {
+  height: 30px;
+  padding: 0 6px;
+  color: var(--ui-ink-soft);
+  font-size: 11.5px;
+  font-weight: 500;
+  background: transparent;
+  border: 1px solid var(--ui-border-soft);
+  border-radius: 8px;
+}
+
+.app-shell .composer-effort-option:hover:not(:disabled) {
+  color: var(--ui-ink);
+  background: #f4f4f5;
+  border-color: var(--ui-border);
+}
+
+.app-shell .composer-effort-option.is-selected {
+  color: var(--accent-800);
+  font-weight: 600;
+  background: var(--accent-50);
+  border-color: rgb(var(--accent-rgb) / 0.3);
+}
+
+.app-shell .composer-menu-option:disabled,
+.app-shell .composer-effort-option:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 /* ------------------------------------------------------------------ */
@@ -2887,14 +3016,22 @@ body {
     display: none;
   }
 
-  .app-shell .composer-select {
-    max-width: 150px;
-    padding-right: 24px;
-    font-size: 11.5px;
+  .app-shell .composer-model-trigger {
+    max-width: 200px;
   }
 
-  .app-shell .composer-effort-select {
-    max-width: 110px;
+  .app-shell .composer-model-name {
+    max-width: 115px;
+  }
+
+  .app-shell .composer-preferences-menu {
+    position: fixed;
+    left: 12px;
+    right: 12px;
+    bottom: 12px;
+    z-index: 80;
+    width: auto;
+    max-height: min(70vh, 380px);
   }
 }
 
