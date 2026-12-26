@@ -980,27 +980,6 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch }: {
             setCancelling(false);
         }
     };
-    const retryRun = async () => {
-        if (!view?.taskId || sending || deciding)
-            return;
-        setSending(true);
-        setLive(null);
-        setError(null);
-        stickToBottomRef.current = true;
-        try {
-            const next = await invoke<AgentView>("agent_retry", { taskId: view.taskId });
-            setView(next);
-            setLive(null);
-            await Promise.all([refreshOverview(), refreshTasks()]);
-        }
-        catch (err) {
-            setError(errorText(err));
-        }
-        finally {
-            setSending(false);
-            setLive(null);
-        }
-    };
     const handleComposerKeyDown = (event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
         if (event.key !== "Enter")
             return;
@@ -1116,12 +1095,6 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch }: {
     const activeRunTaskId = live?.taskId ?? view?.taskId ?? null;
     const decidingTerminal = deciding !== null &&
         (view?.pending.some((call) => call.callId === deciding && call.name === "run_terminal") ?? false);
-    const canRetry = Boolean(view?.taskId) &&
-        !sending &&
-        deciding === null &&
-        pendingCount === 0 &&
-        modelReady !== false &&
-        (view?.status === "cancelled" || error !== null);
     const availableModels: ChatModelOption[] = [];
     if (modelConfig) {
         const currentModel = modelConfig.chatModel.trim();
@@ -1402,7 +1375,7 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch }: {
           {error ? <div className="chat-error"><Notice tone="error">{error}</Notice></div> : null}
           {voiceError ? <div className="chat-error"><Notice tone="error">{voiceError}</Notice></div> : null}
           {pendingCount > 0 ? (<div className="chat-pending-note">{t("ui_082")}{pendingCount}{t("ui_083")}</div>) : null}
-          <form className={`composer${sending || deciding !== null || live !== null || canRetry ? " composer-compact" : ""}`} onSubmit={submit}>
+          <form className={`composer${sending || deciding !== null || live !== null ? " composer-compact" : ""}`} onSubmit={submit}>
             {attachments.length > 0 ? (<div className="composer-attachments">
                 {attachments.map((attachment) => (<span className="composer-attachment" key={attachment.id}>
                     <Paperclip size={12} aria-hidden="true"/>
@@ -1429,8 +1402,6 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch }: {
                   {voiceListening ? <Square size={11}/> : <Mic size={14}/>}
                   {voiceListening ? t("ui_414") : t("ui_412")}
                 </button>
-                {canRetry ? (<button className="button button-small" type="button" disabled={sending || deciding !== null} onClick={() => void retryRun()}>
-                    <RotateCcw size={13}/>{t("ui_094")}</button>) : null}
                 <div className="composer-preferences" ref={preferencesRef}>
                   <button className="composer-model-trigger" type="button" disabled={preferenceLocked} aria-haspopup="dialog" aria-expanded={preferencesOpen} aria-label={t("ui_516")} title={modelListError ? t("ui_526", { p0: modelListError }) : (modelConfig?.chatModel ?? t("ui_525"))} onClick={() => setPreferencesOpen((open) => !open)}>
                     <span className="composer-model-name">{currentModelLabel}</span>

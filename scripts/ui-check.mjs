@@ -452,20 +452,6 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
         }
         if (cmd === "resize_interactive_terminal") return null;
         if (cmd === "close_interactive_terminal") return true;
-        if (cmd === "agent_retry") {
-          const nowIso = new Date().toISOString();
-          return {
-            taskId: args.taskId,
-            status: "completed",
-            messages: [
-              { id: 301, role: "user", content: "测试取消", reasoningContent: "", toolCalls: [], toolCallId: null, name: null, createdAt: nowIso },
-              { id: 302, role: "assistant", content: "重试成功", reasoningContent: "", toolCalls: [], toolCallId: null, name: null, createdAt: nowIso },
-            ],
-            pending: [],
-            memoryReferences: [],
-            knowledgeReferences: [],
-          };
-        }
         if (cmd === "save_model_config") {
           const input = args.input ?? {};
           const current = mockData.get_model_config ?? {};
@@ -921,7 +907,7 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
   await browser.close();
 }
 
-// 9) Stop a live model response and retry the last user message.
+// 9) Stop a live model response; it returns to Send with no Retry button.
 {
   const { browser, page, errors } = await open(makeMocks());
   await page.waitForTimeout(250);
@@ -934,31 +920,23 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
   await page.waitForTimeout(450);
   const cancelledLabel = (await page.locator(".chat-title .eyebrow").innerText()).trim();
   const retryCount = await page.getByRole("button", { name: "重试" }).count();
+  const primaryAfterStop = (await page.locator(".composer-actions .button-primary").innerText()).trim();
+  const composerCompactAfterStop = ((await page.locator(".composer").getAttribute("class")) ?? "").split(/\s+/).includes("composer-compact");
   await page.screenshot({ path: path.join(outDir, "ui-13-chat-cancelled.png") });
-  if (retryCount > 0) {
-    await page.getByRole("button", { name: "重试" }).click();
-  }
-  await page.waitForTimeout(300);
-  const retriedLabel =
-    (await page.locator(".chat-title .eyebrow").count()) > 0
-      ? (await page.locator(".chat-title .eyebrow").innerText()).trim()
-      : "对话";
-  const retriedRows = await page.locator(".bubble-row").count();
   console.log(
-    "cancel-retry: stop",
+    "cancel-stop: stop",
     stopCount,
     "cancelled",
     cancelledLabel,
-    "retry",
+    "retryButtons",
     retryCount,
-    "afterRetry",
-    retriedLabel,
-    "rows",
-    retriedRows,
+    "primary",
+    primaryAfterStop,
+    "composerCompact",
+    composerCompactAfterStop,
     "errors:",
     errors,
   );
-  await page.screenshot({ path: path.join(outDir, "ui-14-chat-retried.png") });
   await browser.close();
 }
 
@@ -1050,6 +1028,7 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
   await page.waitForTimeout(500);
   const cancelledLabel = (await page.locator(".chat-title .eyebrow").innerText()).trim();
   const retryCount = await page.getByRole("button", { name: "重试" }).count();
+  const primaryAfterStop = (await primary.innerText()).trim();
   console.log(
     "stop-button: runningLabel",
     runningLabel,
@@ -1077,8 +1056,10 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
     advanced && labelAfterEnter === "停止" && !pausedBadge,
     "stopped",
     cancelledLabel,
-    "retry",
+    "retryButtons",
     retryCount,
+    "primaryAfterStop",
+    primaryAfterStop,
     "errors:",
     errors,
   );

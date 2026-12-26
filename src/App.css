@@ -4350,7 +4350,7 @@ body {
   z-index: 1;
 }
 
-/* Composer run controls (stop / retry) */
+/* Composer run controls (stop) */
 .composer-actions {
   display: flex;
   flex: 0 0 auto;
