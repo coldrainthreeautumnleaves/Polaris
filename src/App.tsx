@@ -1031,6 +1031,12 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch }: {
             return;
         if (event.nativeEvent.isComposing)
             return;
+        if (live !== null && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey) {
+            event.preventDefault();
+            if (!event.repeat)
+                void togglePause();
+            return;
+        }
         if (event.ctrlKey || event.metaKey) {
             event.preventDefault();
             if (!event.repeat)
@@ -1455,10 +1461,6 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch }: {
                   {voiceListening ? <Square size={11}/> : <Mic size={14}/>}
                   {voiceListening ? t("ui_414") : t("ui_412")}
                 </button>
-                {live !== null ? (<button className="button button-small composer-pause" type="button" disabled={pausing || cancelling || !activeRunTaskId} onClick={() => void togglePause()}>
-                    {paused ? <Play size={13}/> : <Pause size={13}/>}
-                    {pausing ? t("ui_089") : paused ? t("ui_090") : t("ui_091")}
-                  </button>) : null}
                 {live !== null || decidingTerminal ? (<button className="button button-small composer-stop" type="button" disabled={cancelling || !activeRunTaskId} onClick={() => void cancelRun()}>
                     <Square size={11}/>
                     {cancelling ? t("ui_092") : t("ui_093")}
@@ -1500,8 +1502,11 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch }: {
                       </div>
                     </div>) : null}
                 </div>
-                <button className="button button-primary" type="submit" disabled={sending || pendingCount > 0 || modelReady === false || (draft.trim().length === 0 && attachments.length === 0)} aria-busy={sending}>
-                  {sending ? <RefreshCw size={15} className="spin"/> : <Send size={15}/>}{t("ui_095")}</button>
+                {live !== null ? (<button className="button button-primary composer-pause" type="button" disabled={pausing || cancelling || !activeRunTaskId} onClick={() => void togglePause()}>
+                    {pausing ? <RefreshCw size={15} className="spin"/> : paused ? <Play size={15}/> : <Pause size={15}/>}
+                    {pausing ? t("ui_089") : paused ? t("ui_090") : t("ui_091")}
+                  </button>) : (<button className="button button-primary" type="submit" disabled={sending || pendingCount > 0 || modelReady === false || (draft.trim().length === 0 && attachments.length === 0)} aria-busy={sending}>
+                    {sending ? <RefreshCw size={15} className="spin"/> : <Send size={15}/>}{t("ui_095")}</button>)}
               </div>
             </div>
           </form>

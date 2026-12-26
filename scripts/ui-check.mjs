@@ -813,8 +813,8 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
   await browser.close();
 }
 
-// 6) Sending a message shows the user bubble immediately, keeps the button label
-//    stable and streams the answer into the same chat stream.
+// 6) Sending a message shows the user bubble immediately, morphs the primary
+//    button into pause while streaming, and streams into the same chat stream.
 {
   const { browser, page, errors } = await open(makeMocks());
   await page.waitForTimeout(250);
@@ -823,7 +823,9 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
   await page.waitForTimeout(30);
   const earlyPending = await page.locator(".pending-user-bubble").count();
   const earlyLive = await page.locator(".live-bubble").count();
-  const earlyButton = (await page.locator(".composer button[type=submit]").innerText()).trim();
+  const earlyButton = (await page.locator(".composer-actions .button-primary").innerText()).trim();
+  const primaryButtons = await page.locator(".composer-actions .button-primary").count();
+  const submitButtonsWhileRunning = await page.locator(".composer button[type=submit]").count();
   await page.waitForTimeout(300);
   const midLiveText = (await page.locator(".live-bubble").innerText()).replace(/\s+/g, " ");
   await page.screenshot({ path: path.join(outDir, "ui-08-chat-live-after-send.png") });
@@ -838,6 +840,10 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
     earlyLive,
     "button",
     JSON.stringify(earlyButton),
+    "primaryButtons",
+    primaryButtons,
+    "submitButtonsWhileRunning",
+    submitButtonsWhileRunning,
     "mid:",
     midLiveText.slice(0, 180),
     "finalPending",
@@ -1040,10 +1046,13 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
   await page.waitForTimeout(200);
   const pausedLabel = (await page.locator(".chat-title .eyebrow").innerText()).trim();
   const pausedButton = (await page.locator(".composer-pause").innerText()).trim();
+  const primaryButtons = await page.locator(".composer-actions .button-primary").count();
+  const submitButtonsWhileRunning = await page.locator(".composer button[type=submit]").count();
   const beforeText = await page.locator(".live-bubble").innerText();
   await page.waitForTimeout(450);
   const duringText = await page.locator(".live-bubble").innerText();
-  await page.locator(".composer-pause").click();
+  await page.locator(".composer textarea").focus();
+  await page.locator(".composer textarea").press("Enter");
   await page.waitForTimeout(100);
   const resumedLabel = (await page.locator(".composer-pause").innerText()).trim();
   await page.waitForTimeout(1400);
@@ -1057,6 +1066,10 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
     pausedLabel,
     "button",
     pausedButton,
+    "primaryButtons",
+    primaryButtons,
+    "submitButtonsWhileRunning",
+    submitButtonsWhileRunning,
     "frozen",
     beforeText === duringText,
     "resumedButton",
