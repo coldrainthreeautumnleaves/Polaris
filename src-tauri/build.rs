@@ -39,6 +39,8 @@ const APP_COMMANDS: &[&str] = &[
     "rebuild_embeddings",
     "get_model_config",
     "save_model_config",
+    "set_chat_preferences",
+    "list_chat_models",
     "clear_model_api_key",
     "test_model_provider",
     "list_tasks",

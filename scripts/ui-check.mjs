@@ -110,11 +110,15 @@ function makeMocks(overrides = {}) {
       chatModel: "deepseek-chat",
       embeddingModel: "text-embedding-3-small",
       hasApiKey: true,
-    hasEmbeddingApiKey: true,
-    keyringAvailable: true,
-    reasoningEffort: "high",
-    apiFormat: "openai",
-  },
+      hasEmbeddingApiKey: true,
+      keyringAvailable: true,
+      reasoningEffort: "high",
+      apiFormat: "openai",
+    },
+    list_chat_models: [
+      { id: "deepseek-chat", label: "DeepSeek Chat" },
+      { id: "deepseek-reasoner", label: "DeepSeek Reasoner" },
+    ],
     embedding_status: {
       configured: true,
       embeddingModel: "text-embedding-3-small",
@@ -233,8 +237,19 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
           const taskId = args.taskId ?? "stream-task";
           const streamId = `stream-${Date.now()}`;
           const nowIso = new Date().toISOString();
+          const attachmentViews = (Array.isArray(args.attachments) ? args.attachments : []).map((item) => ({
+            name: String(item?.name ?? ""),
+            chars: Array.from(String(item?.content ?? "")).length,
+          }));
+          window.__lastAgentSend = {
+            content: args.content,
+            attachments: Array.isArray(args.attachments) ? args.attachments : [],
+          };
           if (!args.taskId) {
-            const title = Array.from((args.content ?? "").split(/\r?\n/, 1)[0] ?? "新任务").slice(0, 80).join("");
+            const titleSource = args.content && String(args.content).trim()
+              ? String(args.content).split(/\r?\n/, 1)[0]
+              : (attachmentViews[0]?.name ?? "新任务");
+            const title = Array.from(titleSource).slice(0, 80).join("");
             mockData.list_tasks = [
               { id: taskId, title, status: "active", workingDir: null, createdAt: nowIso, updatedAt: nowIso },
               ...(Array.isArray(mockData.list_tasks) ? mockData.list_tasks : []),
@@ -246,7 +261,7 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
             taskId,
             status: "cancelled",
             messages: [
-              { id: 101, role: "user", content: args.content, reasoningContent: "", toolCalls: [], toolCallId: null, name: null, createdAt: nowIso },
+              { id: 101, role: "user", content: args.content, reasoningContent: "", attachments: attachmentViews, toolCalls: [], toolCallId: null, name: null, createdAt: nowIso },
             ],
             pending: [],
             memoryReferences: [],
@@ -277,8 +292,8 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
             taskId,
             status: "completed",
             messages: [
-              { id: 101, role: "user", content: args.content, reasoningContent: "", toolCalls: [], toolCallId: null, name: null, createdAt: nowIso },
-              { id: 102, role: "assistant", content: answer, reasoningContent: reasoning, toolCalls: [], toolCallId: null, name: null, createdAt: nowIso },
+              { id: 101, role: "user", content: args.content, reasoningContent: "", attachments: attachmentViews, toolCalls: [], toolCallId: null, name: null, createdAt: nowIso },
+              { id: 102, role: "assistant", content: answer, reasoningContent: reasoning, attachments: [], toolCalls: [], toolCallId: null, name: null, createdAt: nowIso },
             ],
             pending: [],
             memoryReferences: [],
@@ -478,6 +493,21 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
             hasEmbeddingApiKey: Boolean(current.hasEmbeddingApiKey || input.embeddingApiKey),
             reasoningEffort: input.reasoningEffort ?? current.reasoningEffort ?? "high",
             apiFormat: input.apiFormat ?? current.apiFormat ?? "openai",
+          };
+          return mockData.get_model_config;
+        }
+        if (cmd === "set_chat_preferences") {
+          const current = mockData.get_model_config ?? {};
+          mockData.get_model_config = {
+            ...current,
+            chatModel: args.model ?? current.chatModel,
+            reasoningEffort: args.reasoningEffort !== null && args.reasoningEffort !== undefined
+              ? args.reasoningEffort
+              : current.reasoningEffort,
+          };
+          window.__chatPreferences = {
+            chatModel: mockData.get_model_config.chatModel,
+            reasoningEffort: mockData.get_model_config.reasoningEffort,
           };
           return mockData.get_model_config;
         }
@@ -1677,6 +1707,60 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
   const speakButtons = await page.getByRole("button", { name: "朗读回复" }).count();
   console.log("voice-input:", "draft:", voiceDraft, "started:", speechStarted, "filled:", voiceDraft === "这是语音测试", "readAloudButtons:", speakButtons, "errors:", errors);
   await page.screenshot({ path: path.join(outDir, "ui-32-voice-input.png") });
+  await browser.close();
+}
+
+// 27b) Composer file picker, model switch and reasoning-effort controls.
+{
+  const { browser, page, errors } = await open(makeMocks());
+  await page.waitForTimeout(450);
+  const composer = page.locator(".composer");
+  const addButton = page.getByRole("button", { name: "添加文件" });
+  const modelSelect = page.getByRole("combobox", { name: "切换模型" });
+  const effortSelect = page.getByRole("combobox", { name: "思考强度" });
+  const modelOptionTexts = await modelSelect.locator("option").allInnerTexts();
+  const effortOptionTexts = await effortSelect.locator("option").allInnerTexts();
+  await composer.locator('input[type="file"]').setInputFiles({
+    name: "notes.txt",
+    mimeType: "text/plain",
+    buffer: Buffer.from("附件第一行\n附件第二行", "utf8"),
+  });
+  await page.waitForTimeout(200);
+  const chipVisible = (await composer.locator(".composer-attachment").count()) === 1;
+  const addDisabled = await addButton.isDisabled();
+  await page.screenshot({ path: path.join(outDir, "ui-35-composer-attachments.png") });
+  await modelSelect.selectOption("deepseek-reasoner");
+  await page.waitForTimeout(200);
+  await effortSelect.selectOption("max");
+  await page.waitForTimeout(200);
+  const preferences = await page.evaluate(() => window.__chatPreferences ?? null);
+  const modelValue = await modelSelect.inputValue();
+  const effortValue = await effortSelect.inputValue();
+  await page.locator(".composer textarea").fill("请阅读附件并回答");
+  await page.getByRole("button", { name: "发送" }).click();
+  await page.waitForTimeout(1700);
+  const sent = await page.evaluate(() => window.__lastAgentSend ?? null);
+  const chipCountInChat = await page.locator(".chat-stream .attachment-pill").count();
+  const chipText = chipCountInChat > 0
+    ? await page.locator(".chat-stream .attachment-pill").first().innerText()
+    : "";
+  await page.screenshot({ path: path.join(outDir, "ui-36-chat-attachments.png") });
+  console.log(
+    "composer-attachments:",
+    "addFileButton:", (await addButton.count()) === 1,
+    "addDisabledAtLimit:", addDisabled,
+    "modelOptions:", JSON.stringify(modelOptionTexts),
+    "effortOptions:", JSON.stringify(effortOptionTexts),
+    "chip:", chipVisible,
+    "model:", modelValue === "deepseek-reasoner",
+    "effort:", effortValue === "max",
+    "prefs:", JSON.stringify(preferences),
+    "sentFiles:", JSON.stringify((sent?.attachments ?? []).map((item) => item.name)),
+    "sentFirst:", JSON.stringify(sent?.attachments?.[0]?.content ?? ""),
+    "chatChip:", chipCountInChat >= 1,
+    "chipText:", JSON.stringify(chipText),
+    "errors:", errors,
+  );
   await browser.close();
 }
 

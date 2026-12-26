@@ -1,7 +1,7 @@
 use rusqlite::{Connection, OptionalExtension, params};
 use std::path::Path;
 
-pub const SCHEMA_VERSION: i64 = 6;
+pub const SCHEMA_VERSION: i64 = 7;
 
 /// Open the local SQLite database and apply the schema.
 ///
@@ -127,6 +127,7 @@ pub fn init_schema(conn: &Connection) -> rusqlite::Result<()> {
             role TEXT NOT NULL,
             content TEXT NOT NULL,
             reasoning_content TEXT NOT NULL DEFAULT '',
+            attachments_json TEXT NOT NULL DEFAULT '[]',
             tool_calls_json TEXT,
             tool_call_id TEXT,
             name TEXT,
@@ -279,6 +280,12 @@ pub fn init_schema(conn: &Connection) -> rusqlite::Result<()> {
         "agent_messages",
         "reasoning_content",
         "reasoning_content TEXT NOT NULL DEFAULT ''",
+    )?;
+    ensure_column(
+        conn,
+        "agent_messages",
+        "attachments_json",
+        "attachments_json TEXT NOT NULL DEFAULT '[]'",
     )?;
     ensure_fts_trigram(conn)?;
     conn.execute(

@@ -55,6 +55,8 @@
     "allow-rebuild-embeddings",
     "allow-get-model-config",
     "allow-save-model-config",
+    "allow-set-chat-preferences",
+    "allow-list-chat-models",
     "allow-clear-model-api-key",
     "allow-test-model-provider",
     "allow-list-tasks",

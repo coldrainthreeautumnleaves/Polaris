@@ -6,7 +6,7 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { check as checkForUpdate } from "@tauri-apps/plugin-updater";
 import { register as registerGlobalShortcut, unregister as unregisterGlobalShortcut } from "@tauri-apps/plugin-global-shortcut";
-import { Bell, BookOpen, BrainCircuit, Check, Copy, Database, Download, HardDriveDownload, Mic, Minus, Palette, Pause, Play, Plus, RefreshCw, RotateCcw, Save, Send, Server, Settings, Shapes, Sparkles, Square, SquareTerminal, Trash2, Upload, X, } from "lucide-react";
+import { Bell, BookOpen, BrainCircuit, Check, Copy, Database, Download, HardDriveDownload, Mic, Minus, Palette, Paperclip, Pause, Play, Plus, RefreshCw, RotateCcw, Save, Send, Server, Settings, Shapes, Sparkles, Square, SquareTerminal, Trash2, Upload, X, } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { Terminal as XTerm } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
@@ -45,6 +45,39 @@ function loadStoredTheme(): ThemeId {
 }
 const VOICE_HOTKEY = "CommandOrControl+Alt+V";
 const VOICE_HOTKEY_LABEL = "Ctrl+Alt+V";
+const MAX_CHAT_ATTACHMENTS = 5;
+const MAX_CHAT_ATTACHMENT_CHARS = 60_000;
+const MAX_CHAT_ATTACHMENT_TOTAL_CHARS = 120_000;
+const MAX_CHAT_ATTACHMENT_BYTES = 256 * 1024;
+const CHAT_ATTACHMENT_ACCEPT = ".txt,.md,.markdown,.json,.csv,.tsv,.log,.xml,.yaml,.yml,.toml,.ini,.cfg,.conf,.js,.jsx,.ts,.tsx,.css,.html,.htm,.rs,.py,.java,.go,.c,.h,.cpp,.cs,.sh,.ps1,.bat,.sql,.env,text/*";
+const CHAT_EFFORT_OPTIONS: { value: string; labelKey: string }[] = [
+    { value: "", labelKey: "ui_519" },
+    { value: "minimal", labelKey: "ui_520" },
+    { value: "low", labelKey: "ui_521" },
+    { value: "medium", labelKey: "ui_522" },
+    { value: "high", labelKey: "ui_523" },
+    { value: "max", labelKey: "ui_524" },
+];
+function shortModelLabel(id: string): string {
+    const trimmed = id.trim();
+    const parts = trimmed.split("/");
+    const last = parts[parts.length - 1] ?? trimmed;
+    return last || trimmed;
+}
+async function readTextAttachment(file: File): Promise<string> {
+    const buffer = await file.arrayBuffer();
+    try {
+        return new TextDecoder("utf-8", { fatal: true }).decode(buffer);
+    }
+    catch {
+        try {
+            return new TextDecoder("gb18030").decode(buffer);
+        }
+        catch {
+            return new TextDecoder("utf-8").decode(buffer);
+        }
+    }
+}
 type SettingsTabInfo = {
     id: SettingsTab;
     label: string;
@@ -182,6 +215,18 @@ type ModelConfigView = {
     reasoningEffort: string;
     apiFormat: string;
 };
+type ChatModelOption = {
+    id: string;
+    label: string;
+};
+type ChatAttachmentInfo = {
+    name: string;
+    chars: number;
+};
+type ComposerAttachment = ChatAttachmentInfo & {
+    id: string;
+    content: string;
+};
 type ProviderTestReport = {
     ok: boolean;
     kind: string;
@@ -260,6 +305,7 @@ type AgentMessage = {
     role: "user" | "assistant" | "tool";
     content: string;
     reasoningContent: string;
+    attachments?: ChatAttachmentInfo[];
     toolCalls: AgentToolCall[];
     toolCallId: string | null;
     name: string | null;
@@ -419,10 +465,17 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch }: {
         content: string;
     } | null>(null);
     const [pendingUserText, setPendingUserText] = useState<string | null>(null);
+    const [pendingAttachments, setPendingAttachments] = useState<ChatAttachmentInfo[]>([]);
+    const [attachments, setAttachments] = useState<ComposerAttachment[]>([]);
+    const [modelConfig, setModelConfig] = useState<ModelConfigView | null>(null);
+    const [modelOptions, setModelOptions] = useState<ChatModelOption[]>([]);
+    const [modelListError, setModelListError] = useState<string | null>(null);
+    const [preferenceBusy, setPreferenceBusy] = useState(false);
     const chatStreamRef = useRef<HTMLElement | null>(null);
     const stickToBottomRef = useRef(true);
     const lastChatScrollTopRef = useRef(0);
     const composerRef = useRef<HTMLTextAreaElement | null>(null);
+    const attachmentInputRef = useRef<HTMLInputElement | null>(null);
     const enterHoldTimerRef = useRef<number | null>(null);
     const enterHeldRef = useRef(false);
     const [voiceListening, setVoiceListening] = useState(false);
@@ -631,12 +684,15 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch }: {
         void invoke<ModelConfigView>("get_model_config")
             .then((config) => {
             if (alive) {
+                setModelConfig(config);
                 setModelReady(config.hasApiKey && config.baseUrl.trim().length > 0 && config.chatModel.trim().length > 0);
             }
         })
             .catch(() => {
-            if (alive)
+            if (alive) {
+                setModelConfig(null);
                 setModelReady(false);
+            }
         });
         if (settingsEpoch > 0) {
             void refreshTasks();
@@ -645,6 +701,34 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch }: {
             alive = false;
         };
     }, [settingsEpoch, refreshTasks]);
+    useEffect(() => {
+        let alive = true;
+        if (!modelConfig || !modelConfig.hasApiKey || !modelConfig.baseUrl.trim()) {
+            setModelOptions([]);
+            setModelListError(null);
+            return () => {
+                alive = false;
+            };
+        }
+        void invoke<ChatModelOption[]>("list_chat_models")
+            .then((list) => {
+            if (!alive)
+                return;
+            setModelOptions(Array.isArray(list)
+                ? list.filter((item) => Boolean(item && typeof item.id === "string" && item.id.trim()))
+                : []);
+            setModelListError(null);
+        })
+            .catch((err) => {
+            if (!alive)
+                return;
+            setModelOptions([]);
+            setModelListError(errorText(err));
+        });
+        return () => {
+            alive = false;
+        };
+    }, [modelConfig?.baseUrl, modelConfig?.hasApiKey, modelConfig?.apiFormat, settingsEpoch]);
     const pendingCount = view?.pending.length ?? 0;
     const openTask = async (taskId: string) => {
         if (!taskId || taskId === view?.taskId)
@@ -660,6 +744,7 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch }: {
         try {
             setView(await invoke<AgentView>("agent_get_state", { taskId }));
             setDraft("");
+            setAttachments([]);
         }
         catch (err) {
             setError(errorText(err));
@@ -677,6 +762,7 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch }: {
         setLive(null);
         stickToBottomRef.current = true;
         setDraft("");
+        setAttachments([]);
         setError(null);
     };
     const requestDeleteTask = (task: TaskSummary) => {
@@ -697,7 +783,9 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch }: {
                 setView(null);
                 setLive(null);
                 setPendingUserText(null);
+                setPendingAttachments([]);
                 setDraft("");
+                setAttachments([]);
                 stickToBottomRef.current = true;
             }
             await Promise.all([refreshTasks(), refreshOverview()]);
@@ -709,10 +797,85 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch }: {
             setDeletingTaskId(null);
         }
     };
+    const removeAttachment = (id: string) => {
+        setAttachments((current) => current.filter((item) => item.id !== id));
+    };
+    const addAttachments = async (event: ChangeEvent<HTMLInputElement>) => {
+        const input = event.currentTarget;
+        const files = Array.from(input.files ?? []);
+        input.value = "";
+        if (files.length === 0)
+            return;
+        const next = [...attachments];
+        const errors: string[] = [];
+        let totalChars = next.reduce((sum, item) => sum + item.chars, 0);
+        for (const file of files) {
+            if (next.length >= MAX_CHAT_ATTACHMENTS) {
+                errors.push(t("ui_508", { p0: String(MAX_CHAT_ATTACHMENTS) }));
+                break;
+            }
+            if (file.size > MAX_CHAT_ATTACHMENT_BYTES) {
+                errors.push(t("ui_509", { p0: file.name, p1: String(Math.round(MAX_CHAT_ATTACHMENT_BYTES / 1024)) }));
+                continue;
+            }
+            let text: string;
+            try {
+                text = await readTextAttachment(file);
+            }
+            catch (err) {
+                errors.push(t("ui_512", { p0: `${file.name}: ${errorText(err)}` }));
+                continue;
+            }
+            if (text.includes("\u0000") || text.includes("\uFFFD")) {
+                errors.push(t("ui_511", { p0: file.name }));
+                continue;
+            }
+            if (text.length === 0) {
+                errors.push(t("ui_527", { p0: file.name }));
+                continue;
+            }
+            const chars = Array.from(text).length;
+            if (chars > MAX_CHAT_ATTACHMENT_CHARS) {
+                errors.push(t("ui_510", { p0: file.name, p1: String(MAX_CHAT_ATTACHMENT_CHARS) }));
+                continue;
+            }
+            if (totalChars + chars > MAX_CHAT_ATTACHMENT_TOTAL_CHARS) {
+                errors.push(t("ui_513", { p0: String(MAX_CHAT_ATTACHMENT_TOTAL_CHARS) }));
+                continue;
+            }
+            next.push({ id: `${Date.now()}-${next.length}-${file.name}`, name: file.name, content: text, chars });
+            totalChars += chars;
+        }
+        setAttachments(next);
+        setError(errors.length > 0 ? errors.join(" ") : null);
+    };
+    const updateChatPreferences = async (patch: {
+        model?: string;
+        reasoningEffort?: string;
+    }) => {
+        if (preferenceBusy)
+            return;
+        setPreferenceBusy(true);
+        try {
+            const next = await invoke<ModelConfigView>("set_chat_preferences", {
+                model: patch.model ?? null,
+                reasoningEffort: patch.reasoningEffort ?? null,
+            });
+            setModelConfig(next);
+            setModelReady(next.hasApiKey && next.baseUrl.trim().length > 0 && next.chatModel.trim().length > 0);
+        }
+        catch (err) {
+            setError(errorText(err));
+        }
+        finally {
+            setPreferenceBusy(false);
+        }
+    };
     const submit = async (event?: FormEvent, overrideText?: string) => {
         event?.preventDefault();
         const text = (overrideText ?? draft).trim();
-        if (!text || sending || pendingCount > 0)
+        const sentAttachments = attachments;
+        if ((!text && sentAttachments.length === 0) || sending || pendingCount > 0)
             return;
         if (voiceListening) {
             recognitionRef.current?.abort();
@@ -721,19 +884,22 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch }: {
         }
         const creatingTask = !view?.taskId;
         if (creatingTask) {
-            const firstLine = text.split(/\r?\n/, 1)[0]?.trim() || t("ui_032");
+            const firstLine = text.split(/\r?\n/, 1)[0]?.trim() || sentAttachments[0]?.name || t("ui_032");
             setOptimisticTaskTitle(Array.from(firstLine).slice(0, 80).join(""));
         }
         setSending(true);
         setLive(null);
         stickToBottomRef.current = true;
         setPendingUserText(text);
+        setPendingAttachments(sentAttachments.map((item) => ({ name: item.name, chars: item.chars })));
         setDraft("");
+        setAttachments([]);
         setError(null);
         try {
             const next = await invoke<AgentView>("agent_send", {
                 taskId: view?.taskId ?? null,
                 content: text,
+                attachments: sentAttachments.map((item) => ({ name: item.name, content: item.content })),
             });
             setView(next);
             setPendingUserText(null);
@@ -743,11 +909,13 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch }: {
         catch (err) {
             setError(errorText(err));
             setDraft((current) => (current.trim().length > 0 ? current : text));
+            setAttachments((current) => (current.length > 0 ? current : sentAttachments));
         }
         finally {
             setSending(false);
             setLive(null);
             setPendingUserText(null);
+            setPendingAttachments([]);
             if (creatingTask)
                 setOptimisticTaskTitle(null);
         }
@@ -953,6 +1121,30 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch }: {
         pendingCount === 0 &&
         modelReady !== false &&
         (view?.status === "cancelled" || error !== null);
+    const availableModels: ChatModelOption[] = [];
+    if (modelConfig) {
+        const currentModel = modelConfig.chatModel.trim();
+        if (currentModel) {
+            const listed = modelOptions.find((item) => item.id === currentModel);
+            availableModels.push(listed ?? { id: currentModel, label: shortModelLabel(currentModel) });
+        }
+        for (const item of modelOptions) {
+            if (!availableModels.some((existing) => existing.id === item.id))
+                availableModels.push(item);
+        }
+    }
+    const activeEffort = (modelConfig?.reasoningEffort ?? "").trim().toLowerCase();
+    const effortOptions = CHAT_EFFORT_OPTIONS.some((option) => option.value === activeEffort)
+        ? CHAT_EFFORT_OPTIONS
+        : [{ value: activeEffort, labelKey: "" }, ...CHAT_EFFORT_OPTIONS];
+    const preferenceLocked = preferenceBusy ||
+        sending ||
+        deciding !== null ||
+        cancelling ||
+        live !== null ||
+        pendingCount > 0 ||
+        modelReady !== true ||
+        !modelConfig;
     const suggestions = [
         t("ui_034"),
         t("ui_035"),
@@ -1074,6 +1266,13 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch }: {
                           <div className="reasoning-text">{message.reasoningContent}</div>
                         </details>) : null}
                       {message.content}
+                      {message.role === "user" && (message.attachments?.length ?? 0) > 0 ? (<div className="bubble-attachments">
+                          {(message.attachments ?? []).map((attachment, index) => (<span className="attachment-pill" key={`${attachment.name}-${index}`}>
+                              <Paperclip size={12} aria-hidden="true"/>
+                              <span className="attachment-name">{attachment.name}</span>
+                              <small>{t("ui_515", { p0: String(attachment.chars) })}</small>
+                            </span>))}
+                        </div>) : null}
                       {message.role === "assistant" && message.toolCalls.length > 0 ? (<div className="bubble-tool-hint">{t("ui_063")}{message.toolCalls.map((call) => call.name).join("、")}
                         </div>) : null}
                     </div>
@@ -1082,7 +1281,15 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch }: {
 
             {pendingUserText !== null ? (<div className="bubble-row bubble-user pending-user-bubble">
                 <div className="bubble-avatar">{t("ui_061")}</div>
-                <div className="bubble">{pendingUserText}</div>
+                <div className="bubble">{pendingUserText}
+                  {pendingAttachments.length > 0 ? (<div className="bubble-attachments">
+                      {pendingAttachments.map((attachment, index) => (<span className="attachment-pill" key={`${attachment.name}-${index}`}>
+                          <Paperclip size={12} aria-hidden="true"/>
+                          <span className="attachment-name">{attachment.name}</span>
+                          <small>{t("ui_515", { p0: String(attachment.chars) })}</small>
+                        </span>))}
+                    </div>) : null}
+                </div>
               </div>) : null}
 
             {live ? (<div className="bubble-row bubble-assistant live-bubble">
@@ -1188,12 +1395,28 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch }: {
           {error ? <div className="chat-error"><Notice tone="error">{error}</Notice></div> : null}
           {voiceError ? <div className="chat-error"><Notice tone="error">{voiceError}</Notice></div> : null}
           {pendingCount > 0 ? (<div className="chat-pending-note">{t("ui_082")}{pendingCount}{t("ui_083")}</div>) : null}
-          <form className="composer" onSubmit={submit}>
+          <form className={`composer${sending || deciding !== null || live !== null || canRetry ? " composer-compact" : ""}`} onSubmit={submit}>
+            {attachments.length > 0 ? (<div className="composer-attachments">
+                {attachments.map((attachment) => (<span className="composer-attachment" key={attachment.id}>
+                    <Paperclip size={12} aria-hidden="true"/>
+                    <span className="attachment-name">{attachment.name}</span>
+                    <small>{t("ui_515", { p0: String(attachment.chars) })}</small>
+                    <button className="composer-attachment-remove" type="button" disabled={sending} aria-label={t("ui_514", { p0: attachment.name })} title={t("ui_514", { p0: attachment.name })} onClick={() => removeAttachment(attachment.id)}>
+                      <X size={12}/>
+                    </button>
+                  </span>))}
+              </div>) : null}
             <textarea value={draft} aria-label={t("ui_084")} disabled={pendingCount > 0} ref={composerRef} onChange={(event) => setDraft(event.target.value)} onKeyDown={handleComposerKeyDown} onKeyUp={handleComposerKeyUp} onBlur={handleComposerBlur} placeholder={modelReady === false
             ? t("ui_085") : pendingCount > 0
             ? t("ui_086") : t("ui_087")} rows={3}/>
             <div className="composer-row">
-              <span className="small muted">{t("ui_088")}</span>
+              <div className="composer-start">
+                <button className="composer-icon-button" type="button" disabled={sending || pendingCount > 0 || deciding !== null || attachments.length >= MAX_CHAT_ATTACHMENTS} aria-label={t("ui_507")} title={t("ui_507")} onClick={() => attachmentInputRef.current?.click()}>
+                  <Plus size={16}/>
+                </button>
+                <input ref={attachmentInputRef} className="visually-hidden" type="file" multiple accept={CHAT_ATTACHMENT_ACCEPT} tabIndex={-1} aria-hidden="true" onChange={(event) => void addAttachments(event)}/>
+                <span className="small muted composer-hint">{t("ui_088")}</span>
+              </div>
               <div className="composer-actions">
                 <button className={`button button-small composer-voice${voiceListening ? " is-listening" : ""}`} type="button" disabled={!voiceInputSupported || sending || pendingCount > 0 || deciding !== null} aria-label={voiceListening ? t("ui_413") : t("ui_412")} aria-pressed={voiceListening} onClick={toggleVoiceInput}>
                   {voiceListening ? <Square size={11}/> : <Mic size={14}/>}
@@ -1209,7 +1432,13 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch }: {
                   </button>) : null}
                 {canRetry ? (<button className="button button-small" type="button" disabled={sending || deciding !== null} onClick={() => void retryRun()}>
                     <RotateCcw size={13}/>{t("ui_094")}</button>) : null}
-                <button className="button button-primary" type="submit" disabled={sending || pendingCount > 0 || modelReady === false || draft.trim().length === 0} aria-busy={sending}>
+                <select className="composer-select composer-model-select" aria-label={t("ui_516")} title={modelListError ? t("ui_526", { p0: modelListError }) : (modelConfig?.chatModel ?? t("ui_525"))} value={modelConfig?.chatModel ?? ""} disabled={preferenceLocked} onChange={(event) => void updateChatPreferences({ model: event.target.value })}>
+                  {availableModels.length === 0 ? (<option value="">{t("ui_525")}</option>) : (availableModels.map((item) => (<option key={item.id} value={item.id} title={item.id}>{t("ui_518", { p0: item.label })}</option>)))}
+                </select>
+                <select className="composer-select composer-effort-select" aria-label={t("ui_517")} title={t("ui_517")} value={activeEffort} disabled={preferenceLocked} onChange={(event) => void updateChatPreferences({ reasoningEffort: event.target.value })}>
+                  {effortOptions.map((option) => (<option key={option.value} value={option.value}>{option.labelKey ? t(option.labelKey) : option.value}</option>))}
+                </select>
+                <button className="button button-primary" type="submit" disabled={sending || pendingCount > 0 || modelReady === false || (draft.trim().length === 0 && attachments.length === 0)} aria-busy={sending}>
                   {sending ? <RefreshCw size={15} className="spin"/> : <Send size={15}/>}{t("ui_095")}</button>
               </div>
             </div>
@@ -3035,7 +3264,9 @@ function ProviderSettingsPage() {
                     <span>{t("ui_263")}</span>
                     <select value={reasoningEffort} onChange={(event) => setReasoningEffort(event.target.value)}>
                       <option value="">{t("ui_264")}</option>
+                      <option value="minimal">minimal</option>
                       <option value="low">low</option>
+                      <option value="medium">medium</option>
                       <option value="high">high</option>
                       <option value="max">max</option>
                     </select>

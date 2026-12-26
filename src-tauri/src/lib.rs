@@ -134,6 +134,8 @@ pub fn run() {
             embeddings::rebuild_embeddings,
             settings::get_model_config,
             settings::save_model_config,
+            settings::set_chat_preferences,
+            settings::list_chat_models,
             settings::clear_model_api_key,
             settings::test_model_provider,
             tasks::list_tasks,

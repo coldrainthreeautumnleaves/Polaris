@@ -86,6 +86,15 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
   the draft. 0.2.5 adds a global hold-to-talk shortcut (Ctrl+Alt+V): the
   key-down starts speech recognition and key-up stops it even when the window
   is in the background. Coopanion's local sherpa-onnx ASR is not bundled yet.
+- **Composer attachments + quick model controls (0.2.11)**: the plus button in
+  the composer attaches up to five UTF-8/GB18030 text files (256 KB each,
+  60,000 chars each, 120,000 total) and sends them with the message.
+  Attachment text is stored with the user message and injected into the model
+  context as data only. The selects immediately left of Send switch the chat
+  model (loaded from the configured provider's `/models` endpoint, with
+  duplicate display names disambiguated by owner) and reasoning effort
+  (off/minimal/low/medium/high/max); changes are saved to the active chat
+  provider configuration.
 - **Custom prompt (0.2.6)**: the 记忆 settings page views, edits and saves a
   16,000-character custom prompt, imports markdown files, exports
   CUSTOM_PROMPT.md and copies it to the clipboard. Saved text is injected into the

@@ -866,6 +866,181 @@ body {
   border-color: transparent;
 }
 
+.app-shell .chat-panel .composer-attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 2px 0 10px;
+}
+
+.app-shell .composer-attachment,
+.app-shell .attachment-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  min-width: 0;
+  padding: 4px 8px;
+  color: var(--ui-ink-soft);
+  font-size: 12px;
+  line-height: 1.45;
+  white-space: nowrap;
+  background: #f4f4f5;
+  border: 1px solid var(--ui-border-soft);
+  border-radius: 8px;
+}
+
+.app-shell .composer-attachment {
+  padding-right: 4px;
+}
+
+.app-shell .composer-attachment svg,
+.app-shell .attachment-pill svg {
+  flex: 0 0 auto;
+  color: var(--ui-muted);
+}
+
+.app-shell .attachment-name {
+  min-width: 0;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.app-shell .composer-attachment small,
+.app-shell .attachment-pill small {
+  flex: 0 0 auto;
+  color: var(--ui-muted);
+  font-size: 11px;
+}
+
+.app-shell .composer-attachment-remove {
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  color: var(--ui-muted);
+  background: transparent;
+  border: 0;
+  border-radius: 5px;
+}
+
+.app-shell .composer-attachment-remove:hover:not(:disabled) {
+  color: var(--ui-ink);
+  background: #e4e4e7;
+}
+
+.app-shell .bubble-attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+  white-space: normal;
+}
+
+.app-shell .bubble-user .bubble > .bubble-attachments:first-child {
+  margin-top: 0;
+}
+
+.app-shell .composer-start {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.app-shell .composer-icon-button {
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  color: var(--ui-muted);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.app-shell .composer-icon-button:hover:not(:disabled) {
+  color: var(--ui-ink);
+  background: #f4f4f5;
+}
+
+.app-shell .composer-icon-button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.app-shell .composer-hint {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.app-shell .chat-panel .composer.composer-compact .composer-hint {
+  display: none;
+}
+
+.app-shell .chat-panel .composer.composer-compact .composer-start {
+  flex: 0 0 auto;
+}
+
+.app-shell .chat-panel .composer-actions {
+  align-items: center;
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.app-shell .composer-select {
+  flex: 0 1 auto;
+  width: auto;
+  max-width: 200px;
+  min-width: 0;
+  height: 32px;
+  padding: 0 26px 0 9px;
+  color: var(--ui-ink-soft);
+  font-size: 12px;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  background-color: transparent;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2363636d' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 8px center;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  box-shadow: none;
+  appearance: none;
+  -webkit-appearance: none;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.app-shell .composer-select:hover:not(:disabled) {
+  color: var(--ui-ink);
+  background-color: #f4f4f5;
+}
+
+.app-shell .composer-select:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.app-shell .composer-select:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.app-shell .composer-effort-select {
+  max-width: 132px;
+}
+
 /* ------------------------------------------------------------------ */
 /* Shared controls                                                     */
 /* ------------------------------------------------------------------ */
@@ -2688,6 +2863,38 @@ body {
   .app-shell .suggestion {
     padding: 10px 12px;
     font-size: 12.5px;
+  }
+
+  .app-shell .chat-panel .composer-row {
+    flex-wrap: wrap;
+    row-gap: 6px;
+    column-gap: 8px;
+  }
+
+  .app-shell .composer-start {
+    flex: 0 0 auto;
+  }
+
+  .app-shell .chat-panel .composer-actions {
+    flex: 1 1 0;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 4px;
+    min-width: 0;
+  }
+
+  .app-shell .composer-hint {
+    display: none;
+  }
+
+  .app-shell .composer-select {
+    max-width: 150px;
+    padding-right: 24px;
+    font-size: 11.5px;
+  }
+
+  .app-shell .composer-effort-select {
+    max-width: 110px;
   }
 }
 
