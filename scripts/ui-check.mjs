@@ -1635,9 +1635,10 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
           top: Math.round(stream.scrollTop),
           height: stream.clientHeight,
           scrollHeight: stream.scrollHeight,
-          scrollbarWidth: style?.scrollbarWidth,
-          panelAtRightEdge: Boolean(panel && Math.abs(panel.right - window.innerWidth) <= 1),
-          composerBottomFlush: Boolean(panel && composer && Math.abs(panel.bottom - composer.bottom) <= 1),
+        scrollbarWidth: style?.scrollbarWidth,
+        panelAtRightEdge: Boolean(panel && Math.abs(panel.right - window.innerWidth) <= 1),
+        composerBottomFlush: Boolean(panel && composer && Math.abs(panel.bottom - composer.bottom) <= 1),
+        composerViewportGap: composer ? Math.round(window.innerHeight - composer.bottom) : null,
         }
       : null;
   });
@@ -1654,6 +1655,8 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
     metrics?.panelAtRightEdge,
     "composerBottomFlush:",
     metrics?.composerBottomFlush,
+    "composerViewportGap:",
+    metrics?.composerViewportGap,
     "errors:",
     errors,
   );

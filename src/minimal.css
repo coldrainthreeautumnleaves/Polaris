@@ -105,6 +105,7 @@ body {
 
 .app-shell .chat-main {
   background: var(--ui-canvas);
+  padding-bottom: 16px;
 }
 
 /* Theme palettes only recolour the accent, never the surfaces. */
