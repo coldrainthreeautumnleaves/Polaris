@@ -6,7 +6,7 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { check as checkForUpdate } from "@tauri-apps/plugin-updater";
 import { register as registerGlobalShortcut, unregister as unregisterGlobalShortcut } from "@tauri-apps/plugin-global-shortcut";
-import { Bell, BookOpen, BrainCircuit, Check, ChevronDown, Copy, Database, Download, HardDriveDownload, Mic, Minus, Palette, Paperclip, Pause, Play, Plus, RefreshCw, RotateCcw, Save, Send, Server, Settings, Shapes, Sparkles, Square, SquareTerminal, Trash2, Upload, X, } from "lucide-react";
+import { Bell, BookOpen, BrainCircuit, Check, ChevronDown, Copy, Database, Download, HardDriveDownload, Mic, Minus, Palette, Paperclip, Plus, RefreshCw, RotateCcw, Save, Send, Server, Settings, Shapes, Sparkles, Square, SquareTerminal, Trash2, Upload, X, } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { Terminal as XTerm } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
@@ -455,8 +455,6 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch }: {
     const [sending, setSending] = useState(false);
     const [deciding, setDeciding] = useState<string | null>(null);
     const [cancelling, setCancelling] = useState(false);
-    const [paused, setPaused] = useState(false);
-    const [pausing, setPausing] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const [loadingHistory, setLoadingHistory] = useState(true);
     const [modelReady, setModelReady] = useState<boolean | null>(null);
@@ -497,10 +495,6 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch }: {
     const deleteCancelRef = useRef<HTMLButtonElement | null>(null);
     useEffect(() => () => {
     }, []);
-    useEffect(() => {
-        if (live === null)
-            setPaused(false);
-    }, [live]);
     useEffect(() => {
         if (!preferencesOpen)
             return;
@@ -986,25 +980,6 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch }: {
             setCancelling(false);
         }
     };
-    const togglePause = async () => {
-        const taskId = live?.taskId;
-        if (!taskId || pausing || cancelling)
-            return;
-        const next = !paused;
-        setPausing(true);
-        try {
-            const changed = await invoke<boolean>("agent_pause", { taskId, paused: next });
-            if (changed) {
-                setPaused(next);
-            }
-        }
-        catch (err) {
-            setError(errorText(err));
-        }
-        finally {
-            setPausing(false);
-        }
-    };
     const retryRun = async () => {
         if (!view?.taskId || sending || deciding)
             return;
@@ -1031,12 +1006,6 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch }: {
             return;
         if (event.nativeEvent.isComposing)
             return;
-        if (live !== null && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey) {
-            event.preventDefault();
-            if (!event.repeat)
-                void togglePause();
-            return;
-        }
         if (event.ctrlKey || event.metaKey) {
             event.preventDefault();
             if (!event.repeat)
@@ -1243,9 +1212,8 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch }: {
       <section className="chat-main">
         <header className="chat-header">
           <div className="chat-title">
-            {paused || view?.status === "awaiting_approval" || view?.status === "cancelled" ? (<span className={`eyebrow ${paused || view?.status === "awaiting_approval" ? "eyebrow-warn" : ""}`}>
-                {paused
-                ? t("ui_048") : view?.status === "awaiting_approval"
+            {view?.status === "awaiting_approval" || view?.status === "cancelled" ? (<span className={`eyebrow ${view?.status === "awaiting_approval" ? "eyebrow-warn" : ""}`}>
+                {view?.status === "awaiting_approval"
                 ? t("ui_049") : t("ui_042")}
               </span>) : null}
             <h1>{optimisticTaskTitle ?? (activeTask ? activeTask.title : t("ui_050"))}</h1>
@@ -1461,10 +1429,6 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch }: {
                   {voiceListening ? <Square size={11}/> : <Mic size={14}/>}
                   {voiceListening ? t("ui_414") : t("ui_412")}
                 </button>
-                {live !== null || decidingTerminal ? (<button className="button button-small composer-stop" type="button" disabled={cancelling || !activeRunTaskId} onClick={() => void cancelRun()}>
-                    <Square size={11}/>
-                    {cancelling ? t("ui_092") : t("ui_093")}
-                  </button>) : null}
                 {canRetry ? (<button className="button button-small" type="button" disabled={sending || deciding !== null} onClick={() => void retryRun()}>
                     <RotateCcw size={13}/>{t("ui_094")}</button>) : null}
                 <div className="composer-preferences" ref={preferencesRef}>
@@ -1502,9 +1466,9 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch }: {
                       </div>
                     </div>) : null}
                 </div>
-                {live !== null ? (<button className="button button-primary composer-pause" type="button" disabled={pausing || cancelling || !activeRunTaskId} onClick={() => void togglePause()}>
-                    {pausing ? <RefreshCw size={15} className="spin"/> : paused ? <Play size={15}/> : <Pause size={15}/>}
-                    {pausing ? t("ui_089") : paused ? t("ui_090") : t("ui_091")}
+                {live !== null || decidingTerminal ? (<button className="button button-primary composer-stop" type="button" disabled={cancelling || !activeRunTaskId} onClick={() => void cancelRun()}>
+                    {cancelling ? <RefreshCw size={15} className="spin"/> : <Square size={15}/>}
+                    {cancelling ? t("ui_092") : t("ui_093")}
                   </button>) : (<button className="button button-primary" type="submit" disabled={sending || pendingCount > 0 || modelReady === false || (draft.trim().length === 0 && attachments.length === 0)} aria-busy={sending}>
                     {sending ? <RefreshCw size={15} className="spin"/> : <Send size={15}/>}{t("ui_095")}</button>)}
               </div>

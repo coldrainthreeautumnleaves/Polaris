@@ -173,7 +173,6 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
       }
     };
     let cancelFlag = false;
-    let pauseFlag = false;
     let terminalCancelled = false;
     window.__speechTranscript = "这是语音测试";
     class MockSpeechRecognition {
@@ -268,26 +267,17 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
             knowledgeReferences: [],
           });
           cancelFlag = false;
-          pauseFlag = false;
-          const waitWhilePaused = async () => {
-            while (pauseFlag) {
-              if (cancelFlag) return false;
-              await new Promise((resolve) => setTimeout(resolve, 20));
-            }
-            return !cancelFlag;
-          };
           emitTauri("agent-stream", { taskId, streamId, kind: "start", delta: "" });
           await new Promise((resolve) => setTimeout(resolve, 120));
-          if (!(await waitWhilePaused())) return cancelledView();
+          if (cancelFlag) return cancelledView();
           emitTauri("agent-stream", { taskId, streamId, kind: "reasoning_delta", delta: reasoning });
           await new Promise((resolve) => setTimeout(resolve, 120));
-          if (!(await waitWhilePaused())) return cancelledView();
+          if (cancelFlag) return cancelledView();
           emitTauri("agent-stream", { taskId, streamId, kind: "content_delta", delta: "这是流式输出的正文，" });
           await new Promise((resolve) => setTimeout(resolve, 500));
-          if (!(await waitWhilePaused())) return cancelledView();
+          if (cancelFlag) return cancelledView();
           emitTauri("agent-stream", { taskId, streamId, kind: "content_delta", delta: "正在逐字显示。" });
           await new Promise((resolve) => setTimeout(resolve, 250));
-          if (!(await waitWhilePaused())) return cancelledView();
           return {
             taskId,
             status: "completed",
@@ -302,10 +292,6 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
         }
         if (cmd === "agent_cancel") {
           cancelFlag = true;
-          return true;
-        }
-        if (cmd === "agent_pause") {
-          pauseFlag = Boolean(args.paused);
           return true;
         }
         if (cmd === "plugin:updater|check") {
@@ -814,7 +800,7 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
 }
 
 // 6) Sending a message shows the user bubble immediately, morphs the primary
-//    button into pause while streaming, and streams into the same chat stream.
+//    button into stop while streaming, and streams into the same chat stream.
 {
   const { browser, page, errors } = await open(makeMocks());
   await page.waitForTimeout(250);
@@ -942,8 +928,9 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
   await page.locator(".composer textarea").fill("测试取消");
   await page.locator(".composer button[type=submit]").click();
   await page.waitForTimeout(160);
-  const stopCount = await page.locator(".composer-stop").count();
-  if (stopCount > 0) await page.locator(".composer-stop").click();
+  const stopButton = page.locator(".composer-actions .button-primary.composer-stop");
+  const stopCount = await stopButton.count();
+  if (stopCount > 0) await stopButton.click();
   await page.waitForTimeout(450);
   const cancelledLabel = (await page.locator(".chat-title .eyebrow").innerText()).trim();
   const retryCount = await page.getByRole("button", { name: "重试" }).count();
@@ -1035,53 +1022,67 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
   await browser.close();
 }
 
-// 11) Pause freezes the live stream and continue lets it finish.
+// 11) While a response is running, the primary button becomes Stop; Enter no
+//     longer pauses or resumes the run.
 {
   const { browser, page, errors } = await open(makeMocks());
   await page.waitForTimeout(250);
-  await page.locator(".composer textarea").fill("测试暂停继续");
+  await page.locator(".composer textarea").fill("测试停止按钮");
   await page.locator(".composer button[type=submit]").click();
   await page.waitForTimeout(140);
-  await page.locator(".composer-pause").click();
-  await page.waitForTimeout(200);
-  const pausedLabel = (await page.locator(".chat-title .eyebrow").innerText()).trim();
-  const pausedButton = (await page.locator(".composer-pause").innerText()).trim();
-  const primaryButtons = await page.locator(".composer-actions .button-primary").count();
+  const primary = page.locator(".composer-actions .button-primary");
+  const runningLabel = (await primary.innerText()).trim();
+  const runningType = await primary.getAttribute("type");
+  const primaryButtons = await primary.count();
+  const stopButtons = await page.locator(".composer-actions .composer-stop").count();
+  const smallStopButtons = await page.locator(".composer-actions .button-small.composer-stop").count();
   const submitButtonsWhileRunning = await page.locator(".composer button[type=submit]").count();
+  const pauseControls = await page.locator(".composer-pause").count();
   const beforeText = await page.locator(".live-bubble").innerText();
-  await page.waitForTimeout(450);
-  const duringText = await page.locator(".live-bubble").innerText();
   await page.locator(".composer textarea").focus();
   await page.locator(".composer textarea").press("Enter");
-  await page.waitForTimeout(100);
-  const resumedLabel = (await page.locator(".composer-pause").innerText()).trim();
-  await page.waitForTimeout(1400);
-  const finalRows = await page.locator(".bubble-row").count();
-  const finalLabel =
-    (await page.locator(".chat-title .eyebrow").count()) > 0
-      ? (await page.locator(".chat-title .eyebrow").innerText()).trim()
-      : "对话";
+  await page.waitForTimeout(220);
+  const afterEnterText = await page.locator(".live-bubble").innerText();
+  const labelAfterEnter = (await primary.innerText()).trim();
+  const pausedBadge = (await page.locator(".chat-title .eyebrow").allInnerTexts()).some((text) => text.trim() === "已暂停");
+  const advanced = afterEnterText.length > beforeText.length && afterEnterText.includes("这是流式输出的正文，");
+  await primary.click();
+  await page.waitForTimeout(500);
+  const cancelledLabel = (await page.locator(".chat-title .eyebrow").innerText()).trim();
+  const retryCount = await page.getByRole("button", { name: "重试" }).count();
   console.log(
-    "pause-resume: paused",
-    pausedLabel,
-    "button",
-    pausedButton,
+    "stop-button: runningLabel",
+    runningLabel,
+    "type",
+    runningType,
     "primaryButtons",
     primaryButtons,
+    "stopButtons",
+    stopButtons,
+    "smallStopButtons",
+    smallStopButtons,
     "submitButtonsWhileRunning",
     submitButtonsWhileRunning,
-    "frozen",
-    beforeText === duringText,
-    "resumedButton",
-    resumedLabel,
-    "final",
-    finalLabel,
-    "rows",
-    finalRows,
+    "pauseControls",
+    pauseControls,
+    "beforeLength",
+    beforeText.length,
+    "afterLength",
+    afterEnterText.length,
+    "labelAfterEnter",
+    labelAfterEnter,
+    "pausedBadge",
+    pausedBadge,
+    "enterDidNotPause",
+    advanced && labelAfterEnter === "停止" && !pausedBadge,
+    "stopped",
+    cancelledLabel,
+    "retry",
+    retryCount,
     "errors:",
     errors,
   );
-  await page.screenshot({ path: path.join(outDir, "ui-15-chat-paused-resumed.png") });
+  await page.screenshot({ path: path.join(outDir, "ui-16-chat-stopped.png") });
   await browser.close();
 }
 
