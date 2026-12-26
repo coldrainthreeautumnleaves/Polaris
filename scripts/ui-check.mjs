@@ -1680,10 +1680,10 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
   await browser.close();
 }
 
-// 28) PARTNER.md can be viewed, edited, saved, imported, and exported unchanged.
+// 28) The custom prompt can be viewed, edited, saved, imported, and exported unchanged.
 {
-  const initialPartner = "# 初始人设\n称呼：小极星\n";
-  const importedPartner = "# 伙伴人设\n- 称呼：远航者\n- 风格：简洁、保留空行。\n\n";
+  const initialPartner = "# 初始提示词\n回答简短直接。\n";
+  const importedPartner = "# 自定义提示词\n- 语气：简洁\n- 保留空行与标点。\n\n";
   const { browser, page, errors } = await open(makeMocks({ partner_profile: initialPartner }));
   await page.waitForTimeout(300);
   await page.locator(".sidebar-settings-button").click();
@@ -1694,24 +1694,24 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
   await partnerPanel.waitFor();
   const editor = partnerPanel.locator(".partner-editor");
   const partnerLoaded = (await editor.inputValue()) === initialPartner;
-  await editor.fill("# 新人设\n称呼：远航者\n");
-  await partnerPanel.getByRole("button", { name: "保存人设" }).click();
+  await editor.fill("# 新提示词\n回答使用简体中文。\n");
+  await partnerPanel.getByRole("button", { name: "保存提示词" }).click();
   await page.waitForTimeout(150);
   const savedPartner = await page.evaluate(() => window.__partnerProfile ?? "");
-  const saved = savedPartner === "# 新人设\n称呼：远航者\n";
+  const saved = savedPartner === "# 新提示词\n回答使用简体中文。\n";
   const noticeText = await partnerPanel.innerText();
   await partnerPanel.locator('input[type="file"]').setInputFiles({
-    name: "PARTNER.md",
+    name: "CUSTOM_PROMPT.md",
     mimeType: "text/markdown",
     buffer: Buffer.from(importedPartner, "utf8"),
   });
   await page.waitForTimeout(120);
   const importedDraft = await editor.inputValue();
-  await partnerPanel.getByRole("button", { name: "保存人设" }).click();
+  await partnerPanel.getByRole("button", { name: "保存提示词" }).click();
   await page.waitForTimeout(120);
   const [download] = await Promise.all([
     page.waitForEvent("download"),
-    partnerPanel.getByRole("button", { name: "导出 PARTNER.md" }).click(),
+    partnerPanel.getByRole("button", { name: "导出提示词" }).click(),
   ]);
   const exported = await fs.readFile(await download.path(), "utf8");
   console.log(

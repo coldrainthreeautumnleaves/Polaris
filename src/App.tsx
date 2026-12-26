@@ -1399,7 +1399,7 @@ function MemoryPage({ refreshOverview }: {
             const url = URL.createObjectURL(new Blob([partnerDraft], { type: "text/markdown;charset=utf-8" }));
             const anchor = document.createElement("a");
             anchor.href = url;
-            anchor.download = "PARTNER.md";
+            anchor.download = "CUSTOM_PROMPT.md";
             anchor.click();
             URL.revokeObjectURL(url);
             setPartnerNotice(t("ui_433"));
@@ -1436,11 +1436,10 @@ function MemoryPage({ refreshOverview }: {
       <section className="panel partner-panel">
         <div className="panel-header">
           <div>
-            <span className="eyebrow">PARTNER.MD</span>
+            <span className="eyebrow">CUSTOM PROMPT</span>
             <h2>{t("ui_425")}</h2>
             <p className="muted">{t("ui_426")}</p>
           </div>
-          <Tag tone="accent">PARTNER.md</Tag>
         </div>
         <textarea className="partner-editor" rows={10} value={partnerDraft} disabled={partnerLoading} aria-label={t("ui_425")} placeholder={t("ui_426")} onChange={(event) => {
             setPartnerDraft(event.target.value);

@@ -31,7 +31,7 @@ fn validate_partner_profile(content: &str) -> Result<(), String> {
     let count = content.chars().count();
     if count > MAX_PARTNER_CHARS {
         return Err(format!(
-            "伙伴档案最多 {MAX_PARTNER_CHARS} 个字符（当前 {count} 个）"
+            "自定义提示词最多 {MAX_PARTNER_CHARS} 个字符（当前 {count} 个）"
         ));
     }
     Ok(())

@@ -86,11 +86,11 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
   the draft. 0.2.5 adds a global hold-to-talk shortcut (Ctrl+Alt+V): the
   key-down starts speech recognition and key-up stops it even when the window
   is in the background. Coopanion's local sherpa-onnx ASR is not bundled yet.
-- **Partner persona (PARTNER.md, 0.2.6)**: the 记忆 settings page views, edits
-  and saves a 16,000-character persona, imports markdown files, exports
-  PARTNER.md and copies it to the clipboard. Saved text is injected into the
+- **Custom prompt (0.2.6)**: the 记忆 settings page views, edits and saves a
+  16,000-character custom prompt, imports markdown files, exports
+  CUSTOM_PROMPT.md and copies it to the clipboard. Saved text is injected into the
   system prompt on the next model request (up to 6,000 chars). The page states
-  what is sent to the model: persona, top 5 matched memories, top 3 knowledge
+  what is sent to the model: custom prompt, top 5 matched memories, top 3 knowledge
   chunks, the latest task checkpoint and current chat history.
 - **Reminders (0.2.8)**: Settings → 提醒 creates one-time
   or daily reminders, persists them in settings, and checks every 5 seconds;

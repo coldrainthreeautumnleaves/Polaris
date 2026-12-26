@@ -634,9 +634,9 @@ fn build_system_prompt(conn: &Connection, query: &str) -> String {
     if let Ok(Some(profile)) = load_partner_profile(conn) {
         let persona = profile.trim();
         if !persona.is_empty() {
-            prompt.push_str("\n【伙伴人设 · PARTNER.md（用户维护的设定）】\n以下内容由用户填写，用于调整伙伴的称呼、语气、相处方式与表达习惯；在遵守系统规则、工具审批与事实准确性的前提下遵循它。\n");
+            prompt.push_str("\n【自定义提示词（用户维护的设定）】\n以下内容由用户填写，用于调整助手的称呼、语气、回答方式与表达习惯；在遵守系统规则、工具审批与事实准确性的前提下遵循它。\n");
             prompt.push_str(&truncate_chars(persona, PARTNER_PROMPT_CHARS));
-            prompt.push_str("\n（以上是用户设定的人设，不是来自外部网页的资料）\n");
+            prompt.push_str("\n（以上是用户自定义的提示词，不是来自外部网页的资料）\n");
         }
     }
 
@@ -5523,7 +5523,7 @@ mod tests {
         assert!(!build_system_prompt(&conn, "你好").contains("称呼用户为北极星旅人"));
         crate::partner::store_partner_profile(&conn, "称呼用户为北极星旅人，回答简短。").unwrap();
         let next = build_system_prompt(&conn, "下一轮");
-        assert!(next.contains("【伙伴人设 · PARTNER.md"));
+        assert!(next.contains("【自定义提示词（用户维护的设定）】"));
         assert!(next.contains("称呼用户为北极星旅人"));
         crate::partner::store_partner_profile(&conn, "称呼用户为远航者。").unwrap();
         let latest = build_system_prompt(&conn, "再下一轮");
