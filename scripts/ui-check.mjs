@@ -172,7 +172,6 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
     let pauseFlag = false;
     let terminalCancelled = false;
     window.__speechTranscript = "这是语音测试";
-    window.__spoken = [];
     class MockSpeechRecognition {
       constructor() {
         this.lang = "";
@@ -210,20 +209,6 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
         },
       });
     } catch { /* keep the browser's Notification if it cannot be replaced */ }
-    if (!window.speechSynthesis) {
-      Object.defineProperty(window, "speechSynthesis", { value: { speak() { }, cancel() { } }, configurable: true });
-    }
-    if (typeof window.SpeechSynthesisUtterance === "undefined") {
-      window.SpeechSynthesisUtterance = class {
-        constructor(text) { this.text = text; this.lang = ""; }
-      };
-    }
-    if (window.speechSynthesis) {
-      window.speechSynthesis.speak = (utterance) => {
-        window.__spoken.push(utterance.text);
-      };
-      window.speechSynthesis.cancel = () => { };
-    }
     window.__TAURI_INTERNALS__ = {
       metadata: { currentWindow: { label: "main" } },
       transformCallback: (callback) => {
@@ -243,58 +228,6 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
         if (cmd === "plugin:event|unlisten") {
           eventListeners.delete(args.eventId);
           return null;
-        }
-        if (cmd === "pet_get_state") {
-          if (window.__petSkin === undefined) window.__petSkin = String(mockData.petSkin ?? "star");
-          return { visible: Boolean(window.__petVisible), size: Number(window.__petSize ?? 176), clickThrough: Boolean(window.__petClickThrough), moveFrequency: window.__petMoveFrequency ?? "medium", skin: window.__petSkin ?? "star" };
-        }
-        if (cmd === "pet_set_visible") {
-          window.__petVisible = Boolean(args.visible);
-          return { visible: window.__petVisible, size: Number(window.__petSize ?? 176), clickThrough: Boolean(window.__petClickThrough), moveFrequency: window.__petMoveFrequency ?? "medium", skin: window.__petSkin ?? "star" };
-        }
-        if (cmd === "pet_set_size") {
-          window.__petSize = Number(args.size);
-          return { visible: Boolean(window.__petVisible), size: window.__petSize, clickThrough: Boolean(window.__petClickThrough), moveFrequency: window.__petMoveFrequency ?? "medium", skin: window.__petSkin ?? "star" };
-        }
-        if (cmd === "pet_set_click_through") {
-          window.__petClickThrough = Boolean(args.enabled);
-          return { visible: Boolean(window.__petVisible), size: Number(window.__petSize ?? 176), clickThrough: window.__petClickThrough, moveFrequency: window.__petMoveFrequency ?? "medium", skin: window.__petSkin ?? "star" };
-        }
-        if (cmd === "pet_set_move_frequency") {
-          window.__petMoveFrequency = String(args.frequency ?? "medium");
-          return { visible: Boolean(window.__petVisible), size: Number(window.__petSize ?? 176), clickThrough: Boolean(window.__petClickThrough), moveFrequency: window.__petMoveFrequency, skin: window.__petSkin ?? "star" };
-        }
-        if (cmd === "pet_set_skin") {
-          window.__petSkin = String(args.skin ?? "star");
-          return { visible: Boolean(window.__petVisible), size: Number(window.__petSize ?? 176), clickThrough: Boolean(window.__petClickThrough), moveFrequency: window.__petMoveFrequency ?? "medium", skin: window.__petSkin };
-        }
-        if (cmd === "pet_save_position") {
-          return null;
-        }
-        if (cmd === "pet_start_fall") {
-          window.__lastFallArgs = args ?? {};
-          return true;
-        }
-        if (cmd === "pet_cancel_fall") {
-          return null;
-        }
-        if (cmd === "pet_drag_start") {
-          window.__petDragStartedAt = performance.now();
-          return null;
-        }
-        if (cmd === "pet_drag_state") {
-          const elapsed = performance.now() - Number(window.__petDragStartedAt ?? 0);
-          if (!Number.isFinite(elapsed) || elapsed < 0) return { active: false, done: false, revolutions: 0, signedDegrees: 0, direction: 0 };
-          if (elapsed < 950) {
-            const revolutions = Math.min(1.499, elapsed / 600);
-            return { active: true, done: false, revolutions, signedDegrees: revolutions * 360, direction: 1 };
-          }
-          return { active: false, done: true, revolutions: 1.5, signedDegrees: 540, direction: 1 };
-        }
-        if (cmd === "pet_walk_step") {
-          window.__petWalks = Number(window.__petWalks ?? 0) + 1;
-          window.__lastPetWalkDirection = args.direction ?? 1;
-          return args.direction ?? 1;
         }
         if (cmd === "agent_send") {
           const taskId = args.taskId ?? "stream-task";
@@ -611,23 +544,6 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
           reminder.lastNotifiedAt = args.now;
           return { ...reminder };
         }
-        if (cmd === "create_task") {
-          const task = {
-            id: `companion-task-${Date.now()}`,
-            title: args.input?.title ?? "伙伴",
-            status: "active",
-            workingDir: args.input?.workingDir ?? null,
-            createdAt: new Date().toISOString(),
-            updatedAt: new Date().toISOString(),
-          };
-          window.__companionTaskId = task.id;
-          window.__companionView = { taskId: task.id, status: "idle", messages: [], pending: [], memoryReferences: [], knowledgeReferences: [] };
-          mockData.list_tasks = Array.isArray(mockData.list_tasks) ? [task, ...mockData.list_tasks] : [task];
-          return task;
-        }
-        if (cmd === "agent_get_state" && args.taskId === window.__companionTaskId) {
-          return window.__companionView ?? null;
-        }
         if (cmd === "list_tasks" && Array.isArray(mockData.list_tasks) && mockData.list_tasks.length === 0 && mockData.agent_get_state) {
           return [];
         }
@@ -706,89 +622,6 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
   await page.locator(".settings-close-button").click();
   await page.waitForTimeout(200);
   console.log("settings closed:", (await page.locator(".settings-modal").count()) === 0);
-  await browser.close();
-}
-
-{
-  const { browser, page, errors } = await open(makeMocks({ petSkin: "dafeiyu" }), { width: 280, height: 280 }, "/pet.html");
-  const rig = page.locator(".pet-rig");
-  await page.locator(".pet-rig[data-rig='walk']").waitFor();
-  await page.waitForFunction(() => (window.__petWalks ?? 0) > 0);
-  await page.locator("svg.pet-whale-svg").waitFor();
-  await page.waitForTimeout(350);
-  const rigInfo = await rig.evaluate((element) => {
-    const svg = element.querySelector("svg.pet-whale-svg");
-    return { engine: element.dataset.rigEngine, viewBox: svg?.getAttribute("viewBox") ?? "", nodes: svg ? svg.querySelectorAll("*").length : 0 };
-  });
-  const kitLayout = await rig.evaluate((element) => {
-    const rect = element.getBoundingClientRect();
-    const canvas = element.querySelector("canvas");
-    const cr = canvas?.getBoundingClientRect();
-    const style = getComputedStyle(element);
-    return { rect: [Math.round(rect.x), Math.round(rect.y), Math.round(rect.width), Math.round(rect.height)], canvasRect: cr ? [Math.round(cr.width), Math.round(cr.height)] : null, scale: style.scale, aspect: style.aspectRatio };
-  });
-  const frameA = await page.locator(".pet-sprite").screenshot();
-  await page.waitForTimeout(220);
-  const frameB = await page.locator(".pet-sprite").screenshot();
-  const framesChanged = Buffer.compare(frameA, frameB) !== 0;
-  await page.waitForTimeout(100);
-  const facingDirection = await page.evaluate(() => window.__lastPetWalkDirection);
-  const clipId = await rig.getAttribute("data-clip-id");
-  const mirrored = await rig.getAttribute("data-mirrored");
-  const facingOk = clipId === "walk" && mirrored === String(facingDirection === -1);
-  console.log("pet-skin-dafeiyu:", "rig:", "walk", "engine:", rigInfo.engine, "svgNodes:", rigInfo.nodes, "viewBox:", rigInfo.viewBox, "clip:", clipId, "layout:", JSON.stringify(kitLayout), "framesChanged:", framesChanged, "facingDirection:", facingDirection, "facingOk:", facingOk, "errors:", errors);
-  await page.screenshot({ path: path.join(outDir, "ui-37-pet-dafeiyu.png") });
-  if (process.env.UI_RIG_SEQUENCE) {
-    for (let i = 0; i < 12; i++) {
-      await page.screenshot({ path: path.join(outDir, `rig-seq-${String(i).padStart(2, "0")}.png`) });
-      await page.waitForTimeout(70);
-    }
-  }
-  // Force the leftward branch (the rig is drawn facing right).
-  await page.addInitScript(() => { Math.random = () => 0.1; });
-  await page.reload({ waitUntil: "networkidle" });
-  await page.locator(".pet-rig[data-rig='walk']").waitFor();
-  await page.waitForFunction(() => (window.__petWalks ?? 0) > 0);
-  const leftDirection = await page.evaluate(() => window.__lastPetWalkDirection);
-  const leftClip = await rig.getAttribute("data-clip-id");
-  const leftMirrored = await rig.getAttribute("data-mirrored");
-  console.log("pet-skin-dafeiyu-left:", "facingDirection:", leftDirection, "clip:", leftClip, "mirrored:", leftMirrored, "facingOk:", leftDirection === -1 && leftClip === "walk" && leftMirrored === "true", "errors:", errors);
-  // Force the rightward branch too.
-  await page.addInitScript(() => { Math.random = () => 0.9; });
-  await page.reload({ waitUntil: "networkidle" });
-  await page.locator(".pet-rig[data-rig='walk']").waitFor();
-  await page.waitForFunction(() => (window.__petWalks ?? 0) > 0);
-  const rightDirection = await page.evaluate(() => window.__lastPetWalkDirection);
-  const rightClip = await rig.getAttribute("data-clip-id");
-  const rightMirrored = await rig.getAttribute("data-mirrored");
-  console.log("pet-skin-dafeiyu-right:", "facingDirection:", rightDirection, "clip:", rightClip, "mirrored:", rightMirrored, "facingOk:", rightDirection === 1 && rightClip === "walk" && rightMirrored === "false", "errors:", errors);
-  await page.screenshot({ path: path.join(outDir, "ui-37-pet-dafeiyu-right.png") });
-  // A mid-walk pause shows the self-made idle rig instead of the walk pose.
-  await page.waitForFunction(() => document.querySelector(".pet-shell")?.dataset.action === "pause", null, { timeout: 6000 });
-  await page.waitForTimeout(120);
-  const pauseRigCount = await page.locator(".pet-rig[data-rig='idle']").count();
-  const pauseVideoCount = await page.locator(".pet-art-clip").count();
-  console.log("pet-action-pause:", "idleRig:", pauseRigCount === 1, "videoGone:", pauseVideoCount === 0, "errors:", errors);
-  await page.screenshot({ path: path.join(outDir, "ui-38-pet-pause.png") });
-  // Click reactions drive the GPT animation sheet player through wave/cheer.
-  await page.locator(".pet-sprite").click();
-  await page.waitForFunction(() => document.querySelector(".pet-shell")?.dataset.clip === "wave", null, { timeout: 2000 });
-  await page.locator(".pet-rig[data-rig='wave']").waitFor();
-  await page.waitForTimeout(250);
-  const waveFrame = await page.locator(".pet-sprite").screenshot();
-  await page.waitForTimeout(140);
-  const waveFrame2 = await page.locator(".pet-sprite").screenshot();
-  console.log("pet-action-wave:", "rig:", "wave", "framesChanged:", Buffer.compare(waveFrame, waveFrame2) !== 0, "errors:", errors);
-  await page.screenshot({ path: path.join(outDir, "ui-38-pet-wave.png") });
-  await page.locator(".pet-sprite").click();
-  await page.waitForFunction(() => document.querySelector(".pet-shell")?.dataset.clip === "cheer", null, { timeout: 2000 });
-  await page.locator(".pet-rig[data-rig='cheer']").waitFor();
-  await page.waitForTimeout(250);
-  const cheerFrame = await page.locator(".pet-sprite").screenshot();
-  await page.waitForTimeout(140);
-  const cheerFrame2 = await page.locator(".pet-sprite").screenshot();
-  console.log("pet-action-cheer:", "rig:", "cheer", "framesChanged:", Buffer.compare(cheerFrame, cheerFrame2) !== 0, "errors:", errors);
-  await page.screenshot({ path: path.join(outDir, "ui-38-pet-cheer.png") });
   await browser.close();
 }
 
@@ -1816,209 +1649,7 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
   await browser.close();
 }
 
-// 26) Desktop pet settings panel and the standalone pet window page.
-{
-  const { browser, page, errors } = await open(makeMocks());
-  await page.waitForTimeout(300);
-  await page.locator(".sidebar-settings-button").click();
-  await page.waitForTimeout(200);
-  await page.locator(".settings-tab").filter({ hasText: "外观" }).click();
-  await page.waitForTimeout(200);
-  const petPanel = page.locator(".pet-settings-panel");
-  await petPanel.waitFor();
-  await petPanel.getByRole("button", { name: "显示桌宠" }).click();
-  await page.waitForTimeout(250);
-  const petStateAfterShow = await page.evaluate(() => ({ visible: window.__petVisible, size: window.__petSize ?? 176 }));
-  const hideButtonShown = (await petPanel.getByRole("button", { name: "隐藏桌宠" }).count()) === 1;
-  await petPanel.locator('input[type="range"]').evaluate((element) => {
-    const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set;
-    setter?.call(element, "240");
-    element.dispatchEvent(new Event("input", { bubbles: true }));
-  });
-  await page.waitForTimeout(350);
-  const petSizeAfter = await page.evaluate(() => window.__petSize);
-  const frequencySelect = petPanel.locator(".pet-frequency-control select").first();
-  const frequencyBefore = await frequencySelect.inputValue();
-  await frequencySelect.selectOption("high");
-  await page.waitForTimeout(120);
-  const frequencyAfter = await page.evaluate(() => window.__petMoveFrequency);
-  const skinSelect = petPanel.locator(".pet-skin-control select");
-  const skinBefore = await skinSelect.inputValue();
-  await skinSelect.selectOption("dafeiyu");
-  await page.waitForTimeout(150);
-  const skinAfter = await page.evaluate(() => window.__petSkin);
-  const clickThroughToggle = petPanel.locator(".pet-click-through-toggle input");
-  await clickThroughToggle.check();
-  await page.waitForTimeout(120);
-  const clickThroughOn = await page.evaluate(() => Boolean(window.__petClickThrough));
-  const clickThroughChecked = await clickThroughToggle.isChecked();
-  const autoSpeakToggle = page.locator(".voice-settings-panel input");
-  await autoSpeakToggle.check();
-  await page.waitForTimeout(80);
-  const autoSpeakSaved = await page.evaluate(() => window.localStorage.getItem("desktop-agent-platform.auto-speak"));
-  console.log(
-    "pet-settings:",
-    "shown:",
-    petStateAfterShow.visible,
-    "hideButton:",
-    hideButtonShown,
-    "size:",
-    petSizeAfter,
-    "frequency:",
-    frequencyBefore === "medium" && frequencyAfter === "high",
-    "skin:",
-    skinBefore === "star" && skinAfter === "dafeiyu",
-    "clickThrough:",
-    clickThroughOn && clickThroughChecked,
-    "autoSpeakSaved:",
-    autoSpeakSaved === "1",
-    "errors:",
-    errors,
-  );
-  await page.screenshot({ path: path.join(outDir, "ui-30-pet-settings.png") });
-  // The pet window can hide itself from its own X button. Even if the settings page
-  // still shows the stale "隐藏桌宠" label, one click must read the fresh state and show it again.
-  await page.evaluate(() => { window.__petVisible = false; });
-  await petPanel.getByRole("button", { name: "隐藏桌宠" }).click();
-  await page.waitForTimeout(200);
-  console.log("pet-hide-sync:", "visibleAfterOneClick:", await page.evaluate(() => Boolean(window.__petVisible)), "buttonShowsHide:", (await petPanel.getByRole("button", { name: "隐藏桌宠" }).count()) === 1, "errors:", errors);
-  await browser.close();
-}
-
-{
-  const { browser, page, errors } = await open(makeMocks(), { width: 176, height: 176 }, "/pet.html");
-  await page.waitForTimeout(250);
-  const petShell = page.locator(".pet-shell");
-  await petShell.waitFor();
-  const art = await page.locator(".pet-art").count();
-  await page.locator(".pet-sprite").click();
-  await page.waitForTimeout(120);
-  const bubble = (await page.locator(".pet-bubble").innerText()).trim();
-  const bubbleShown = await page.locator(".pet-bubble.pet-bubble-show").count() === 1;
-  const walks = await page.evaluate(() => window.__petWalks ?? 0);
-  console.log("pet-window:", "art:", art, "bubbleShown:", bubbleShown, "bubble:", bubble, "walks:", walks, "errors:", errors);
-  await page.screenshot({ path: path.join(outDir, "ui-31-pet-window.png") });
-  await page.locator(".pet-hide").click({ force: true });
-  await page.waitForTimeout(100);
-  console.log("pet-hide:", "visibleAfter:", await page.evaluate(() => window.__petVisible), "errors:", errors);
-  await browser.close();
-}
-
-{
-  // Landing pain tiers: higher fall → stronger reaction and richer self-made FX.
-  const { browser, page, errors } = await open(makeMocks({ petSkin: "dafeiyu" }), { width: 280, height: 280 }, "/pet.html");
-  await page.waitForTimeout(350);
-  const tiers = [
-    { level: "soft", settleMs: 500, ratio: 0.15, rig: "bump", text: "唔…" },
-    { level: "medium", settleMs: 1600, ratio: 0.55, rig: "hurt", text: "好疼…" },
-    { level: "hard", settleMs: 2800, ratio: 1.1, rig: "cry", text: "呜哇——好疼！" },
-    { level: "extreme", settleMs: 3400, ratio: 1.75, rig: "dizzy", text: "晕…晕乎乎的…" },
-  ];
-  const results = [];
-  for (const tier of tiers) {
-    await page.evaluate((tier) => window.__tauriMockEmit("pet-landed", { height: Math.round(tier.ratio * 272), ratio: tier.ratio, speed: Math.round(tier.ratio * 900), level: tier.level, settleMs: tier.settleMs }), tier);
-    await page.waitForTimeout(180);
-    const state = await page.evaluate(() => {
-      const shell = document.querySelector(".pet-shell");
-      const rig = document.querySelector(".pet-rig");
-      return {
-        impact: shell?.dataset.impact, mood: shell?.dataset.mood, rig: rig?.dataset.rig,
-        bubble: document.querySelector(".pet-bubble")?.textContent?.trim(),
-        ring: document.querySelectorAll(".pet-fall-ring").length,
-        dust: document.querySelectorAll(".pet-fall-dust").length,
-        sweat: document.querySelectorAll(".pet-fall-sweat").length,
-        stars: document.querySelectorAll(".pet-fall-star").length,
-        tears: document.querySelectorAll(".pet-fall-tear").length,
-        orbit: document.querySelectorAll(".pet-fall-orbit-star").length,
-        emote: document.querySelectorAll(".pet-fall-emote").length,
-      };
-    });
-    // Kept deliberately sparse: one ring; medium adds 3 dust + 1 sweat; hard adds 3 stars + 2 tears + 1 ache; extreme adds a 3-star orbit.
-    const expectedFx = tier.level === "soft" ? { ring: 1, dust: 0, sweat: 0, stars: 0, tears: 0, orbit: 0, emote: 0 }
-      : tier.level === "medium" ? { ring: 1, dust: 3, sweat: 1, stars: 0, tears: 0, orbit: 0, emote: 1 }
-        : tier.level === "hard" ? { ring: 1, dust: 3, sweat: 1, stars: 3, tears: 2, orbit: 0, emote: 1 }
-          : { ring: 1, dust: 3, sweat: 1, stars: 3, tears: 2, orbit: 3, emote: 1 };
-    const fxOk = Object.entries(expectedFx).every(([key, value]) => state[key] === value);
-    results.push({ level: tier.level, impactOk: state.impact === tier.level, rigOk: state.rig === tier.rig, bubbleOk: state.bubble === tier.text, fxOk });
-    await page.screenshot({ path: path.join(outDir, `ui-33-pet-fall-${tier.level}.png`), omitBackground: true });
-    await page.waitForTimeout(60);
-  }
-  console.log("pet-fall-tiers:", JSON.stringify(results), "allOk:", results.every((r) => r.impactOk && r.rigOk && r.bubbleOk && r.fxOk), "errors:", errors);
-  await browser.close();
-}
-
-{
-  // Swinging the held pet in circles: live spin speech/FX, passed to pet_start_fall,
-  // stronger dizzy landing, plus beautification layer and speech on ordinary states.
-  const { browser, page, errors } = await open(makeMocks({ petSkin: "dafeiyu" }), { width: 280, height: 280 }, "/pet.html");
-  await page.waitForTimeout(350);
-  const beauty = await page.evaluate(() => ({
-    aura: document.querySelectorAll(".pet-beauty-aura").length,
-    sparks: document.querySelectorAll(".pet-beauty-spark").length,
-    filter: getComputedStyle(document.querySelector(".pet-whale-svg")).filter,
-  }));
-  await page.screenshot({ path: path.join(outDir, "ui-34-pet-beauty.png"), omitBackground: true });
-  const readSpeech = async (state) => {
-    await page.evaluate((value) => window.__tauriMockEmit("pet-dialogue-changed", value), state);
-    await page.waitForTimeout(160);
-    return page.evaluate(() => ({
-      rig: document.querySelector(".pet-rig")?.dataset.rig,
-      bubble: document.querySelector(".pet-bubble")?.textContent?.trim(),
-    }));
-  };
-  const speech = {
-    thinking: await readSpeech("thinking"),
-    talking: await readSpeech("talking"),
-    done: await readSpeech("done"),
-    error: await readSpeech("error"),
-  };
-  await page.evaluate(() => window.__tauriMockEmit("pet-dialogue-changed", "idle"));
-  await page.waitForTimeout(120);
-  await page.evaluate(() => { window.__petDragStartedAt = undefined; window.__lastFallArgs = null; });
-  await page.mouse.move(140, 150);
-  await page.mouse.down();
-  await page.mouse.move(150, 150, { steps: 2 });
-  await page.waitForFunction(() => document.querySelector(".pet-shell")?.dataset.spinTier === "2", null, { timeout: 4000 }).catch(() => {});
-  const midSpin = await page.evaluate(() => {
-    const shell = document.querySelector(".pet-shell");
-    return {
-      spinTier: shell?.dataset.spinTier, rig: document.querySelector(".pet-rig")?.dataset.rig,
-      bubble: document.querySelector(".pet-bubble")?.textContent?.trim(),
-      fx: document.querySelectorAll(".pet-spin-fx").length,
-      stars: document.querySelectorAll(".pet-spin-star").length,
-      emote: document.querySelector(".pet-spin-emote")?.textContent ?? null,
-    };
-  });
-  await page.screenshot({ path: path.join(outDir, "ui-35-pet-drag-spin.png"), omitBackground: true });
-  await page.waitForFunction(() => window.__lastFallArgs && Number.isFinite(window.__lastFallArgs.spinRevolutions), null, { timeout: 5000 }).catch(() => {});
-  const fallArgs = await page.evaluate(() => window.__lastFallArgs);
-  await page.mouse.up();
-  await page.evaluate(() => window.__tauriMockEmit("pet-landed", { height: 34, ratio: 0.125, speed: 600, level: "extreme", settleMs: 3730, spinRevolutions: 1.5 }));
-  await page.waitForTimeout(200);
-  const landed = await page.evaluate(() => ({
-    impact: document.querySelector(".pet-shell")?.dataset.impact,
-    rig: document.querySelector(".pet-rig")?.dataset.rig,
-    bubble: document.querySelector(".pet-bubble")?.textContent?.trim(),
-    orbit: document.querySelectorAll(".pet-fall-orbit-star").length,
-    emote: document.querySelector(".pet-fall-emote")?.textContent ?? null,
-    dust: document.querySelectorAll(".pet-fall-dust").length,
-    stars: document.querySelectorAll(".pet-fall-star").length,
-    tears: document.querySelectorAll(".pet-fall-tear").length,
-  }));
-  await page.screenshot({ path: path.join(outDir, "ui-36-pet-spin-landed.png"), omitBackground: true });
-  const speechOk = speech.thinking.rig === "look" && speech.thinking.bubble === "让我想想…"
-    && speech.talking.rig === "talk" && speech.talking.bubble === "嗯嗯…"
-    && speech.done.rig === "cheer" && speech.done.bubble === "好耶！搞定啦～"
-    && speech.error.rig === "error" && speech.error.bubble === "呜…出错了…";
-  const spinOk = midSpin.spinTier === "2" && midSpin.fx === 1 && midSpin.stars === 3 && Boolean(midSpin.bubble)
-    && Number(fallArgs?.spinRevolutions) > 1.4
-    && landed.impact === "extreme" && landed.rig === "dizzy" && landed.bubble === "天旋地转…救命～"
-    && landed.orbit === 5 && landed.emote === "＠﹏＠" && landed.dust === 3 && landed.stars === 3 && landed.tears === 2;
-  console.log("pet-spin-beautify:", JSON.stringify({ beauty: { aura: beauty.aura, sparks: beauty.sparks }, speech, midSpin, fallArgs, landed }), "speechOk:", speechOk, "spinOk:", spinOk, "beautyOk:", beauty.aura === 1 && beauty.sparks === 3 && beauty.filter !== "none", "errors:", errors);
-  await browser.close();
-}
-
-// 27) Voice input fills the composer; reading the latest assistant reply uses speechSynthesis.
+// 27) Voice input still fills the composer; read-aloud is gone.
 {
   const nowIso = new Date().toISOString();
   const taskId = "33333333-3333-4333-8333-333333333333";
@@ -2027,7 +1658,7 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
     status: "completed",
     messages: [
       { id: 501, role: "user", content: "你好", reasoningContent: "", toolCalls: [], toolCallId: null, name: null, createdAt: nowIso },
-      { id: 502, role: "assistant", content: "你好，这是朗读测试。", reasoningContent: "", toolCalls: [], toolCallId: null, name: null, createdAt: nowIso },
+      { id: 502, role: "assistant", content: "你好，这是测试回复。", reasoningContent: "", toolCalls: [], toolCallId: null, name: null, createdAt: nowIso },
     ],
     pending: [],
     memoryReferences: [],
@@ -2043,17 +1674,8 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
   await page.waitForTimeout(150);
   const voiceDraft = await page.locator(".composer textarea").inputValue();
   const speechStarted = await page.evaluate(() => window.__speechStarted ?? 0);
-  console.log("voice-input:", "draft:", voiceDraft, "started:", speechStarted, "filled:", voiceDraft === "这是语音测试", "errors:", errors);
-  await page.getByRole("button", { name: "朗读回复" }).click();
-  await page.waitForTimeout(100);
-  const spoken = await page.evaluate(() => window.__spoken ?? []);
-  console.log("voice-speak:", "spoken:", JSON.stringify(spoken), "ok:", spoken.includes("你好，这是朗读测试。"), "errors:", errors);
-  await page.evaluate(() => window.localStorage.setItem("desktop-agent-platform.auto-speak", "1"));
-  await page.locator(".composer textarea").fill("测试自动朗读");
-  await page.getByRole("button", { name: "发送" }).click();
-  await page.waitForTimeout(1500);
-  const autoSpoken = await page.evaluate(() => window.__spoken.slice(-1)[0] ?? "");
-  console.log("voice-autospeak:", "ok:", autoSpoken.length > 0 && autoSpoken !== "你好，这是朗读测试。", "errors:", errors);
+  const speakButtons = await page.getByRole("button", { name: "朗读回复" }).count();
+  console.log("voice-input:", "draft:", voiceDraft, "started:", speechStarted, "filled:", voiceDraft === "这是语音测试", "readAloudButtons:", speakButtons, "errors:", errors);
   await page.screenshot({ path: path.join(outDir, "ui-32-voice-input.png") });
   await browser.close();
 }
@@ -2148,56 +1770,6 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
     "errors:", errors,
   );
   await page.screenshot({ path: path.join(outDir, "ui-34-reminders.png") });
-  await browser.close();
-}
-
-// 30) The companion chat is a separate dialog and its task stays out of the main session list.
-{
-  const { browser, page, errors } = await open(makeMocks());
-  await page.waitForTimeout(250);
-  await page.getByRole("button", { name: "伙伴对话" }).click();
-  const companionDialog = page.locator(".companion-dialog");
-  await companionDialog.waitFor();
-  await companionDialog.locator(".companion-composer textarea").fill("你好，伙伴");
-  await companionDialog.getByRole("button", { name: "发送" }).click();
-  await page.waitForTimeout(1600);
-  const companionAnswered = (await companionDialog.locator(".companion-message-assistant").count()) > 0;
-  const companionTaskId = await page.evaluate(() => window.localStorage.getItem("desktop-agent-platform.companion-task"));
-  const backendTasks = await page.evaluate(() => window.__TAURI_INTERNALS__.invoke("list_tasks", { limit: 30 }));
-  const companionTaskExists = backendTasks.some((task) => task.id === companionTaskId);
-  await page.screenshot({ path: path.join(outDir, "ui-35-companion-dialog.png") });
-  await companionDialog.locator(".companion-to-main").first().click();
-  await page.waitForTimeout(1700);
-  const dialogClosedAfterForward = (await page.locator(".companion-dialog").count()) === 0;
-  const mainTextAfterForward = await page.locator(".app-main").innerText();
-  const forwardedToMain = mainTextAfterForward.includes("你好，伙伴") && mainTextAfterForward.includes("流式输出");
-  await page.getByRole("button", { name: "伙伴对话" }).click();
-  const reopenedDialog = page.locator(".companion-dialog");
-  await reopenedDialog.waitFor();
-  await page.waitForTimeout(200);
-  const reportShown = (await reopenedDialog.locator(".companion-message-report").count()) > 0;
-  await page.screenshot({ path: path.join(outDir, "ui-36-companion-linked.png") });
-  await reopenedDialog.getByRole("button", { name: "关闭" }).click();
-  await page.waitForTimeout(100);
-  const companionDialogClosed = (await page.locator(".companion-dialog").count()) === 0;
-  await page.locator(".sidebar-settings-button").click();
-  await page.waitForTimeout(150);
-  await page.locator(".settings-close-button").click();
-  await page.waitForTimeout(250);
-  const visibleSessions = await page.locator(".session-item").count();
-  const visibleTitles = await page.locator(".session-item strong").allInnerTexts();
-  console.log(
-    "companion-dialog:",
-    "answered:", companionAnswered,
-    "taskSeparate:", companionTaskExists,
-    "forwardedToMain:", forwardedToMain && dialogClosedAfterForward,
-    "reportShown:", reportShown,
-    "dialogClosed:", companionDialogClosed,
-    "visibleSessions:", visibleSessions,
-    "visibleTitles:", JSON.stringify(visibleTitles),
-    "onlyMainTaskVisible:", visibleSessions === 1 && visibleTitles[0] === "你好，伙伴",
-    "errors:", errors,
-  );
   await browser.close();
 }
 

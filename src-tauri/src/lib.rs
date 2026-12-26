@@ -7,7 +7,6 @@ mod embeddings;
 mod knowledge;
 mod memory;
 mod partner;
-mod pet;
 mod reminders;
 mod settings;
 mod tasks;
@@ -92,9 +91,6 @@ pub fn run() {
                 background_terminals: Mutex::new(HashMap::new()),
                 interactive_terminal: Mutex::new(None),
             });
-            if let Err(error) = pet::restore_on_startup(app.handle()) {
-                eprintln!("{error}");
-            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -140,19 +136,6 @@ pub fn run() {
             settings::save_model_config,
             settings::clear_model_api_key,
             settings::test_model_provider,
-            pet::pet_get_state,
-            pet::pet_set_visible,
-            pet::pet_set_size,
-            pet::pet_save_position,
-            pet::pet_walk_step,
-            pet::pet_drag_start,
-            pet::pet_drag_state,
-            pet::pet_cancel_fall,
-            pet::pet_start_fall,
-            pet::pet_set_click_through,
-            pet::pet_set_move_frequency,
-            pet::pet_set_skin,
-            pet::pet_set_dialogue,
             tasks::list_tasks,
             tasks::create_task,
             tasks::update_task_status,

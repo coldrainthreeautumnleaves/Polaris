@@ -6,7 +6,7 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { check as checkForUpdate } from "@tauri-apps/plugin-updater";
 import { register as registerGlobalShortcut, unregister as unregisterGlobalShortcut } from "@tauri-apps/plugin-global-shortcut";
-import { Bell, BookOpen, BrainCircuit, Check, Copy, Database, Download, HardDriveDownload, MessageCircle, Mic, Minus, Palette, Pause, Play, Plus, RefreshCw, RotateCcw, Save, Send, Server, Settings, Shapes, Sparkles, Square, SquareTerminal, Trash2, Upload, Volume2, VolumeX, X, } from "lucide-react";
+import { Bell, BookOpen, BrainCircuit, Check, Copy, Database, Download, HardDriveDownload, Mic, Minus, Palette, Pause, Play, Plus, RefreshCw, RotateCcw, Save, Send, Server, Settings, Shapes, Sparkles, Square, SquareTerminal, Trash2, Upload, X, } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { Terminal as XTerm } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
@@ -15,7 +15,6 @@ import "./App.css";
 import "./visual-refresh.css";
 type SettingsTab = "provider" | "data" | "memory" | "knowledge" | "terminal" | "capabilities" | "appearance" | "reminders";
 type ThemeId = "navy" | "mist" | "clay" | "ink" | "violet";
-type PetWindowState = { visible: boolean; size: number; clickThrough: boolean; moveFrequency: string; skin: string };
 type ThemePreset = {
     id: ThemeId;
     name: string;
@@ -43,17 +42,8 @@ function loadStoredTheme(): ThemeId {
     }
     return "navy";
 }
-const AUTO_SPEAK_STORAGE_KEY = "desktop-agent-platform.auto-speak";
 const VOICE_HOTKEY = "CommandOrControl+Alt+V";
 const VOICE_HOTKEY_LABEL = "Ctrl+Alt+V";
-function readAutoSpeakPreference(): boolean {
-    try {
-        return window.localStorage.getItem(AUTO_SPEAK_STORAGE_KEY) === "1";
-    }
-    catch {
-        return false;
-    }
-}
 type SettingsTabInfo = {
     id: SettingsTab;
     label: string;
@@ -338,20 +328,6 @@ type TaskSummary = {
     createdAt: string;
     updatedAt: string;
 };
-const COMPANION_TASK_STORAGE_KEY = "desktop-agent-platform.companion-task";
-type CompanionReport = { id: number; text: string; createdAt: string };
-function readCompanionTaskId(): string | null {
-    try {
-        return window.localStorage.getItem(COMPANION_TASK_STORAGE_KEY);
-    }
-    catch {
-        return null;
-    }
-}
-function withoutCompanionTask(rows: TaskSummary[]): TaskSummary[] {
-    const id = readCompanionTaskId();
-    return id ? rows.filter((task) => task.id !== id) : rows;
-}
 const KIND_LABEL: Record<string, string> = {
     fact: t("ui_025"),
     preference: t("ui_026"),
@@ -365,24 +341,6 @@ function errorText(error: unknown): string {
     if (error instanceof Error)
         return error.message;
     return JSON.stringify(error);
-}
-type PetDialogueState = "idle" | "listening" | "thinking" | "talking" | "done" | "error" | "waiting";
-let lastPetDialogueState: PetDialogueState = "idle";
-
-/** 把主窗口里的对话阶段广播给独立的桌宠窗口（失败不影响对话本身）。 */
-function notifyPetDialogue(state: PetDialogueState) {
-    if (lastPetDialogueState === state)
-        return;
-    lastPetDialogueState = state;
-    void invoke("pet_set_dialogue", { state }).catch(() => { });
-}
-
-function petDialogueAfterView(view: AgentView): PetDialogueState {
-    if (view.status === "awaiting_approval")
-        return "waiting";
-    if (view.status === "completed")
-        return "done";
-    return "idle";
 }
 function formatDate(value: string): string {
     const date = new Date(value);
@@ -434,199 +392,10 @@ function prettyToolContent(value: string): string {
         return value;
     }
 }
-function CompanionDialog({ onClose, reports, onSendToMain }: {
-    onClose: () => void;
-    reports: CompanionReport[];
-    onSendToMain: (text: string) => void;
-}) {
-    const [taskId, setTaskId] = useState<string | null>(null);
-    const [view, setView] = useState<AgentView | null>(null);
-    const [draft, setDraft] = useState("");
-    const [loading, setLoading] = useState(true);
-    const [sending, setSending] = useState(false);
-    const [decidingId, setDecidingId] = useState<string | null>(null);
-    const [error, setError] = useState<string | null>(null);
-    const logRef = useRef<HTMLDivElement | null>(null);
-    const initRef = useRef<Promise<{ taskId: string; view: AgentView | null }> | null>(null);
-    useEffect(() => {
-        let alive = true;
-        if (!initRef.current) {
-            initRef.current = (async () => {
-                const stored = readCompanionTaskId();
-                if (stored) {
-                    try {
-                        const state = await invoke<AgentView>("agent_get_state", { taskId: stored });
-                        if (state && Array.isArray(state.messages))
-                            return { taskId: stored, view: state };
-                    }
-                    catch {
-                        // The stored companion task may have been removed; create a fresh one below.
-                    }
-                }
-                const task = await invoke<TaskSummary>("create_task", { input: { title: t("ui_472"), workingDir: null } });
-                try {
-                    window.localStorage.setItem(COMPANION_TASK_STORAGE_KEY, task.id);
-                }
-                catch {
-                    // The dialog still works for this session if storage is unavailable.
-                }
-                return { taskId: task.id, view: null };
-            })();
-            initRef.current.catch(() => {
-                initRef.current = null;
-            });
-        }
-        void initRef.current.then(({ taskId: nextTaskId, view: nextView }) => {
-            if (!alive)
-                return;
-            setTaskId(nextTaskId);
-            setView(nextView);
-            setLoading(false);
-        }).catch((err) => {
-            if (alive) {
-                setError(errorText(err));
-                setLoading(false);
-            }
-        });
-        return () => {
-            alive = false;
-        };
-    }, []);
-    useEffect(() => {
-        const log = logRef.current;
-        if (log)
-            log.scrollTop = log.scrollHeight;
-    }, [view?.messages.length, sending]);
-    useEffect(() => {
-        if (!taskId)
-            return;
-        let alive = true;
-        let unlisten: (() => void) | null = null;
-        void listen<AgentStreamEvent>("agent-stream", (event) => {
-            if (!alive || event.payload.taskId !== taskId)
-                return;
-            if (event.payload.kind === "start" || event.payload.kind === "reasoning_delta")
-                notifyPetDialogue("thinking");
-            else if (event.payload.kind === "content_delta")
-                notifyPetDialogue("talking");
-        }).then((dispose) => {
-            if (alive)
-                unlisten = dispose;
-            else
-                dispose();
-        }).catch(() => { });
-        return () => {
-            alive = false;
-            unlisten?.();
-        };
-    }, [taskId]);
-    useEffect(() => {
-        const onKeyDown = (event: KeyboardEvent) => {
-            if (event.key === "Escape")
-                onClose();
-        };
-        window.addEventListener("keydown", onKeyDown);
-        return () => window.removeEventListener("keydown", onKeyDown);
-    }, [onClose]);
-    const send = async (event: FormEvent) => {
-        event.preventDefault();
-        const text = draft.trim();
-        if (!text || !taskId || sending)
-            return;
-        setSending(true);
-        notifyPetDialogue("listening");
-        setError(null);
-        setDraft("");
-        try {
-            const next = await invoke<AgentView>("agent_send", { taskId, content: text });
-            setView(next);
-            notifyPetDialogue(petDialogueAfterView(next));
-        }
-        catch (err) {
-            setError(errorText(err));
-            notifyPetDialogue("error");
-            setDraft(text);
-        }
-        finally {
-            setSending(false);
-        }
-    };
-    const decide = async (callId: string, approve: boolean) => {
-        if (!taskId || decidingId)
-            return;
-        setDecidingId(callId);
-        notifyPetDialogue("thinking");
-        setError(null);
-        try {
-            const next = await invoke<AgentView>("agent_decide_tool", { taskId, callId, approve });
-            setView(next);
-            notifyPetDialogue(petDialogueAfterView(next));
-        }
-        catch (err) {
-            setError(errorText(err));
-            notifyPetDialogue("error");
-        }
-        finally {
-            setDecidingId(null);
-        }
-    };
-    const messages = (view?.messages ?? []).filter((message) => (message.role === "assistant" || message.role === "user") && message.content.trim().length > 0);
-    const pending = view?.pending ?? [];
-    return (<div className="companion-backdrop" onClick={(event) => {
-            if (event.target === event.currentTarget)
-                onClose();
-        }}>
-      <section className="companion-dialog" role="dialog" aria-modal="true" aria-label={t("ui_471")}>
-        <header className="companion-head">
-          <div>
-            <span className="eyebrow">COMPANION</span>
-            <h2>{t("ui_471")}</h2>
-            <p className="small muted">{t("ui_473")}</p>
-          </div>
-          <button className="button button-ghost" type="button" onClick={onClose} aria-label={t("ui_484")} title={t("ui_484")}>
-            <X size={16}/>
-          </button>
-        </header>
-        <div className="companion-log" ref={logRef}>
-          {loading ? <div className="loading-line">{t("ui_113")}</div> : messages.length === 0 && reports.length === 0 ? (<Empty title={t("ui_474")}>{t("ui_475")}</Empty>) : (<>
-            {messages.map((message) => (<article className={`companion-message companion-message-${message.role}`} key={message.id}>
-                <span>{message.role === "user" ? t("ui_476") : t("ui_477")}</span>
-                <p>{message.content}</p>
-                {message.role === "user" ? (<button className="companion-to-main" type="button" onClick={() => onSendToMain(message.content)}>{t("ui_486")}</button>) : null}
-              </article>))}
-            {reports.map((report) => (<article className="companion-message companion-message-report" key={`report-${report.id}`}>
-                <span>{t("ui_485")}</span>
-                <p>{report.text}</p>
-              </article>))}
-          </>)}
-          {pending.length > 0 ? (<div className="companion-pending">
-              <strong>{t("ui_481")}</strong>
-              {pending.map((call) => (<div className="companion-pending-row" key={call.callId}>
-                  <span>{call.name}</span>
-                  <div className="card-actions">
-                    <button className="button button-primary button-small" type="button" disabled={decidingId !== null} onClick={() => void decide(call.callId, true)}>{t("ui_482")}</button>
-                    <button className="button button-ghost button-small" type="button" disabled={decidingId !== null} onClick={() => void decide(call.callId, false)}>{t("ui_483")}</button>
-                  </div>
-                </div>))}
-            </div>) : null}
-        </div>
-        {error ? <Notice tone="error">{error}</Notice> : null}
-        <form className="companion-composer" onSubmit={(event) => void send(event)}>
-          <textarea rows={2} value={draft} disabled={loading || sending} onChange={(event) => setDraft(event.target.value)} placeholder={t("ui_478")} aria-label={t("ui_471")}/>
-          <button className="button button-primary" type="submit" disabled={sending || loading || draft.trim().length === 0}>
-            <Send size={15}/>{sending ? t("ui_479") : t("ui_480")}
-          </button>
-        </form>
-      </section>
-    </div>);
-}
-function ChatPage({ onOpenSettings, onOpenCompanion, refreshOverview, settingsEpoch, mainInjection, onMainReplyFinished }: {
+function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch }: {
     onOpenSettings: (tab?: SettingsTab) => void;
-    onOpenCompanion: () => void;
     refreshOverview: () => Promise<void>;
     settingsEpoch: number;
-    mainInjection: { id: number; text: string } | null;
-    onMainReplyFinished: (text: string) => void;
 }) {
     const [view, setView] = useState<AgentView | null>(null);
     const [draft, setDraft] = useState("");
@@ -658,18 +427,13 @@ function ChatPage({ onOpenSettings, onOpenCompanion, refreshOverview, settingsEp
     const [voiceListening, setVoiceListening] = useState(false);
     const [voiceError, setVoiceError] = useState<string | null>(null);
     const [voiceInputSupported, setVoiceInputSupported] = useState(false);
-    const [voiceOutputSupported, setVoiceOutputSupported] = useState(false);
-    const [speaking, setSpeaking] = useState(false);
     const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
     const voiceBaseRef = useRef("");
     const voiceHotkeyStartRef = useRef<() => void>(() => { });
     const voiceHotkeyStopRef = useRef<() => void>(() => { });
-    const lastAutoSpokenRef = useRef<number | null>(null);
-    const handledMainInjectionRef = useRef<number | null>(null);
     const deleteDialogRef = useRef<HTMLDivElement | null>(null);
     const deleteCancelRef = useRef<HTMLButtonElement | null>(null);
     useEffect(() => () => {
-        notifyPetDialogue("idle");
     }, []);
     useEffect(() => {
         if (live === null)
@@ -677,11 +441,8 @@ function ChatPage({ onOpenSettings, onOpenCompanion, refreshOverview, settingsEp
     }, [live]);
     useEffect(() => {
         setVoiceInputSupported(getSpeechRecognitionCtor() !== null);
-        setVoiceOutputSupported(typeof window !== "undefined" && "speechSynthesis" in window);
         return () => {
             recognitionRef.current?.abort();
-            if (typeof window !== "undefined" && "speechSynthesis" in window)
-                window.speechSynthesis.cancel();
         };
     }, []);
     useEffect(() => {
@@ -717,18 +478,11 @@ function ChatPage({ onOpenSettings, onOpenCompanion, refreshOverview, settingsEp
         };
     }, [voiceInputSupported]);
     useEffect(() => {
-        if (typeof window !== "undefined" && "speechSynthesis" in window)
-            window.speechSynthesis.cancel();
-        setSpeaking(false);
-    }, [view?.taskId]);
-    useEffect(() => {
         let alive = true;
         let unlisten: (() => void) | undefined;
         void listen<AgentStreamEvent>("agent-stream", (event) => {
             const payload = event.payload;
             if (!alive)
-                return;
-            if (payload.taskId === readCompanionTaskId())
                 return;
             if (payload.kind === "start") {
                 setLive({
@@ -737,12 +491,10 @@ function ChatPage({ onOpenSettings, onOpenCompanion, refreshOverview, settingsEp
                     reasoning: "",
                     content: "",
                 });
-                notifyPetDialogue("thinking");
                 return;
             }
             if (payload.kind !== "reasoning_delta" && payload.kind !== "content_delta")
                 return;
-            notifyPetDialogue(payload.kind === "content_delta" ? "talking" : "thinking");
             setLive((current) => {
                 if (!current || current.streamId !== payload.streamId)
                     return current;
@@ -841,37 +593,9 @@ function ChatPage({ onOpenSettings, onOpenCompanion, refreshOverview, settingsEp
             previouslyFocused?.focus();
         };
     }, [deleteCandidate]);
-    function speakText(text: string) {
-        if (typeof window === "undefined" || !("speechSynthesis" in window))
-            return;
-        const synthesis = window.speechSynthesis;
-        synthesis.cancel();
-        const utterance = new SpeechSynthesisUtterance(text);
-        utterance.lang = "zh-CN";
-        utterance.onend = () => setSpeaking(false);
-        utterance.onerror = () => setSpeaking(false);
-        setSpeaking(true);
-        synthesis.speak(utterance);
-    }
-    function autoSpeakLatest(next: AgentView | null) {
-        if (!voiceOutputSupported || !readAutoSpeakPreference())
-            return;
-        const message = [...(next?.messages ?? [])].reverse()
-            .find((item) => item.role === "assistant" && item.content.trim().length > 0);
-        if (!message || message.id === lastAutoSpokenRef.current)
-            return;
-        lastAutoSpokenRef.current = message.id;
-        speakText(message.content);
-    }
-    function reportMainReply(next: AgentView | null) {
-        const message = [...(next?.messages ?? [])].reverse()
-            .find((item) => item.role === "assistant" && item.content.trim().length > 0);
-        if (message)
-            onMainReplyFinished(message.content);
-    }
     const refreshTasks = useCallback(async () => {
         try {
-            setTasks(withoutCompanionTask(await invoke<TaskSummary[]>("list_tasks", { limit: 30 })));
+            setTasks(await invoke<TaskSummary[]>("list_tasks", { limit: 30 }));
         }
         catch {
             // 任务列表刷新失败不影响当前对话
@@ -881,7 +605,7 @@ function ChatPage({ onOpenSettings, onOpenCompanion, refreshOverview, settingsEp
         let alive = true;
         void (async () => {
             try {
-                const list = withoutCompanionTask(await invoke<TaskSummary[]>("list_tasks", { limit: 30 }));
+                const list = await invoke<TaskSummary[]>("list_tasks", { limit: 30 });
                 if (!alive)
                     return;
                 setTasks(list);
@@ -1000,7 +724,6 @@ function ChatPage({ onOpenSettings, onOpenCompanion, refreshOverview, settingsEp
             setOptimisticTaskTitle(Array.from(firstLine).slice(0, 80).join(""));
         }
         setSending(true);
-        notifyPetDialogue("listening");
         setLive(null);
         stickToBottomRef.current = true;
         setPendingUserText(text);
@@ -1012,16 +735,12 @@ function ChatPage({ onOpenSettings, onOpenCompanion, refreshOverview, settingsEp
                 content: text,
             });
             setView(next);
-            notifyPetDialogue(petDialogueAfterView(next));
-            autoSpeakLatest(next);
-            reportMainReply(next);
             setPendingUserText(null);
             setLive(null);
             await Promise.all([refreshOverview(), refreshTasks()]);
         }
         catch (err) {
             setError(errorText(err));
-            notifyPetDialogue("error");
             setDraft((current) => (current.trim().length > 0 ? current : text));
         }
         finally {
@@ -1032,19 +751,10 @@ function ChatPage({ onOpenSettings, onOpenCompanion, refreshOverview, settingsEp
                 setOptimisticTaskTitle(null);
         }
     };
-    useEffect(() => {
-        if (!mainInjection || handledMainInjectionRef.current === mainInjection.id)
-            return;
-        if (sending || pendingCount > 0)
-            return;
-        handledMainInjectionRef.current = mainInjection.id;
-        void submit(undefined, mainInjection.text);
-    }, [mainInjection, sending, pendingCount]);
     const decide = async (callId: string, approve: boolean) => {
         if (!view || deciding)
             return;
         setDeciding(callId);
-        notifyPetDialogue("thinking");
         setLive(null);
         stickToBottomRef.current = true;
         setError(null);
@@ -1055,15 +765,11 @@ function ChatPage({ onOpenSettings, onOpenCompanion, refreshOverview, settingsEp
                 approve,
             });
             setView(next);
-            notifyPetDialogue(petDialogueAfterView(next));
-            autoSpeakLatest(next);
-            reportMainReply(next);
             setLive(null);
             await Promise.all([refreshOverview(), refreshTasks()]);
         }
         catch (err) {
             setError(errorText(err));
-            notifyPetDialogue("error");
         }
         finally {
             setDeciding(null);
@@ -1076,13 +782,10 @@ function ChatPage({ onOpenSettings, onOpenCompanion, refreshOverview, settingsEp
             return;
         setCancelling(true);
         try {
-            const cancelled = await invoke<boolean>("agent_cancel", { taskId });
-            if (cancelled)
-                notifyPetDialogue("idle");
+            await invoke<boolean>("agent_cancel", { taskId });
         }
         catch (err) {
             setError(errorText(err));
-            notifyPetDialogue("error");
         }
         finally {
             setCancelling(false);
@@ -1098,12 +801,10 @@ function ChatPage({ onOpenSettings, onOpenCompanion, refreshOverview, settingsEp
             const changed = await invoke<boolean>("agent_pause", { taskId, paused: next });
             if (changed) {
                 setPaused(next);
-                notifyPetDialogue(next ? "waiting" : "thinking");
             }
         }
         catch (err) {
             setError(errorText(err));
-            notifyPetDialogue("error");
         }
         finally {
             setPausing(false);
@@ -1113,22 +814,17 @@ function ChatPage({ onOpenSettings, onOpenCompanion, refreshOverview, settingsEp
         if (!view?.taskId || sending || deciding)
             return;
         setSending(true);
-        notifyPetDialogue("thinking");
         setLive(null);
         setError(null);
         stickToBottomRef.current = true;
         try {
             const next = await invoke<AgentView>("agent_retry", { taskId: view.taskId });
             setView(next);
-            notifyPetDialogue(petDialogueAfterView(next));
-            autoSpeakLatest(next);
-            reportMainReply(next);
             setLive(null);
             await Promise.all([refreshOverview(), refreshTasks()]);
         }
         catch (err) {
             setError(errorText(err));
-            notifyPetDialogue("error");
         }
         finally {
             setSending(false);
@@ -1243,26 +939,9 @@ function ChatPage({ onOpenSettings, onOpenCompanion, refreshOverview, settingsEp
     };
     voiceHotkeyStartRef.current = startVoiceInput;
     voiceHotkeyStopRef.current = stopVoiceInput;
-    const speakLatestReply = () => {
-        if (typeof window === "undefined" || !("speechSynthesis" in window))
-            return;
-        const synthesis = window.speechSynthesis;
-        if (speaking) {
-            synthesis.cancel();
-            setSpeaking(false);
-            return;
-        }
-        const message = [...(view?.messages ?? [])].reverse()
-            .find((item) => item.role === "assistant" && item.content.trim().length > 0);
-        if (!message)
-            return;
-        speakText(message.content);
-    };
     const activeTask = view ? tasks.find((task) => task.id === view.taskId) : undefined;
     const sessionActionsLocked = sending || deciding !== null || cancelling || live !== null;
     const messages = view?.messages ?? [];
-    const latestAssistant = [...messages].reverse()
-        .find((message) => message.role === "assistant" && message.content.trim().length > 0);
     const hasConversation = messages.length > 0 || pendingCount > 0 || live !== null || pendingUserText !== null;
     const activeRunTaskId = live?.taskId ?? view?.taskId ?? null;
     const decidingTerminal = deciding !== null &&
@@ -1291,9 +970,6 @@ function ChatPage({ onOpenSettings, onOpenCompanion, refreshOverview, settingsEp
         </div>
         <button className="new-chat-button" type="button" onClick={newChat}>
           <Plus size={15} strokeWidth={2.2} aria-hidden="true"/>{t("ui_038")}</button>
-        <button className="new-chat-button companion-open-button" type="button" onClick={onOpenCompanion}>
-          <MessageCircle size={15} strokeWidth={2} aria-hidden="true"/>{t("ui_471")}
-        </button>
         <div className="session-list-head">
           <span>{t("ui_039")}</span>
           <span>{tasks.length + (optimisticTaskTitle ? 1 : 0)}</span>
@@ -1521,10 +1197,6 @@ function ChatPage({ onOpenSettings, onOpenCompanion, refreshOverview, settingsEp
                 <button className={`button button-small composer-voice${voiceListening ? " is-listening" : ""}`} type="button" disabled={!voiceInputSupported || sending || pendingCount > 0 || deciding !== null} aria-label={voiceListening ? t("ui_413") : t("ui_412")} aria-pressed={voiceListening} onClick={toggleVoiceInput}>
                   {voiceListening ? <Square size={11}/> : <Mic size={14}/>}
                   {voiceListening ? t("ui_414") : t("ui_412")}
-                </button>
-                <button className="button button-small composer-speak" type="button" disabled={!latestAssistant || !voiceOutputSupported || sending} aria-label={speaking ? t("ui_416") : t("ui_415")} aria-pressed={speaking} onClick={speakLatestReply} title={latestAssistant ? (speaking ? t("ui_416") : t("ui_415")) : t("ui_418")}>
-                  {speaking ? <VolumeX size={14}/> : <Volume2 size={14}/>}
-                  {speaking ? t("ui_416") : t("ui_415")}
                 </button>
                 {live !== null ? (<button className="button button-small composer-pause" type="button" disabled={pausing || cancelling || !activeRunTaskId} onClick={() => void togglePause()}>
                     {paused ? <Play size={13}/> : <Pause size={13}/>}
@@ -3832,136 +3504,6 @@ function AppearancePage({ theme, onThemeChange, }: {
     onThemeChange: (theme: ThemeId) => void;
 }) {
     const current = THEME_PRESETS.find((preset) => preset.id === theme) ?? THEME_PRESETS[0];
-    const [autoSpeak, setAutoSpeak] = useState(readAutoSpeakPreference);
-    const [petState, setPetState] = useState<PetWindowState | null>(null);
-    const [petError, setPetError] = useState<string | null>(null);
-    const [petBusy, setPetBusy] = useState(false);
-    const petSizeTimer = useRef<number | null>(null);
-    useEffect(() => {
-        let active = true;
-        invoke<PetWindowState>("pet_get_state").then((next) => {
-            if (active) {
-                setPetState(next);
-                setPetError(null);
-            }
-        }).catch((err) => {
-            if (active)
-                setPetError(errorText(err));
-        });
-        return () => {
-            active = false;
-            if (petSizeTimer.current !== null)
-                window.clearTimeout(petSizeTimer.current);
-        };
-    }, []);
-    useEffect(() => {
-        let active = true;
-        let unlisten: (() => void) | null = null;
-        void (async () => {
-            try {
-                unlisten = await listen<boolean>("pet-visibility-changed", (event) => {
-                    if (!active)
-                        return;
-                    setPetState((prev) => prev ? { ...prev, visible: Boolean(event.payload) } : prev);
-                });
-                if (!active) {
-                    unlisten();
-                    unlisten = null;
-                }
-            }
-            catch {
-                // Fallback: togglePet reads fresh state before changing visibility.
-            }
-        })();
-        return () => {
-            active = false;
-            unlisten?.();
-        };
-    }, []);
-    const togglePet = async () => {
-        if (petBusy)
-            return;
-        setPetBusy(true);
-        setPetError(null);
-        try {
-            // The pet can hide itself from its own close button; read the authoritative
-            // state first so one click on the settings button always does the right thing.
-            const current = await invoke<PetWindowState>("pet_get_state");
-            setPetState(current);
-            setPetState(await invoke<PetWindowState>("pet_set_visible", { visible: !current.visible }));
-        }
-        catch (err) {
-            setPetError(errorText(err));
-        }
-        finally {
-            setPetBusy(false);
-        }
-    };
-    const changePetSize = (size: number) => {
-        setPetState((prev) => prev ? { ...prev, size } : prev);
-        if (petSizeTimer.current !== null)
-            window.clearTimeout(petSizeTimer.current);
-        petSizeTimer.current = window.setTimeout(() => {
-            void invoke<PetWindowState>("pet_set_size", { size }).then((next) => {
-                setPetState(next);
-                setPetError(null);
-            }).catch((err) => setPetError(errorText(err)));
-        }, 160);
-    };
-    const setPetClickThrough = async (enabled: boolean) => {
-        if (!petState || petBusy)
-            return;
-        setPetBusy(true);
-        setPetError(null);
-        try {
-            setPetState(await invoke<PetWindowState>("pet_set_click_through", { enabled }));
-        }
-        catch (err) {
-            setPetError(errorText(err));
-        }
-        finally {
-            setPetBusy(false);
-        }
-    };
-    const setPetMoveFrequency = async (frequency: "low" | "medium" | "high") => {
-        if (!petState || petBusy)
-            return;
-        setPetBusy(true);
-        setPetError(null);
-        try {
-            setPetState(await invoke<PetWindowState>("pet_set_move_frequency", { frequency }));
-        }
-        catch (err) {
-            setPetError(errorText(err));
-        }
-        finally {
-            setPetBusy(false);
-        }
-    };
-    const setPetSkin = async (skin: "star" | "dafeiyu") => {
-        if (!petState || petBusy)
-            return;
-        setPetBusy(true);
-        setPetError(null);
-        try {
-            setPetState(await invoke<PetWindowState>("pet_set_skin", { skin }));
-        }
-        catch (err) {
-            setPetError(errorText(err));
-        }
-        finally {
-            setPetBusy(false);
-        }
-    };
-    const changeAutoSpeak = (enabled: boolean) => {
-        setAutoSpeak(enabled);
-        try {
-            window.localStorage.setItem(AUTO_SPEAK_STORAGE_KEY, enabled ? "1" : "0");
-        }
-        catch {
-            // The checkbox still reflects the current session if storage is blocked.
-        }
-    };
     return (<div className="page-stack appearance-page">
       <section className="panel">
         <div className="panel-header">
@@ -3995,64 +3537,13 @@ function AppearancePage({ theme, onThemeChange, }: {
         })}
         </div>
       </section>
-      <section className="panel pet-settings-panel">
-        <div className="panel-header">
-          <div>
-            <span className="eyebrow">DESKTOP COMPANION</span>
-            <h3>{t("ui_405")}</h3>
-            <p className="muted">{t("ui_406")}</p>
-          </div>
-          <Tag tone={petState?.visible ? "accent" : undefined}>{petState ? (petState.visible ? t("ui_395") : t("ui_407")) : t("ui_397")}</Tag>
-        </div>
-        <div className="pet-settings-row">
-          <button type="button" className="button button-primary" disabled={!petState || petBusy} onClick={() => void togglePet()}>
-            <Sparkles size={15}/>
-            {petState?.visible ? t("ui_394") : t("ui_407")}
-          </button>
-          <label className="pet-size-control">
-            <span>{t("ui_399")}</span>
-            <input type="range" min={112} max={320} step={8} value={petState?.size ?? 176} disabled={!petState} onChange={(event) => changePetSize(Number(event.target.value))}/>
-            <strong>{petState?.size ?? 176}px</strong>
-          </label>
-          <label className="pet-frequency-control">
-            <span>{t("ui_466")}</span>
-            <select value={petState?.moveFrequency ?? "medium"} disabled={!petState || petBusy} onChange={(event) => void setPetMoveFrequency(event.target.value as "low" | "medium" | "high")}>
-              <option value="low">{t("ui_467")}</option>
-              <option value="medium">{t("ui_468")}</option>
-              <option value="high">{t("ui_469")}</option>
-            </select>
-          </label>
-          <label className="pet-frequency-control pet-skin-control">
-            <span>{t("ui_487")}</span>
-            <select value={petState?.skin ?? "star"} disabled={!petState || petBusy} onChange={(event) => void setPetSkin(event.target.value as "star" | "dafeiyu")}>
-              <option value="star">{t("ui_488")}</option>
-              <option value="dafeiyu">{t("ui_489")}</option>
-            </select>
-          </label>
-        </div>
-        <p className="small muted">{t("ui_396")}</p>
-        <p className="small muted">{t("ui_470")}</p>
-        <p className="small muted">{t("ui_490")}</p>
-        <label className="pet-click-through-toggle">
-          <input type="checkbox" checked={Boolean(petState?.clickThrough)} disabled={!petState || petBusy} onChange={(event) => void setPetClickThrough(event.target.checked)}/>
-          <span>{t("ui_408")}</span>
-        </label>
-        <p className="small muted">{t("ui_409")}</p>
-        {petError ? (<Notice tone="error">{t("ui_402", { p0: petError })}</Notice>) : null}
-      </section>
       <section className="panel voice-settings-panel">
         <div className="panel-header">
           <div>
             <span className="eyebrow">VOICE</span>
-            <h3>{t("ui_419")}</h3>
-            <p className="muted">{t("ui_420")}</p>
+            <h3>{t("ui_412")}</h3>
           </div>
         </div>
-        <label className="pet-click-through-toggle">
-          <input type="checkbox" checked={autoSpeak} onChange={(event) => changeAutoSpeak(event.target.checked)}/>
-          <span>{t("ui_421")}</span>
-        </label>
-        <p className="small muted">{t("ui_422")}</p>
         <p className="small muted">{t("ui_423", { p0: VOICE_HOTKEY_LABEL })}</p>
       </section>
       <section className="panel">
@@ -4249,9 +3740,6 @@ export default function App() {
     const [theme, setTheme] = useState<ThemeId>(loadStoredTheme);
     const [overview, setOverview] = useState<Overview | null>(null);
     const [bootError, setBootError] = useState<string | null>(null);
-    const [companionOpen, setCompanionOpen] = useState(false);
-    const [mainInjection, setMainInjection] = useState<{ id: number; text: string } | null>(null);
-    const [companionReports, setCompanionReports] = useState<CompanionReport[]>([]);
     const [reminderBanner, setReminderBanner] = useState<string | null>(null);
     const reminderCheckRef = useRef(false);
     const reminderBannerTimerRef = useRef<number | null>(null);
@@ -4357,21 +3845,6 @@ export default function App() {
             setSettingsTab(tab);
         setSettingsOpen(true);
     };
-    const sendCompanionToMain = (text: string) => {
-        if (!text.trim())
-            return;
-        setMainInjection({ id: Date.now(), text: text.trim() });
-        setCompanionOpen(false);
-        setSettingsOpen(false);
-    };
-    const onMainReplyFinished = useCallback((text: string) => {
-        const clipped = text.length > 1200 ? `${text.slice(0, 1200)}…` : text;
-        setCompanionReports((current) => {
-            if (current.length > 0 && current[current.length - 1].text === clipped)
-                return current;
-            return [...current, { id: Date.now(), text: clipped, createdAt: new Date().toISOString() }].slice(-30);
-        });
-    }, []);
     return (<div className="app-shell app-shell-chat-first" data-theme={theme}>
       <WindowChrome />
       {bootError ? (<div className="boot-banner">
@@ -4382,10 +3855,9 @@ export default function App() {
         </div>) : null}
 
       <main className="app-main">
-        <ChatPage onOpenSettings={openSettings} onOpenCompanion={() => setCompanionOpen(true)} refreshOverview={refreshOverview} settingsEpoch={settingsEpoch} mainInjection={mainInjection} onMainReplyFinished={onMainReplyFinished}/>
+        <ChatPage onOpenSettings={openSettings} refreshOverview={refreshOverview} settingsEpoch={settingsEpoch}/>
       </main>
 
       {settingsOpen ? (<SettingsHub tab={settingsTab} onTabChange={setSettingsTab} overview={overview} refreshOverview={refreshOverview} theme={theme} onThemeChange={setTheme} onClose={closeSettings}/>) : null}
-      {companionOpen ? <CompanionDialog onClose={() => setCompanionOpen(false)} reports={companionReports} onSendToMain={sendCompanionToMain}/> : null}
     </div>);
 }

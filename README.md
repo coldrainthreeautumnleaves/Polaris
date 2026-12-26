@@ -80,74 +80,22 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
   (no native arrow buttons) runs down to the bottom edge of the composer,
   which stays sticky, and when the stream is anchored at the bottom it stays
   pinned there as messages stream or reflow.
-- **Desktop pet (0.2.0, first self-developed shell)**: Settings → 外观 → 桌面伙伴
-  can show/hide a separate always-on-top transparent pet window. The original
-  SVG star character can be dragged, clicked to poke (with a speech bubble),
-  hidden from its hover close button, resized with a slider, and (0.2.1) walks
-  slowly left/right after a drag ends, reversing at the monitor edges.
-  A “鼠标穿透” checkbox (0.2.2) lets clicks pass through the pet and is saved;
-  restart restores the pet on whichever monitor contains its saved position.
-  0.2.7 adds a 移动频率 select (低 / 中 / 高): 低 moves only rarely; 中/高 move
-  in bursts with pauses, picking a random left/right direction for each burst
-  and still reversing at monitor edges.
-  Visibility,
-  size and position are stored in the `settings` table under
-  `pet_window_state` and restored on the next launch. This is Polaris-owned
-  code and art; no Coopanion source or assets are used.
-- **Voice input and read-aloud (0.2.3, first voice drop)**: the composer has a
+- **Voice input (0.2.3, first voice drop)**: the composer has a
   语音输入 button using WebView2's Web Speech recognition (mic permission
   allowed only by the local Tauri shell), writing interim/final transcript to
-  the draft. 朗读回复 / 停止朗读 reads the latest assistant answer through
-  speechSynthesis. 0.2.4 adds a 外观 → 语音朗读 setting to auto-read each new
-  assistant reply once. 0.2.5 adds a global hold-to-talk shortcut (Ctrl+Alt+V):
-  the key-down starts speech recognition and key-up stops it even when the
-  window is in the background. Coopanion's local sherpa-onnx ASR is not
-  bundled yet.
+  the draft. 0.2.5 adds a global hold-to-talk shortcut (Ctrl+Alt+V): the
+  key-down starts speech recognition and key-up stops it even when the window
+  is in the background. Coopanion's local sherpa-onnx ASR is not bundled yet.
 - **Partner persona (PARTNER.md, 0.2.6)**: the 记忆 settings page views, edits
   and saves a 16,000-character persona, imports markdown files, exports
   PARTNER.md and copies it to the clipboard. Saved text is injected into the
   system prompt on the next model request (up to 6,000 chars). The page states
   what is sent to the model: persona, top 5 matched memories, top 3 knowledge
   chunks, the latest task checkpoint and current chat history.
-- **Reminders and companion dialog (0.2.8)**: Settings → 提醒 creates one-time
+- **Reminders (0.2.8)**: Settings → 提醒 creates one-time
   or daily reminders, persists them in settings, and checks every 5 seconds;
   due reminders raise a system Notification and an in-app banner, daily ones
-  advance 24 hours, and overdue ones are caught up on startup. A separate
-  伙伴对话 dialog in the sidebar has its own input and history (its task is
-  filtered out of the main session list); a user message can be forwarded to
-  the main chat and completed main-chat replies are reported back in the dialog.
-- **Switchable pet skin (0.2.9)**: 外观 → 桌面伙伴 adds a 伙伴形象 selector.
-  小极星 (0.2.0 self-drawn SVG) stays the default. 大肥鱼 now directly uses
-  **Pal-AI-Lab/Coopanion's open-source whale-girl desktop-pet rig** (the actual
-  layered rig with live face, springs, gait and the body kit): AGPL-3.0-or-later
-  code in `public/coopanion/web/` — `kit/rig.js`, `kit/body.js`,
-  `whale/figure.js`, `whale/model.json`, `whale/figure.json`, plus the default
-  DeepSeek-scheme textures. Upstream `LICENSE` and `THIRD_PARTY_NOTICES.md` are
-  kept in `public/coopanion/`; project-wide provenance is in
-  `THIRD_PARTY_NOTICES.md`. `src/DafeiyuWhaleRig.tsx` is Polaris's own adapter:
-  it maps pet modes to the kit's listening / thinking / talk / expressions /
-  motions and follows walking across a wide virtual stage with a camera-follow
-  viewBox. UI mapping: idle/walk; listening → listening + wave; thinking and
-  waiting → thinking; talking → periodic talk() mouth motion; done → flap +
-  happy; error → sad; click wave/cheer use the kit's wave/flap; drag → dragged
-  expression, and swinging in circles → dizzy alongside Polaris's own spin
-  orbit, speed arcs, emote sticker and tiered speech lines. Landing pain is
-  graded by fall height and by how many turns the pet was swung through while
-  held. Polaris also stacks its own CSS-only beauty layer (soft halo, twinkling
-  stardust, colour-grade/rim-light filter) and hand-written reaction overlays
-  over the unmodified rig; those additions are identified in
-  `THIRD_PARTY_NOTICES.md`. Conversation linkage still uses `pet_set_dialogue` →
-  `pet-dialogue-changed` (done/error return to idle after 2.6 s); random idle
-  actions and in-place step/pacing were removed earlier. The window moves at
-  0.30× pet height/s with 20 ms steps and a 250 ms ramp; its speed matches the
-  kit's walking target (128 stage px/s).
-  **License:** because this portion bundles AGPL code, distribution of the
-  combined app must satisfy AGPL-3.0-or-later for that portion (source
-  available, same license, notices kept). The whale textures are generated
-  ChatGPT fan artwork, not covered by AGPL; open-source fan creation with
-  original creator credits 上善无形 / ZipZipPipe and upstream license
-  preserved — see `THIRD_PARTY_NOTICES.md`.
-  The previous GPT sheets, vlln state sheets and self-made meshes are removed.
+  advance 24 hours, and overdue ones are caught up on startup.
 - **File overwrite backups + undo**: every `write_file` stores the previous file
   content, path, task, previous-existence flag and the SHA-256 of the written
   content in the `file_backups` table before touching the file. Settings → 数据与审计
@@ -212,7 +160,7 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
   downloads and installs with the Windows `passive` mode. The password-protected
   private signing key and its password are stored by the user in the GitHub
   Actions repository secrets `TAURI_SIGNING_PRIVATE_KEY` and
-  `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`; the public v0.2.9 release contains the
+  `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`; the public v0.2.10 release contains the
   installer, its `.sig`, and `latest.json`. Verified end-to-end on 2026-12-20:
   a 0.1.0 install updated through 0.1.1 to 0.1.2 via the real UI; later
   versions were installed from their signed NSIS builds.
@@ -451,6 +399,5 @@ src-tauri/           Tauri 2 Rust host
 
 MIT — see [LICENSE](./LICENSE). Copyright (c) 2026 The Project Contributors.
 
-Third-party contents (including the 大肥鱼 whale-girl rig from
-Pal-AI-Lab/Coopanion and its separately credited artwork) retain their own
-licenses and credits — see [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md).
+Third-party npm dependencies retain their own licenses and credits — see
+[THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md) and `docs/sbom.cdx.json`.
