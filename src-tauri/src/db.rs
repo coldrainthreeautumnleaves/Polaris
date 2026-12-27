@@ -1,7 +1,7 @@
 use rusqlite::{Connection, OptionalExtension, params};
 use std::path::Path;
 
-pub const SCHEMA_VERSION: i64 = 8;
+pub const SCHEMA_VERSION: i64 = 9;
 
 /// Open the local SQLite database and apply the schema.
 ///
@@ -61,9 +61,9 @@ pub fn open_database(path: &Path) -> Result<Connection, Box<dyn std::error::Erro
 
 /// Initial schema for v1.0 development.
 ///
-/// `memories_fts` / `doc_chunks_fts` are content-synced FTS5 tables. The
-/// triggers keep the FTS index in step with the normal tables, so code paths
-/// only need to write the ordinary rows.
+/// `memories_fts` is a content-synced FTS5 table. The triggers keep it in step
+/// with the ordinary table, so code paths only write the memory row. The
+/// knowledge base is a derived Markdown file and has no tables of its own.
 pub fn init_schema(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch(
         r#"
@@ -207,40 +207,6 @@ pub fn init_schema(conn: &Connection) -> rusqlite::Result<()> {
             INSERT INTO memories_fts(rowid, content) VALUES (new.rowid, new.content);
         END;
 
-        CREATE TABLE IF NOT EXISTS documents (
-            id TEXT PRIMARY KEY,
-            title TEXT NOT NULL,
-            source_path TEXT,
-            content_hash TEXT,
-            created_at TEXT NOT NULL,
-            updated_at TEXT NOT NULL
-        );
-
-        CREATE TABLE IF NOT EXISTS doc_chunks (
-            id TEXT PRIMARY KEY,
-            document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
-            ord INTEGER NOT NULL,
-            content TEXT NOT NULL,
-            created_at TEXT NOT NULL
-        );
-        CREATE INDEX IF NOT EXISTS idx_doc_chunks_document ON doc_chunks(document_id);
-
-        CREATE VIRTUAL TABLE IF NOT EXISTS doc_chunks_fts USING fts5(content, tokenize='trigram');
-
-        DROP TRIGGER IF EXISTS doc_chunks_ai;
-        DROP TRIGGER IF EXISTS doc_chunks_ad;
-        DROP TRIGGER IF EXISTS doc_chunks_au;
-        CREATE TRIGGER IF NOT EXISTS doc_chunks_ai AFTER INSERT ON doc_chunks BEGIN
-            INSERT INTO doc_chunks_fts(rowid, content) VALUES (new.rowid, new.content);
-        END;
-        CREATE TRIGGER IF NOT EXISTS doc_chunks_ad AFTER DELETE ON doc_chunks BEGIN
-            DELETE FROM doc_chunks_fts WHERE rowid = old.rowid;
-        END;
-        CREATE TRIGGER IF NOT EXISTS doc_chunks_au AFTER UPDATE OF content ON doc_chunks BEGIN
-            DELETE FROM doc_chunks_fts WHERE rowid = old.rowid;
-            INSERT INTO doc_chunks_fts(rowid, content) VALUES (new.rowid, new.content);
-        END;
-
         CREATE TABLE IF NOT EXISTS audit_log (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             ts TEXT NOT NULL,
@@ -257,22 +223,6 @@ pub fn init_schema(conn: &Connection) -> rusqlite::Result<()> {
         CREATE TRIGGER IF NOT EXISTS audit_log_no_delete BEFORE DELETE ON audit_log BEGIN
             SELECT RAISE(ABORT, 'audit_log is append-only');
         END;
-
-        CREATE TABLE IF NOT EXISTS memory_embeddings (
-            memory_id TEXT PRIMARY KEY REFERENCES memories(id) ON DELETE CASCADE,
-            model TEXT NOT NULL,
-            dim INTEGER NOT NULL,
-            vector BLOB NOT NULL,
-            created_at TEXT NOT NULL
-        );
-
-        CREATE TABLE IF NOT EXISTS doc_chunk_embeddings (
-            chunk_id TEXT PRIMARY KEY REFERENCES doc_chunks(id) ON DELETE CASCADE,
-            model TEXT NOT NULL,
-            dim INTEGER NOT NULL,
-            vector BLOB NOT NULL,
-            created_at TEXT NOT NULL
-        );
 
         CREATE TABLE IF NOT EXISTS memory_archive (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -322,28 +272,9 @@ pub fn init_schema(conn: &Connection) -> rusqlite::Result<()> {
         "sort_order",
         "sort_order INTEGER NOT NULL DEFAULT 0",
     )?;
-    ensure_column(
-        conn,
-        "documents",
-        "content",
-        "content TEXT NOT NULL DEFAULT ''",
-    )?;
-    ensure_column(
-        conn,
-        "documents",
-        "source",
-        "source TEXT NOT NULL DEFAULT 'manual'",
-    )?;
-    ensure_column(conn, "documents", "source_id", "source_id TEXT")?;
-    ensure_column(
-        conn,
-        "documents",
-        "keywords_json",
-        "keywords_json TEXT NOT NULL DEFAULT '[]'",
-    )?;
     ensure_fts_trigram(conn)?;
     backfill_memory_items(conn)?;
-    backfill_document_content(conn)?;
+    drop_legacy_knowledge_tables(conn)?;
     conn.execute(
         "INSERT INTO schema_meta(key, value) VALUES ('schema_version', ?1)
          ON CONFLICT(key) DO UPDATE SET value = excluded.value",
@@ -366,40 +297,19 @@ fn backfill_memory_items(conn: &Connection) -> rusqlite::Result<()> {
     )
 }
 
-fn backfill_document_content(conn: &Connection) -> rusqlite::Result<()> {
-    use sha2::{Digest, Sha256};
-    let mut stmt = conn.prepare(
-        "SELECT id, content FROM documents
-         WHERE (trim(content) = '' OR content_hash IS NULL OR content_hash = '')
-           AND EXISTS (SELECT 1 FROM doc_chunks c WHERE c.document_id = documents.id)",
-    )?;
-    let rows = stmt
-        .query_map([], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-        })?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    drop(stmt);
-    for (id, existing_content) in rows {
-        let content = if existing_content.trim().is_empty() {
-            let mut chunks_stmt =
-                conn.prepare("SELECT content FROM doc_chunks WHERE document_id = ?1 ORDER BY ord")?;
-            let chunks = chunks_stmt
-                .query_map(params![id], |row| row.get::<_, String>(0))?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            chunks.join("\n\n")
-        } else {
-            existing_content
-        };
-        let hash: String = Sha256::digest(content.as_bytes())
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect();
-        conn.execute(
-            "UPDATE documents SET content = ?1, content_hash = ?2, keywords_json = COALESCE(keywords_json, '[]') WHERE id = ?3",
-            params![content, hash, id],
-        )?;
-    }
-    Ok(())
+fn drop_legacy_knowledge_tables(conn: &Connection) -> rusqlite::Result<()> {
+    conn.execute_batch(
+        r#"
+        DROP TRIGGER IF EXISTS doc_chunks_ai;
+        DROP TRIGGER IF EXISTS doc_chunks_ad;
+        DROP TRIGGER IF EXISTS doc_chunks_au;
+        DROP TABLE IF EXISTS doc_chunk_embeddings;
+        DROP TABLE IF EXISTS doc_chunks_fts;
+        DROP TABLE IF EXISTS doc_chunks;
+        DROP TABLE IF EXISTS documents;
+        DROP TABLE IF EXISTS memory_embeddings;
+        "#,
+    )
 }
 
 fn fts_table_uses_trigram(conn: &Connection, table: &str) -> rusqlite::Result<bool> {
@@ -416,61 +326,36 @@ fn fts_table_uses_trigram(conn: &Connection, table: &str) -> rusqlite::Result<bo
         .contains("trigram"))
 }
 
-/// Rebuild both content-synced FTS tables with the Chinese-friendly trigram
-/// tokenizer. Existing databases created before the tokenizer benchmark used
-/// unicode61; triggers are dropped first, contents are backfilled from the base
-/// tables, and the whole rebuild runs in one transaction.
+/// Rebuild the content-synced memory FTS table with the Chinese-friendly
+/// trigram tokenizer. Existing databases created before the tokenizer
+/// benchmark used unicode61; triggers are dropped first, contents are
+/// backfilled from the base table, and the rebuild runs in one transaction.
 fn ensure_fts_trigram(conn: &Connection) -> rusqlite::Result<()> {
     let memories_ready = fts_table_uses_trigram(conn, "memories_fts")?;
-    let chunks_ready = fts_table_uses_trigram(conn, "doc_chunks_fts")?;
-    if memories_ready && chunks_ready {
+    if memories_ready {
         return Ok(());
     }
     let tx = conn.unchecked_transaction()?;
-    if !memories_ready {
-        tx.execute_batch(
-            r#"
-            DROP TRIGGER IF EXISTS memories_ai;
-            DROP TRIGGER IF EXISTS memories_ad;
-            DROP TRIGGER IF EXISTS memories_au;
-            DROP TABLE IF EXISTS memories_fts;
-            CREATE VIRTUAL TABLE memories_fts USING fts5(content, tokenize='trigram');
-            INSERT INTO memories_fts(rowid, content) SELECT rowid, content FROM memories;
-            CREATE TRIGGER memories_ai AFTER INSERT ON memories BEGIN
-                INSERT INTO memories_fts(rowid, content) VALUES (new.rowid, new.content);
-            END;
-            CREATE TRIGGER memories_ad AFTER DELETE ON memories BEGIN
-                DELETE FROM memories_fts WHERE rowid = old.rowid;
-            END;
-            CREATE TRIGGER memories_au AFTER UPDATE OF content ON memories BEGIN
-                DELETE FROM memories_fts WHERE rowid = old.rowid;
-                INSERT INTO memories_fts(rowid, content) VALUES (new.rowid, new.content);
-            END;
-            "#,
-        )?;
-    }
-    if !chunks_ready {
-        tx.execute_batch(
-            r#"
-            DROP TRIGGER IF EXISTS doc_chunks_ai;
-            DROP TRIGGER IF EXISTS doc_chunks_ad;
-            DROP TRIGGER IF EXISTS doc_chunks_au;
-            DROP TABLE IF EXISTS doc_chunks_fts;
-            CREATE VIRTUAL TABLE doc_chunks_fts USING fts5(content, tokenize='trigram');
-            INSERT INTO doc_chunks_fts(rowid, content) SELECT rowid, content FROM doc_chunks;
-            CREATE TRIGGER doc_chunks_ai AFTER INSERT ON doc_chunks BEGIN
-                INSERT INTO doc_chunks_fts(rowid, content) VALUES (new.rowid, new.content);
-            END;
-            CREATE TRIGGER doc_chunks_ad AFTER DELETE ON doc_chunks BEGIN
-                DELETE FROM doc_chunks_fts WHERE rowid = old.rowid;
-            END;
-            CREATE TRIGGER doc_chunks_au AFTER UPDATE OF content ON doc_chunks BEGIN
-                DELETE FROM doc_chunks_fts WHERE rowid = old.rowid;
-                INSERT INTO doc_chunks_fts(rowid, content) VALUES (new.rowid, new.content);
-            END;
-            "#,
-        )?;
-    }
+    tx.execute_batch(
+        r#"
+        DROP TRIGGER IF EXISTS memories_ai;
+        DROP TRIGGER IF EXISTS memories_ad;
+        DROP TRIGGER IF EXISTS memories_au;
+        DROP TABLE IF EXISTS memories_fts;
+        CREATE VIRTUAL TABLE memories_fts USING fts5(content, tokenize='trigram');
+        INSERT INTO memories_fts(rowid, content) SELECT rowid, content FROM memories;
+        CREATE TRIGGER memories_ai AFTER INSERT ON memories BEGIN
+            INSERT INTO memories_fts(rowid, content) VALUES (new.rowid, new.content);
+        END;
+        CREATE TRIGGER memories_ad AFTER DELETE ON memories BEGIN
+            DELETE FROM memories_fts WHERE rowid = old.rowid;
+        END;
+        CREATE TRIGGER memories_au AFTER UPDATE OF content ON memories BEGIN
+            DELETE FROM memories_fts WHERE rowid = old.rowid;
+            INSERT INTO memories_fts(rowid, content) VALUES (new.rowid, new.content);
+        END;
+        "#,
+    )?;
     tx.commit()
 }
 
@@ -505,12 +390,20 @@ mod tests {
         init_schema(&conn).unwrap();
         let count: i64 = conn
             .query_row(
-                "SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('memories','documents','tasks')",
+                "SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('memories','tasks')",
                 [],
                 |row| row.get(0),
             )
             .unwrap();
-        assert_eq!(count, 3);
+        assert_eq!(count, 2);
+        let legacy: i64 = conn
+            .query_row(
+                "SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('documents','doc_chunks','doc_chunks_fts','doc_chunk_embeddings','memory_embeddings')",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(legacy, 0);
     }
 
     #[test]
@@ -614,17 +507,6 @@ mod tests {
             [],
         )
         .unwrap();
-        conn.execute(
-            "INSERT INTO documents(id, title, created_at, updated_at) VALUES ('d1', 'Rust 笔记', 'now', 'now')",
-            [],
-        )
-        .unwrap();
-        conn.execute(
-            "INSERT INTO doc_chunks(id, document_id, ord, content, created_at)
-             VALUES ('c1', 'd1', 0, '借用检查器保证内存安全', 'now')",
-            [],
-        )
-        .unwrap();
         let query = "\"借用检查器\"";
         let count_memories = |conn: &Connection| -> i64 {
             conn.query_row(
@@ -634,16 +516,7 @@ mod tests {
             )
             .unwrap()
         };
-        let count_chunks = |conn: &Connection| -> i64 {
-            conn.query_row(
-                "SELECT count(*) FROM doc_chunks_fts WHERE doc_chunks_fts MATCH ?1",
-                [query],
-                |row| row.get(0),
-            )
-            .unwrap()
-        };
         assert_eq!(count_memories(&conn), 1);
-        assert_eq!(count_chunks(&conn), 1);
 
         conn.execute_batch(
             r#"
@@ -663,27 +536,10 @@ mod tests {
                 DELETE FROM memories_fts WHERE rowid = old.rowid;
                 INSERT INTO memories_fts(rowid, content) VALUES (new.rowid, new.content);
             END;
-            DROP TRIGGER doc_chunks_ai;
-            DROP TRIGGER doc_chunks_ad;
-            DROP TRIGGER doc_chunks_au;
-            DROP TABLE doc_chunks_fts;
-            CREATE VIRTUAL TABLE doc_chunks_fts USING fts5(content, tokenize='unicode61');
-            INSERT INTO doc_chunks_fts(rowid, content) SELECT rowid, content FROM doc_chunks;
-            CREATE TRIGGER doc_chunks_ai AFTER INSERT ON doc_chunks BEGIN
-                INSERT INTO doc_chunks_fts(rowid, content) VALUES (new.rowid, new.content);
-            END;
-            CREATE TRIGGER doc_chunks_ad AFTER DELETE ON doc_chunks BEGIN
-                DELETE FROM doc_chunks_fts WHERE rowid = old.rowid;
-            END;
-            CREATE TRIGGER doc_chunks_au AFTER UPDATE OF content ON doc_chunks BEGIN
-                DELETE FROM doc_chunks_fts WHERE rowid = old.rowid;
-                INSERT INTO doc_chunks_fts(rowid, content) VALUES (new.rowid, new.content);
-            END;
             "#,
         )
         .unwrap();
         assert_eq!(count_memories(&conn), 0);
-        assert_eq!(count_chunks(&conn), 0);
 
         init_schema(&conn).unwrap();
         let memory_sql: String = conn
@@ -693,37 +549,56 @@ mod tests {
                 |row| row.get(0),
             )
             .unwrap();
-        let chunk_sql: String = conn
-            .query_row(
-                "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'doc_chunks_fts'",
-                [],
-                |row| row.get(0),
-            )
-            .unwrap();
         assert!(memory_sql.contains("trigram"));
-        assert!(chunk_sql.contains("trigram"));
         assert_eq!(count_memories(&conn), 1);
-        assert_eq!(count_chunks(&conn), 1);
     }
 
     #[test]
-    fn schema_v8_backfills_memory_names_and_document_text() {
+    fn schema_v9_backfills_memory_names_and_drops_legacy_knowledge_tables() {
         let conn = Connection::open_in_memory().unwrap();
         init_schema(&conn).unwrap();
+        conn.execute_batch(
+            r#"
+            CREATE TABLE documents (
+                id TEXT PRIMARY KEY,
+                title TEXT NOT NULL,
+                content TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+            CREATE TABLE doc_chunks (
+                id TEXT PRIMARY KEY,
+                document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+                ord INTEGER NOT NULL,
+                content TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
+            CREATE VIRTUAL TABLE doc_chunks_fts USING fts5(content, tokenize='trigram');
+            CREATE TABLE memory_embeddings (
+                memory_id TEXT PRIMARY KEY,
+                model TEXT NOT NULL,
+                dim INTEGER NOT NULL,
+                vector BLOB NOT NULL,
+                created_at TEXT NOT NULL
+            );
+            CREATE TABLE doc_chunk_embeddings (
+                chunk_id TEXT PRIMARY KEY,
+                model TEXT NOT NULL,
+                dim INTEGER NOT NULL,
+                vector BLOB NOT NULL,
+                created_at TEXT NOT NULL
+            );
+            INSERT INTO documents(id, title, content, created_at, updated_at)
+                VALUES ('d1', '旧文档', '旧知识库内容', 'now', 'now');
+            INSERT INTO doc_chunks(id, document_id, ord, content, created_at)
+                VALUES ('c1', 'd1', 0, '旧知识库内容', 'now');
+            "#,
+        )
+        .unwrap();
         let long = "长期保留的记忆内容".repeat(5);
         conn.execute(
             "INSERT INTO memories(id, content, created_at, updated_at) VALUES ('m1', ?1, 'now', 'now')",
             params![long],
-        )
-        .unwrap();
-        conn.execute(
-            "INSERT INTO documents(id, title, created_at, updated_at) VALUES ('d1', '旧文档', 'now', 'now')",
-            [],
-        )
-        .unwrap();
-        conn.execute_batch(
-            "INSERT INTO doc_chunks(id, document_id, ord, content, created_at) VALUES ('c1', 'd1', 0, '第一段。', 'now');
-             INSERT INTO doc_chunks(id, document_id, ord, content, created_at) VALUES ('c2', 'd1', 1, '第二段。', 'now');",
         )
         .unwrap();
         init_schema(&conn).unwrap();
@@ -740,20 +615,7 @@ mod tests {
         assert_eq!(enabled, 1, "legacy active memories stay enabled");
         assert_eq!(source, "manual");
 
-        let (content, hash): (String, String) = conn
-            .query_row(
-                "SELECT content, content_hash FROM documents WHERE id = 'd1'",
-                [],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .unwrap();
-        assert_eq!(content, "第一段。\n\n第二段。");
-        assert_eq!(hash.len(), 64);
-        for table in [
-            "memory_archive",
-            "auto_memory_cursors",
-            "doc_chunk_embeddings",
-        ] {
+        for table in ["memory_archive", "auto_memory_cursors", "memories_fts"] {
             let exists: i64 = conn
                 .query_row(
                     "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?1",
@@ -762,6 +624,22 @@ mod tests {
                 )
                 .unwrap();
             assert_eq!(exists, 1, "{table} should exist");
+        }
+        for table in [
+            "documents",
+            "doc_chunks",
+            "doc_chunks_fts",
+            "doc_chunk_embeddings",
+            "memory_embeddings",
+        ] {
+            let exists: i64 = conn
+                .query_row(
+                    "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?1",
+                    params![table],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert_eq!(exists, 0, "{table} should be removed");
         }
     }
 }

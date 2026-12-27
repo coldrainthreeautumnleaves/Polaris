@@ -108,15 +108,6 @@ fn seeds() -> Vec<Seed> {
             config: json!({"defaultImportance": 0.5}),
         },
         Seed {
-            id: "knowledge.search",
-            name: "知识库",
-            description: "导入资料、切块、全文检索并带出处引用",
-            risk: "L1",
-            permissions: &["knowledge.read", "knowledge.write"],
-            input_schema: json!({"type": "object"}),
-            config: json!({"defaultLimit": 10}),
-        },
-        Seed {
             id: "filesystem.read",
             name: "文件读取",
             description: "列出、读取和搜索任务工作区内的文本文件",
@@ -201,6 +192,13 @@ pub fn ensure_registry(conn: &Connection) -> Result<(), String> {
             "OpenAI 兼容 BYOK 对话；Agent 可请求终端工具，每次执行必须经用户批准",
             ts
         ],
+    )
+    .map_err(|e| e.to_string())?;
+    // The knowledge base is now derived from memories and has no independent
+    // capability of its own.
+    conn.execute(
+        "DELETE FROM capabilities WHERE id = 'knowledge.search' AND builtin = 1",
+        [],
     )
     .map_err(|e| e.to_string())?;
     Ok(())
@@ -293,8 +291,9 @@ fn runtime_health(conn: &Connection, record: &CapabilityRecord) -> (bool, String
             }
             Err(_) => (false, "error".into()),
         },
-        "memory.manage" | "knowledge.search" | "filesystem.read" | "filesystem.write"
-        | "task.checkpoint" => (true, "ok".into()),
+        "memory.manage" | "filesystem.read" | "filesystem.write" | "task.checkpoint" => {
+            (true, "ok".into())
+        }
         _ => (false, "not_wired".into()),
     }
 }

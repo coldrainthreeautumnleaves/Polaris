@@ -525,8 +525,8 @@ pub(crate) async fn distill_transcript(
     parse_distill_output(&outcome.content)
 }
 
-pub(crate) fn digest_document_text(outcome: &DistillOutcome) -> String {
-    let mut text = format!("## {}\n\n{}", outcome.title, outcome.summary);
+pub(crate) fn digest_memory_text(outcome: &DistillOutcome) -> String {
+    let mut text = outcome.summary.trim().to_string();
     if !outcome.keywords.is_empty() {
         text.push_str("\n\n关键词：");
         text.push_str(&outcome.keywords.join("、"));
@@ -535,8 +535,6 @@ pub(crate) fn digest_document_text(outcome: &DistillOutcome) -> String {
 }
 
 pub(crate) struct IngestResult {
-    pub duplicate: bool,
-    pub document_id: String,
     pub title: String,
     pub message: String,
 }
@@ -547,24 +545,34 @@ pub(crate) fn apply_distill_success(
     next_cursor: usize,
     outcome: &DistillOutcome,
 ) -> Result<IngestResult, String> {
-    let text = digest_document_text(outcome);
-    let (summary, duplicate) = crate::knowledge::insert_distilled_document(
+    let text = digest_memory_text(outcome);
+    let duplicate: bool = conn
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM memories WHERE content = ?1)",
+            rusqlite::params![text],
+            |row| row.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    if duplicate {
+        let message = "这段内容已经记住，没有重复保存".to_string();
+        record_status(conn, Some((task_id, next_cursor)), &message)?;
+        return Ok(IngestResult {
+            title: outcome.title.clone(),
+            message,
+        });
+    }
+    let memory = crate::memory::insert_memory_with_source(
         conn,
-        &outcome.title,
-        &text,
-        task_id,
-        &outcome.keywords,
+        crate::memory::MemoryInput {
+            name: Some(outcome.title.clone()),
+            content: text,
+        },
+        "auto",
     )?;
-    let message = if duplicate {
-        "这段内容和已有条目重复，没有重复入库".to_string()
-    } else {
-        format!("已入库：{}", summary.title)
-    };
+    let message = format!("已记住：{}", memory.name);
     record_status(conn, Some((task_id, next_cursor)), &message)?;
     Ok(IngestResult {
-        duplicate,
-        document_id: summary.id,
-        title: summary.title,
+        title: memory.name,
         message,
     })
 }
@@ -765,25 +773,12 @@ async fn digest_task_inner(app: &AppHandle, task_id: &str) -> DigestResult {
         match apply_distill_success(&conn, task_id, next_cursor, &outcome) {
             Ok(result) => result,
             Err(error) => {
-                let message = format!("失败：写入知识库失败：{error}");
+                let message = format!("失败：写入记忆失败：{error}");
                 let _ = record_status(&conn, None, &message);
                 return DigestResult::failed(message);
             }
         }
     };
-    if !ingest.duplicate {
-        let state_for_index = app.state::<AppState>();
-        if let Err(error) = crate::embeddings::ensure_documents_indexed(
-            &state_for_index,
-            std::slice::from_ref(&ingest.document_id),
-        )
-        .await
-        {
-            crate::embeddings::set_auto_index_error(Some(error));
-        } else {
-            crate::embeddings::set_auto_index_error(None);
-        }
-    }
     DigestResult {
         ok: true,
         skipped: false,
@@ -1036,8 +1031,11 @@ mod tests {
     }
 
     #[test]
-    fn distill_success_only_enters_knowledge_base_with_source_and_metadata() {
+    fn distill_success_writes_one_auto_memory_and_derives_the_knowledge_file() {
         let c = conn();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("KNOWLEDGE.md");
+        crate::knowledge::configure(&c, &path).unwrap();
         let outcome = DistillOutcome {
             worth: true,
             title: "项目偏好".into(),
@@ -1045,22 +1043,25 @@ mod tests {
             keywords: vec!["回答".into(), "偏好".into()],
         };
         let first = apply_distill_success(&c, "task-a", 3, &outcome).unwrap();
-        assert!(!first.duplicate);
-        assert_eq!(first.message, "已入库：项目偏好");
-        let doc_id: String = c
-            .query_row("SELECT id FROM documents LIMIT 1", [], |row| row.get(0))
+        assert_eq!(first.message, "已记住：项目偏好");
+        let (id, name, content, source): (String, String, String, String) = c
+            .query_row(
+                "SELECT id, name, content, source FROM memories LIMIT 1",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            )
             .unwrap();
-        let detail = crate::knowledge::get_document_row(&c, &doc_id)
-            .unwrap()
-            .unwrap();
-        assert_eq!(detail.source, "auto");
-        assert_eq!(detail.source_id.as_deref(), Some("task-a"));
-        assert_eq!(detail.keywords, vec!["回答", "偏好"]);
-        assert!(detail.content.starts_with("## 项目偏好\n\n回答先给结论"));
-        assert!(detail.content.contains("关键词：回答、偏好"));
+        assert_eq!(name, "项目偏好");
+        assert_eq!(source, "auto");
+        assert!(content.starts_with("回答先给结论"));
+        assert!(content.contains("关键词：回答、偏好"));
+        let file = std::fs::read_to_string(&path).unwrap();
+        assert!(file.contains("## 项目偏好"));
+        assert!(file.contains("回答先给结论"));
+        assert!(file.contains(&id));
 
         let status = read_status_record(&c).unwrap();
-        assert_eq!(status.last_result, "已入库：项目偏好");
+        assert_eq!(status.last_result, "已记住：项目偏好");
         let cursor: i64 = c
             .query_row(
                 "SELECT processed_turns FROM auto_memory_cursors WHERE task_id = 'task-a'",
@@ -1071,15 +1072,22 @@ mod tests {
         assert_eq!(cursor, 3);
 
         let again = apply_distill_success(&c, "task-a", 4, &outcome).unwrap();
-        assert!(again.duplicate);
+        assert_eq!(again.message, "这段内容已经记住，没有重复保存");
         assert_eq!(
             read_status_record(&c).unwrap().last_result,
-            "这段内容和已有条目重复，没有重复入库"
+            "这段内容已经记住，没有重复保存"
         );
         assert_eq!(
-            c.query_row("SELECT count(*) FROM documents", [], |row| row
+            c.query_row("SELECT count(*) FROM memories", [], |row| row
                 .get::<_, i64>(0))
                 .unwrap(),
+            1
+        );
+        assert_eq!(
+            std::fs::read_to_string(&path)
+                .unwrap()
+                .matches("<!-- polaris-memory")
+                .count(),
             1
         );
     }
@@ -1143,8 +1151,6 @@ mod tests {
         let config = ModelConfig {
             base_url: format!("http://127.0.0.1:{port}/v1"),
             chat_model: "mock-distill-model".into(),
-            embedding_model: String::new(),
-            embedding_base_url: String::new(),
             reasoning_effort: "off".into(),
             api_format: "openai".into(),
         };

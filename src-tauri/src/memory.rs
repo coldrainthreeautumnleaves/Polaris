@@ -97,7 +97,7 @@ pub fn get_memory_row(conn: &Connection, id: &str) -> Result<Option<Memory>, Str
     }
 }
 
-fn insert_memory_with_source(
+pub(crate) fn insert_memory_with_source(
     conn: &Connection,
     input: MemoryInput,
     source: &str,
@@ -119,11 +119,13 @@ fn insert_memory_with_source(
         params![id, content, ts, name, source, sort_order],
     )
     .map_err(|e| e.to_string())?;
-    get_memory_row(conn, &id)?.ok_or_else(|| "写入记忆后未能读回".into())
+    let memory = get_memory_row(conn, &id)?.ok_or_else(|| "写入记忆后未能读回".to_string())?;
+    crate::knowledge::sync_knowledge_file(conn)?;
+    Ok(memory)
 }
 
-/// Manual or UI-created memory item. Auto distillation never writes here;
-/// it files summarized findings into the knowledge base instead.
+/// Manual or UI-created memory item. Every memory write also updates the
+/// derived knowledge file.
 pub fn insert_memory(conn: &Connection, input: MemoryInput) -> Result<Memory, String> {
     insert_memory_with_source(conn, input, "manual")
 }
@@ -223,21 +225,23 @@ pub fn update_memory_row(
         params![name, content, if enabled { 1 } else { 0 }, now(), id],
     )
     .map_err(|e| e.to_string())?;
-    get_memory_row(conn, id)?.ok_or_else(|| "更新记忆后未能读回".into())
+    let memory = get_memory_row(conn, id)?.ok_or_else(|| "更新记忆后未能读回".to_string())?;
+    crate::knowledge::sync_knowledge_file(conn)?;
+    Ok(memory)
 }
 
 pub fn delete_memory_row(conn: &Connection, id: &str) -> Result<bool, String> {
     if !memory_exists(conn, id)? {
         return Ok(false);
     }
-    conn.execute(
-        "DELETE FROM memory_embeddings WHERE memory_id = ?1",
-        params![id],
-    )
-    .map_err(|e| e.to_string())?;
-    conn.execute("DELETE FROM memories WHERE id = ?1", params![id])
+    let deleted = conn
+        .execute("DELETE FROM memories WHERE id = ?1", params![id])
         .map(|n| n > 0)
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    if deleted {
+        crate::knowledge::sync_knowledge_file(conn)?;
+    }
+    Ok(deleted)
 }
 
 fn lock_db<'a>(

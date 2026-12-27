@@ -4,7 +4,6 @@ mod auto_memory;
 mod backup;
 mod capabilities;
 mod db;
-mod embeddings;
 mod knowledge;
 mod memory;
 mod partner;
@@ -39,7 +38,6 @@ struct AppOverview {
     version: String,
     db_path: String,
     memory_count: i64,
-    document_count: i64,
     task_count: i64,
     default_cwd: String,
 }
@@ -59,7 +57,6 @@ fn get_overview(state: State<'_, AppState>) -> Result<AppOverview, String> {
         version: env!("CARGO_PKG_VERSION").to_string(),
         db_path: state.db_path.to_string_lossy().into_owned(),
         memory_count: count("SELECT count(*) FROM memories WHERE status = 'active'")?,
-        document_count: count("SELECT count(*) FROM documents")?,
         task_count: count("SELECT count(*) FROM tasks")?,
         default_cwd,
     })
@@ -82,6 +79,9 @@ pub fn run() {
             let db_path = data_dir.join("agent.db");
             let conn = db::open_database(&db_path)?;
             if let Err(error) = capabilities::ensure_registry(&conn) {
+                return Err(std::io::Error::other(error).into());
+            }
+            if let Err(error) = knowledge::configure(&conn, &data_dir.join("KNOWLEDGE.md")) {
                 return Err(std::io::Error::other(error).into());
             }
             app.manage(AppState {
@@ -131,16 +131,6 @@ pub fn run() {
             reminders::create_reminder,
             reminders::delete_reminder,
             reminders::ack_reminder,
-            embeddings::search_memories,
-            knowledge::list_documents,
-            knowledge::get_document,
-            knowledge::add_document,
-            knowledge::update_document,
-            knowledge::delete_document,
-            embeddings::search_knowledge,
-            embeddings::embedding_status,
-            embeddings::rebuild_embeddings,
-            embeddings::clear_embedding_index,
             settings::get_model_config,
             settings::save_model_config,
             settings::set_chat_preferences,

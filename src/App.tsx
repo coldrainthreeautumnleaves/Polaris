@@ -103,7 +103,6 @@ type Overview = {
     version: string;
     dbPath: string;
     memoryCount: number;
-    documentCount: number;
     taskCount: number;
     defaultCwd: string;
 };
@@ -115,52 +114,6 @@ type Memory = {
     source: string;
     createdAt: string;
     updatedAt: string;
-};
-type DocumentSummary = {
-    id: string;
-    title: string;
-    bytes: number;
-    chunkCount: number;
-    indexed: number;
-    source: string;
-    keywords: string[];
-    createdAt: string;
-    updatedAt: string;
-};
-type DocumentChunk = {
-    seq: number;
-    text: string;
-    chars: number;
-};
-type DocumentDetail = {
-    id: string;
-    title: string;
-    content: string;
-    bytes: number;
-    chunks: DocumentChunk[];
-    source: string;
-    sourceId: string | null;
-    keywords: string[];
-    createdAt: string;
-    updatedAt: string;
-};
-type DocumentSaveResult = {
-    item: DocumentSummary;
-    duplicate: boolean;
-    indexNote: string | null;
-};
-type KnowledgeHit = {
-    chunkId: string;
-    documentId: string;
-    title: string;
-    content: string;
-    score: number;
-    seq: number;
-};
-type KnowledgeSearchResult = {
-    hits: KnowledgeHit[];
-    mode: string;
-    note: string | null;
 };
 type Capability = {
     id: string;
@@ -238,11 +191,8 @@ type InteractiveTerminalEvent = {
 };
 type ModelConfigView = {
     baseUrl: string;
-    embeddingBaseUrl: string;
     chatModel: string;
-    embeddingModel: string;
     hasApiKey: boolean;
-    hasEmbeddingApiKey: boolean;
     keyringAvailable: boolean;
     reasoningEffort: string;
     apiFormat: string;
@@ -265,29 +215,6 @@ type ProviderTestReport = {
     model: string;
     latencyMs: number;
     detail: string;
-};
-type EmbeddingStatus = {
-    configured: boolean;
-    embeddingModel: string;
-    hasApiKey: boolean;
-    docs: number;
-    docsIndexed: number;
-    docsMissing: number;
-    chunks: number;
-    indexed: number;
-    model: string;
-    dim: number;
-    updatedAt: string;
-    indexStale: boolean;
-    autoIndexing: boolean;
-    lastAutoIndexError: string | null;
-};
-type EmbeddingBuildReport = {
-    docsEmbedded: number;
-    chunksEmbedded: number;
-    model: string;
-    dim: number;
-    elapsedMs: number;
 };
 type AutoMemoryStatus = {
     enabled: boolean;
@@ -390,7 +317,6 @@ type AgentView = {
     messages: AgentMessage[];
     pending: PendingCall[];
     memoryReferences: Memory[];
-    knowledgeReferences: KnowledgeHit[];
 };
 type SpeechRecognitionResultLike = {
     isFinal: boolean;
@@ -1340,19 +1266,16 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch }: {
             const args = (call.arguments ?? {}) as Record<string, unknown>;
             const isTerminal = call.name === "run_terminal";
             const isMemory = call.name === "remember_memory";
-            const isKnowledge = call.name === "remember_knowledge";
             const isFileWrite = call.name === "write_file";
             const command = typeof args.command === "string" ? args.command : "";
             const shell = typeof args.shell === "string" ? args.shell : "powershell";
             const cwd = typeof args.cwd === "string" ? args.cwd : "";
             const memoryContent = typeof args.content === "string" ? args.content : "";
-            const knowledgeTitle = typeof args.title === "string" ? args.title : "";
             const filePath = typeof args.path === "string" ? args.path : "";
             const fileContent = memoryContent;
             const approvalSummary = isTerminal
                 ? t("ui_066") : isMemory
-                ? t("ui_067") : isKnowledge
-                ? t("ui_068") : isFileWrite
+                ? t("ui_067") : isFileWrite
                 ? t("ui_069") : t("ui_070", { p0: call.name });
             return (<article className="approval-card" key={call.callId}>
                   <div className="approval-head">
@@ -1360,10 +1283,7 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch }: {
                     <strong>{call.name}</strong>
                   </div>
                   <p className="approval-text">{approvalSummary}</p>
-                  {isTerminal ? (command ? <pre className="approval-command">{command}</pre> : null) : isMemory ? (memoryContent ? <pre className="approval-command">{memoryContent}</pre> : null) : isKnowledge ? (knowledgeTitle || memoryContent ? (<pre className="approval-command">
-                        {knowledgeTitle ? `${knowledgeTitle}\n\n` : ""}
-                        {memoryContent}
-                      </pre>) : null) : isFileWrite ? (filePath || fileContent ? (<pre className="approval-command">
+                  {isTerminal ? (command ? <pre className="approval-command">{command}</pre> : null) : isMemory ? (memoryContent ? <pre className="approval-command">{memoryContent}</pre> : null) : isFileWrite ? (filePath || fileContent ? (<pre className="approval-command">
                         {filePath ? `${filePath}\n\n` : ""}
                         {fileContent}
                       </pre>) : null) : (<pre className="approval-command">{prettyToolContent(JSON.stringify(args))}</pre>)}
@@ -1374,9 +1294,6 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch }: {
                       </>) : isMemory ? (<>
                         <Tag tone="accent">{t("ui_563")}</Tag>
                         <span className="small muted">{t("ui_565")}</span>
-                      </>) : isKnowledge ? (<>
-                        <Tag tone="accent">{t("ui_017")}</Tag>
-                        <span className="small muted">{t("ui_072")}</span>
                       </>) : isFileWrite ? (<>
                         <Tag tone="accent">{t("ui_073")}</Tag>
                         <span className="small muted">{t("ui_074")}</span>
@@ -1395,8 +1312,8 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch }: {
                 </article>);
         })}
 
-            {view && (view.memoryReferences.length > 0 || view.knowledgeReferences.length > 0) ? (<details className="references-panel">
-                <summary>{t("ui_079")}{view.memoryReferences.length}{t("ui_080")}{view.knowledgeReferences.length}{t("ui_081")}</summary>
+            {view && view.memoryReferences.length > 0 ? (<details className="references-panel">
+                <summary>{t("ui_079")}{view.memoryReferences.length}{t("ui_080")}</summary>
                 <div className="reference-list">
                   {view.memoryReferences.map((memory) => (<div className="reference-item" key={`memory-${memory.id}`}>
                       <div className="reference-head">
@@ -1406,13 +1323,6 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch }: {
                         </span>
                       </div>
                       <p>{memory.content.length > 300 ? `${memory.content.slice(0, 300)}……` : memory.content}</p>
-                    </div>))}
-                  {view.knowledgeReferences.map((hit) => (<div className="reference-item" key={`knowledge-${hit.chunkId}`}>
-                      <div className="reference-head">
-                        <Tag>{t("ui_017")}</Tag>
-                        <span className="small muted">《{hit.title}》 · doc {hit.documentId.slice(0, 8)}</span>
-                      </div>
-                      <p>{hit.content.length > 260 ? `${hit.content.slice(0, 260)}……` : hit.content}</p>
                     </div>))}
                 </div>
               </details>) : null}
@@ -1529,7 +1439,7 @@ function boundedIntInput(value: string, fallback: number, min: number, max: numb
         return fallback;
     return Math.min(max, Math.max(min, Math.round(parsed)));
 }
-type MemorySection = "prompt" | "global" | "auto" | "knowledge";
+type MemorySection = "prompt" | "global" | "auto";
 
 function MemoryPage({ refreshOverview }: {
     refreshOverview: () => Promise<void>;
@@ -1858,7 +1768,6 @@ function MemoryPage({ refreshOverview }: {
         { id: "prompt", label: t("ui_425") },
         { id: "global", label: t("ui_563") },
         { id: "auto", label: t("ui_533") },
-        { id: "knowledge", label: t("ui_017") },
     ];
     return (<div className="page-stack memory-page">
       <div className="memory-sections" role="tablist" aria-label={t("ui_015")}>
@@ -2075,430 +1984,8 @@ function MemoryPage({ refreshOverview }: {
         </div>
       </section>) : null}
 
-      {memorySection === "knowledge" ? <MemoryKnowledgePanel refreshOverview={refreshOverview}/> : null}
     </div>);
 }
-function MemoryKnowledgePanel({ refreshOverview }: {
-    refreshOverview: () => Promise<void>;
-}) {
-    const [documents, setDocuments] = useState<DocumentSummary[]>([]);
-    const [embedding, setEmbedding] = useState<EmbeddingStatus | null>(null);
-    const [title, setTitle] = useState("");
-    const [body, setBody] = useState("");
-    const [query, setQuery] = useState("");
-    const [searchResult, setSearchResult] = useState<KnowledgeSearchResult | null>(null);
-    const [searching, setSearching] = useState(false);
-    const [loading, setLoading] = useState(true);
-    const [busy, setBusy] = useState(false);
-    const [error, setError] = useState<string | null>(null);
-    const [notice, setNotice] = useState<{
-        tone: "ok" | "info" | "error";
-        text: string;
-    } | null>(null);
-    const [indexBusy, setIndexBusy] = useState<"rebuild" | "clear" | null>(null);
-    const [indexNotice, setIndexNotice] = useState<string | null>(null);
-    const [indexError, setIndexError] = useState<string | null>(null);
-    const [editingId, setEditingId] = useState<string | null>(null);
-    const [editingDetail, setEditingDetail] = useState<DocumentDetail | null>(null);
-    const [editTitle, setEditTitle] = useState("");
-    const [editBody, setEditBody] = useState("");
-    const [editLoadingId, setEditLoadingId] = useState<string | null>(null);
-    const [editSaving, setEditSaving] = useState(false);
-    const loadData = useCallback(async (showLoading = false) => {
-        if (showLoading)
-            setLoading(true);
-        try {
-            const [docs, status] = await Promise.all([
-                invoke<DocumentSummary[]>("list_documents"),
-                invoke<EmbeddingStatus>("embedding_status"),
-            ]);
-            setDocuments(docs);
-            setEmbedding(status);
-        }
-        catch (err) {
-            setError(errorText(err));
-        }
-        finally {
-            if (showLoading)
-                setLoading(false);
-        }
-    }, []);
-    useEffect(() => {
-        void loadData(true);
-    }, [loadData]);
-    const add = async (event: FormEvent) => {
-        event.preventDefault();
-        if (!title.trim() || !body.trim() || busy)
-            return;
-        setBusy(true);
-        setError(null);
-        setNotice(null);
-        try {
-            const result = await invoke<DocumentSaveResult>("add_document", {
-                input: { title: title.trim(), content: body, sourcePath: null },
-            });
-            setNotice(documentSaveNotice(result, false));
-            setTitle("");
-            setBody("");
-            setSearchResult(null);
-            await loadData();
-            await refreshOverview();
-        }
-        catch (err) {
-            setError(errorText(err));
-        }
-        finally {
-            setBusy(false);
-        }
-    };
-    const importFile = async (event: ChangeEvent<HTMLInputElement>) => {
-        const file = event.target.files?.[0];
-        event.target.value = "";
-        if (!file)
-            return;
-        if (file.size > 512 * 1024) {
-            setError(t("ui_126"));
-            return;
-        }
-        try {
-            const text = await file.text();
-            if (!text.trim()) {
-                setError(t("ui_127"));
-                return;
-            }
-            setBody(text);
-            if (!title.trim())
-                setTitle(file.name.replace(/\.[^.]+$/, ""));
-            setError(null);
-        }
-        catch (err) {
-            setError(errorText(err));
-        }
-    };
-    const remove = async (document: DocumentSummary) => {
-        if (!window.confirm(t("ui_128", { p0: document.title })))
-            return;
-        setError(null);
-        try {
-            await invoke("delete_document", { id: document.id });
-            if (editingId === document.id || editingDetail?.id === document.id) {
-                setEditingId(null);
-                setEditingDetail(null);
-                setEditTitle("");
-                setEditBody("");
-            }
-            await loadData();
-            await refreshOverview();
-        }
-        catch (err) {
-            setError(errorText(err));
-        }
-    };
-    const search = async (event: FormEvent) => {
-        event.preventDefault();
-        if (!query.trim()) {
-            setSearchResult(null);
-            return;
-        }
-        if (searching)
-            return;
-        setSearching(true);
-        setError(null);
-        try {
-            setSearchResult(await invoke<KnowledgeSearchResult>("search_knowledge", { query: query.trim(), limit: 20 }));
-        }
-        catch (err) {
-            setError(errorText(err));
-        }
-        finally {
-            setSearching(false);
-        }
-    };
-    const openEditor = async (document: DocumentSummary) => {
-        if (editLoadingId || editSaving)
-            return;
-        setEditLoadingId(document.id);
-        setError(null);
-        setNotice(null);
-        try {
-            const detail = await invoke<DocumentDetail>("get_document", { id: document.id });
-            setEditingId(document.id);
-            setEditingDetail(detail);
-            setEditTitle(detail.title);
-            setEditBody(detail.content);
-        }
-        catch (err) {
-            setError(errorText(err));
-        }
-        finally {
-            setEditLoadingId(null);
-        }
-    };
-    const cancelEdit = () => {
-        setEditingId(null);
-        setEditingDetail(null);
-        setEditTitle("");
-        setEditBody("");
-    };
-    const saveEdit = async (event: FormEvent, id: string) => {
-        event.preventDefault();
-        if (editSaving || !editTitle.trim() || !editBody.trim())
-            return;
-        setEditSaving(true);
-        setError(null);
-        setNotice(null);
-        try {
-            const result = await invoke<DocumentSaveResult>("update_document", {
-                id,
-                patch: { title: editTitle.trim(), content: editBody },
-            });
-            setNotice(documentSaveNotice(result, true));
-            await loadData();
-            await refreshOverview();
-            try {
-                const detail = await invoke<DocumentDetail>("get_document", { id });
-                setEditingDetail(detail);
-                setEditTitle(detail.title);
-                setEditBody(detail.content);
-            }
-            catch {
-                cancelEdit();
-            }
-        }
-        catch (err) {
-            setError(errorText(err));
-        }
-        finally {
-            setEditSaving(false);
-        }
-    };
-    const rebuildIndex = async () => {
-        if (indexBusy)
-            return;
-        setIndexBusy("rebuild");
-        setIndexError(null);
-        setIndexNotice(null);
-        try {
-            const result = await invoke<EmbeddingBuildReport>("rebuild_embeddings");
-            setIndexNotice(t("ui_617", {
-                p0: String(result.docsEmbedded),
-                p1: String(result.chunksEmbedded),
-                p2: result.model,
-                p3: String(result.dim),
-                p4: String(result.elapsedMs),
-            }));
-            await loadData();
-        }
-        catch (err) {
-            setIndexError(errorText(err));
-        }
-        finally {
-            setIndexBusy(null);
-        }
-    };
-    const clearIndex = async () => {
-        if (indexBusy)
-            return;
-        if (!window.confirm(t("ui_615")))
-            return;
-        setIndexBusy("clear");
-        setIndexError(null);
-        setIndexNotice(null);
-        try {
-            const removed = await invoke<number>("clear_embedding_index");
-            setIndexNotice(t("ui_616", { p0: String(removed) }));
-            await loadData();
-        }
-        catch (err) {
-            setIndexError(errorText(err));
-        }
-        finally {
-            setIndexBusy(null);
-        }
-    };
-    const indexTagTone: "warn" | "ok" = embedding?.indexStale ? "warn" : embedding?.configured ? "ok" : "warn";
-    const indexTagText = embedding?.indexStale
-        ? t("ui_238") : embedding?.configured
-        ? t("ui_229") : t("ui_230");
-    return (<div className="page-stack knowledge-page">
-      <section className="panel">
-        <div className="panel-header">
-          <div>
-            <span className="eyebrow">{t("ui_098")}</span>
-            <h2>{t("ui_017")}</h2>
-            <p className="muted">{t("ui_584")}</p>
-          </div>
-          <Tag tone="accent">{documents.length}{t("ui_130")}</Tag>
-        </div>
-        <form className="form-grid knowledge-add-form" onSubmit={add}>
-          <label className="field span-2">
-            <span>{t("ui_131")}</span>
-            <input value={title} onChange={(event) => setTitle(event.target.value)} placeholder={t("ui_132")}/>
-          </label>
-          <label className="field span-2">
-            <span>{t("ui_133")}</span>
-            <textarea rows={6} value={body} onChange={(event) => setBody(event.target.value)} placeholder={t("ui_134")}/>
-          </label>
-          <div className="form-actions span-2">
-            <span className="small muted">{t("ui_135")}</span>
-            <label className="button button-ghost file-import-button">
-              <Upload size={14}/>{t("ui_136")}<input className="file-import-input" type="file" accept=".txt,.md,.markdown,.json,.csv,.log" onChange={(event) => void importFile(event)}/>
-            </label>
-            <button className="button button-primary" type="submit" disabled={busy || !title.trim() || !body.trim()}>
-              {busy ? t("ui_137") : t("ui_138")}
-            </button>
-          </div>
-        </form>
-      </section>
-
-      {error ? <Notice tone="error">{error}</Notice> : null}
-      {notice ? <Notice tone={notice.tone}>{notice.text}</Notice> : null}
-
-      <section className="panel index-panel">
-        <div className="panel-header">
-          <div>
-            <span className="eyebrow">VECTOR INDEX</span>
-            <h2>{t("ui_598")}</h2>
-            <p className="muted">{t("ui_599")}</p>
-          </div>
-          {embedding ? <Tag tone={indexTagTone}>{indexTagText}</Tag> : null}
-        </div>
-        {!embedding ? (loading ? <div className="loading-line">{t("ui_144")}</div> : null) : (<>
-          {embedding.indexStale ? (<div className="embedding-report"><Notice tone="info">{t("ui_600")}</Notice></div>) : null}
-          {embedding.autoIndexing ? (<div className="embedding-report"><Notice tone="info">{t("ui_601")}</Notice></div>) : null}
-          {embedding.lastAutoIndexError ? (<div className="embedding-report"><Notice tone="error">{t("ui_602", { p0: embedding.lastAutoIndexError })}</Notice></div>) : null}
-          {!embedding.configured ? (<div className="embedding-report"><Notice tone="info">{t("ui_603")}</Notice></div>) : null}
-          <div className="embedding-box">
-            <div className="embedding-counts">
-              <div>
-                <span className="small muted">{t("ui_604")}</span>
-                <strong>{embedding.docsIndexed}/{embedding.docs} {t("ui_607")}</strong>
-              </div>
-              <div>
-                <span className="small muted">{t("ui_605")}</span>
-                <strong>{embedding.docsMissing} {t("ui_607")}</strong>
-              </div>
-              <div>
-                <span className="small muted">{t("ui_606")}</span>
-                <strong>{embedding.indexed}/{embedding.chunks} {t("ui_608")}</strong>
-              </div>
-              <div>
-                <span className="small muted">{t("ui_609")}</span>
-                <strong>{embedding.model || embedding.embeddingModel || t("ui_242")}</strong>
-                <span className="small muted">{embedding.dim > 0 ? t("ui_610", { p0: String(embedding.dim) }) : t("ui_611")}</span>
-              </div>
-            </div>
-            <div className="index-actions">
-              <button className="button" type="button" disabled={indexBusy !== null || !embedding.configured} title={embedding.configured ? undefined : t("ui_244")} onClick={() => void rebuildIndex()}>
-                <RefreshCw size={14} className={indexBusy === "rebuild" ? "spin" : ""}/>
-                {indexBusy === "rebuild" ? t("ui_245") : t("ui_246")}
-              </button>
-              <button className="button button-ghost" type="button" disabled={indexBusy !== null} onClick={() => void clearIndex()}>
-                <Trash2 size={14}/>{indexBusy === "clear" ? t("ui_614") : t("ui_613")}
-              </button>
-            </div>
-          </div>
-          {embedding.updatedAt ? (<p className="small muted index-updated">{t("ui_612", { p0: formatDate(embedding.updatedAt) })}</p>) : null}
-          {indexError ? (<div className="embedding-report"><Notice tone="error">{indexError}</Notice></div>) : null}
-          {indexNotice ? (<div className="embedding-report"><Notice tone="ok">{indexNotice}</Notice></div>) : null}
-        </>)}
-      </section>
-
-      <section className="panel">
-        <form className="search-row" onSubmit={search}>
-          <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t("ui_139")} aria-label={t("ui_140")}/>
-          <button className="button" type="submit" disabled={searching}>{searching ? t("ui_622") : t("ui_141")}</button>
-          {searchResult ? (<button className="button button-ghost" type="button" onClick={() => {
-                setQuery("");
-                setSearchResult(null);
-            }}>{t("ui_112")}</button>) : null}
-        </form>
-
-        {searchResult ? (<>
-            <div className="search-summary">
-              <Tag tone="accent">{searchModeLabel(searchResult.mode)}</Tag>
-              <span className="small muted">{t("ui_621", { p0: String(searchResult.hits.length) })}</span>
-            </div>
-            {searchResult.note ? (<div className="search-note"><Notice tone="info">{searchResult.note}</Notice></div>) : null}
-            {searchResult.hits.length === 0 ? (<Empty title={t("ui_142")}>{t("ui_143")}</Empty>) : (<div className="hit-list">
-                {searchResult.hits.map((hit) => (<article className="hit-card" key={hit.chunkId}>
-                    <div className="hit-head">
-                      <div className="hit-source">▤ {hit.title}</div>
-                      <div className="tag-row">
-                        <Tag>{t("ui_591", { p0: String(hit.seq + 1) })}</Tag>
-                        <span className="small muted">{t("ui_623", { p0: hit.score.toFixed(3) })}</span>
-                      </div>
-                    </div>
-                    <p>{hit.content.length > 360 ? `${hit.content.slice(0, 360)}……` : hit.content}</p>
-                  </article>))}
-              </div>)}
-          </>) : loading ? (<div className="loading-line">{t("ui_144")}</div>) : documents.length === 0 ? (<Empty title={t("ui_145")}>{t("ui_146")}</Empty>) : (<div className="card-list">
-            {documents.map((document) => (<article className="data-card doc-card-item" key={document.id}>
-                <div className="doc-card">
-                  <div className="doc-icon">▤</div>
-                  <div className="doc-main">
-                    <strong>{document.title}</strong>
-                    <div className="tag-row doc-tags">
-                      <Tag tone="accent">{sourceLabel(document.source)}</Tag>
-                      <Tag tone={document.chunkCount > 0 && document.indexed >= document.chunkCount ? "ok" : "warn"}>
-                        {t("ui_596", { p0: String(document.indexed), p1: String(document.chunkCount) })}
-                      </Tag>
-                      <span className="small muted">{t("ui_575", { p0: formatDate(document.updatedAt) })}</span>
-                    </div>
-                    {document.keywords.length > 0 ? (<div className="tag-row doc-keywords">
-                        <span className="small muted">{t("ui_597")}</span>
-                        {document.keywords.map((keyword) => (<Tag key={keyword}>{keyword}</Tag>))}
-                      </div>) : null}
-                  </div>
-                  <div className="doc-actions">
-                    <button className="button button-ghost button-small" type="button" disabled={editLoadingId === document.id || editSaving} onClick={() => {
-                        if (editingId === document.id)
-                            cancelEdit();
-                        else
-                            void openEditor(document);
-                    }}>{editLoadingId === document.id ? t("ui_587") : editingId === document.id ? t("ui_586") : t("ui_585")}</button>
-                    <button className="button button-danger button-small" type="button" onClick={() => void remove(document)}>{t("ui_124")}</button>
-                  </div>
-                </div>
-                {editingId === document.id && editingDetail ? (<form className="doc-editor" onSubmit={(event) => void saveEdit(event, document.id)}>
-                    <div className="form-grid">
-                      <label className="field span-2">
-                        <span>{t("ui_131")}</span>
-                        <input value={editTitle} onChange={(event) => setEditTitle(event.target.value)} placeholder={t("ui_132")}/>
-                      </label>
-                      <label className="field span-2">
-                        <span>{t("ui_133")}</span>
-                        <textarea rows={8} value={editBody} onChange={(event) => setEditBody(event.target.value)} placeholder={t("ui_134")}/>
-                      </label>
-                    </div>
-                    <div className="doc-editor-meta small muted">
-                      {t("ui_589", { p0: String(editingDetail.chunks.length), p1: String(Array.from(editBody).length) })}
-                    </div>
-                    <div className="chunk-preview">
-                      <span className="small muted chunk-preview-title">{t("ui_590")}</span>
-                      <div className="chunk-list">
-                        {editingDetail.chunks.map((chunk) => (<article className="chunk-card" key={chunk.seq}>
-                            <div className="chunk-head">
-                              <strong>{t("ui_591", { p0: String(chunk.seq + 1) })}</strong>
-                              <span className="small muted">{t("ui_592", { p0: String(chunk.chars) })}</span>
-                            </div>
-                            <p>{chunk.text.length > 220 ? `${chunk.text.slice(0, 220)}……` : chunk.text}</p>
-                          </article>))}
-                      </div>
-                    </div>
-                    <div className="card-actions doc-editor-actions">
-                      <button className="button button-primary button-small" type="submit" disabled={editSaving || !editTitle.trim() || !editBody.trim()}>
-                        {editSaving ? t("ui_207") : t("ui_588")}
-                      </button>
-                      <button className="button button-ghost button-small" type="button" disabled={editSaving} onClick={cancelEdit}>{t("ui_120")}</button>
-                    </div>
-                  </form>) : editLoadingId === document.id ? (<div className="loading-line">{t("ui_587")}</div>) : null}
-              </article>))}
-          </div>)}
-      </section>
-    </div>);
-}
-
 function localDateTimeInputValue(date: Date): string {
     const pad = (value: number) => String(value).padStart(2, "0");
     return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
@@ -2634,29 +2121,6 @@ function RemindersPage() {
           </div>)}
       </section>
     </div>);
-}
-/* ------------------------------------------------------------------ */
-/* 知识库                                                               */
-/* ------------------------------------------------------------------ */
-function searchModeLabel(mode: string): string {
-    if (mode === "hybrid")
-        return t("ui_618");
-    if (mode === "vector")
-        return t("ui_619");
-    if (mode === "keyword")
-        return t("ui_620");
-    return mode;
-}
-function documentSaveNotice(result: DocumentSaveResult, updated: boolean): {
-    tone: "ok" | "info";
-    text: string;
-} {
-    const base = result.duplicate
-        ? t("ui_595", { p0: result.item.title })
-        : updated
-            ? t("ui_594", { p0: result.item.title })
-            : t("ui_593", { p0: result.item.title });
-    return { tone: result.duplicate ? "info" : "ok", text: result.indexNote ? `${base} ${result.indexNote}` : base };
 }
 function TerminalPage({ defaultCwd }: {
     defaultCwd: string;
@@ -3411,11 +2875,8 @@ function CapabilitiesPage() {
 function ProviderSettingsPage() {
     const [model, setModel] = useState<ModelConfigView | null>(null);
     const [baseUrl, setBaseUrl] = useState("");
-    const [embeddingBaseUrl, setEmbeddingBaseUrl] = useState("");
     const [chatModel, setChatModel] = useState("");
-    const [embeddingModel, setEmbeddingModel] = useState("");
     const [apiKey, setApiKey] = useState("");
-    const [embeddingApiKey, setEmbeddingApiKey] = useState("");
     const [reasoningEffort, setReasoningEffort] = useState("high");
     const [apiFormat, setApiFormat] = useState("openai");
     const [saving, setSaving] = useState(false);
@@ -3423,8 +2884,6 @@ function ProviderSettingsPage() {
     const [testing, setTesting] = useState(false);
     const [testReport, setTestReport] = useState<ProviderTestReport | null>(null);
     const [testError, setTestError] = useState<string | null>(null);
-    const [providerKind, setProviderKind] = useState<"chat" | "embedding">("chat");
-    const providerKindInitialized = useRef(false);
     const [dialogOpen, setDialogOpen] = useState(false);
     const providerDialogRef = useRef<HTMLDivElement>(null);
     const providerDialogReturnFocusRef = useRef<HTMLElement | null>(null);
@@ -3433,17 +2892,9 @@ function ProviderSettingsPage() {
             const config = await invoke<ModelConfigView>("get_model_config");
             setModel(config);
             setBaseUrl(config.baseUrl);
-            setEmbeddingBaseUrl(config.embeddingBaseUrl);
             setChatModel(config.chatModel);
-            setEmbeddingModel(config.embeddingModel);
             setReasoningEffort(normalizeChatEffort(config.reasoningEffort ?? "high"));
             setApiFormat(config.apiFormat || "openai");
-            if (!providerKindInitialized.current) {
-                const hasChat = Boolean(config.baseUrl.trim() || config.chatModel.trim());
-                const hasEmbedding = Boolean(config.embeddingBaseUrl.trim() || config.embeddingModel.trim());
-                setProviderKind(!hasChat && hasEmbedding ? "embedding" : "chat");
-                providerKindInitialized.current = true;
-            }
             setError(null);
         }
         catch (err) {
@@ -3458,7 +2909,7 @@ function ProviderSettingsPage() {
             return;
         setTestReport(null);
         setTestError(null);
-    }, [dialogOpen, providerKind, baseUrl, embeddingBaseUrl, chatModel, embeddingModel, apiKey, embeddingApiKey, reasoningEffort, apiFormat]);
+    }, [dialogOpen, baseUrl, chatModel, apiKey, reasoningEffort, apiFormat]);
     useEffect(() => {
         if (!dialogOpen)
             return;
@@ -3515,24 +2966,18 @@ function ProviderSettingsPage() {
             const next = await invoke<ModelConfigView>("save_model_config", {
                 input: {
                     baseUrl,
-                    embeddingBaseUrl,
                     chatModel,
-                    embeddingModel,
                     apiKey: apiKey.trim() ? apiKey.trim() : null,
-                    embeddingApiKey: embeddingApiKey.trim() ? embeddingApiKey.trim() : null,
                     reasoningEffort,
                     apiFormat,
                 },
             });
             setModel(next);
             setBaseUrl(next.baseUrl);
-            setEmbeddingBaseUrl(next.embeddingBaseUrl);
             setChatModel(next.chatModel);
-            setEmbeddingModel(next.embeddingModel);
             setReasoningEffort(normalizeChatEffort(next.reasoningEffort ?? "high"));
             setApiFormat(next.apiFormat || "openai");
             setApiKey("");
-            setEmbeddingApiKey("");
             setDialogOpen(false);
             setError(null);
         }
@@ -3552,12 +2997,12 @@ function ProviderSettingsPage() {
         try {
             const report = await invoke<ProviderTestReport>("test_model_provider", {
                 input: {
-                    kind: providerKind,
-                    baseUrl: providerKind === "chat" ? baseUrl : embeddingBaseUrl,
-                    model: providerKind === "chat" ? chatModel : embeddingModel,
-                    apiKey: (providerKind === "chat" ? apiKey : embeddingApiKey).trim() || null,
-                    reasoningEffort: providerKind === "chat" ? reasoningEffort : null,
-                    apiFormat: providerKind === "chat" ? apiFormat : null,
+                    kind: "chat",
+                    baseUrl,
+                    model: chatModel,
+                    apiKey: apiKey.trim() || null,
+                    reasoningEffort,
+                    apiFormat,
                 },
             });
             setTestReport(report);
@@ -3570,12 +3015,8 @@ function ProviderSettingsPage() {
         }
     };
     const chatReady = Boolean(model && model.hasApiKey && model.baseUrl.trim() && model.chatModel.trim());
-    const embeddingReady = Boolean(model && model.hasEmbeddingApiKey && model.embeddingBaseUrl.trim() && model.embeddingModel.trim());
     const chatExists = Boolean(model && (model.baseUrl.trim() || model.chatModel.trim()));
-    const embeddingExists = Boolean(model && (model.embeddingBaseUrl.trim() || model.embeddingModel.trim()));
-    const activeExists = providerKind === "chat" ? chatExists : embeddingExists;
     const savedProviders: Array<{
-        kind: "chat" | "embedding";
         label: string;
         title: string;
         baseUrl: string;
@@ -3584,7 +3025,6 @@ function ProviderSettingsPage() {
     }> = [];
     if (model && chatExists) {
         savedProviders.push({
-            kind: "chat",
             label: t("ui_212"),
             title: t("ui_213"),
             baseUrl: model.baseUrl,
@@ -3592,40 +3032,21 @@ function ProviderSettingsPage() {
             ready: chatReady,
         });
     }
-    if (model && embeddingExists) {
-        savedProviders.push({
-            kind: "embedding",
-            label: t("ui_214"),
-            title: t("ui_215"),
-            baseUrl: model.embeddingBaseUrl,
-            model: model.embeddingModel,
-            ready: embeddingReady,
-        });
-    }
-    const loadProviderDraft = (kind: "chat" | "embedding") => {
-        setProviderKind(kind);
+    const resetProviderDraft = () => {
         setApiKey("");
-        setEmbeddingApiKey("");
         setError(null);
         if (!model)
             return;
         setBaseUrl(model.baseUrl);
-        setEmbeddingBaseUrl(model.embeddingBaseUrl);
         setChatModel(model.chatModel);
-        setEmbeddingModel(model.embeddingModel);
         setReasoningEffort(normalizeChatEffort(model.reasoningEffort ?? "high"));
         setApiFormat(model.apiFormat || "openai");
     };
-    const openProviderDialog = (kind: "chat" | "embedding") => {
+    const openProviderDialog = () => {
         providerDialogReturnFocusRef.current =
             document.activeElement instanceof HTMLElement ? document.activeElement : null;
-        loadProviderDraft(kind);
+        resetProviderDraft();
         setDialogOpen(true);
-    };
-    const switchProviderKind = (kind: "chat" | "embedding") => {
-        if (kind === providerKind)
-            return;
-        loadProviderDraft(kind);
     };
     const closeProviderDialog = () => {
         setDialogOpen(false);
@@ -3642,9 +3063,6 @@ function ProviderSettingsPage() {
           <Tag tone={chatReady ? "ok" : "warn"}>
             {chatReady ? t("ui_219") : t("ui_220")}
           </Tag>
-          <Tag tone={embeddingReady ? "ok" : "warn"}>
-            {embeddingReady ? t("ui_221") : t("ui_222")}
-          </Tag>
         </div>
       </section>
 
@@ -3657,12 +3075,12 @@ function ProviderSettingsPage() {
             <p className="muted">{t("ui_224")}</p>
           </div>
           <Tag tone={savedProviders.length ? "ok" : "warn"}>
-            {savedProviders.length ? t("ui_225", { p0: savedProviders.length }) : t("ui_226")}
+            {savedProviders.length ? t("ui_225", { p0: String(savedProviders.length) }) : t("ui_226")}
           </Tag>
         </div>
         {savedProviders.length ? (<div className="provider-list" role="list" aria-label={t("ui_223")}>
-            {savedProviders.map((provider) => (<button key={provider.kind} type="button" className={`provider-list-item${dialogOpen && providerKind === provider.kind ? " selected" : ""}`} aria-pressed={dialogOpen && providerKind === provider.kind} onClick={() => openProviderDialog(provider.kind)}>
-                <span className={`provider-kind-badge provider-kind-${provider.kind}`}>
+            {savedProviders.map((provider) => (<button key={provider.title} type="button" className={`provider-list-item${dialogOpen ? " selected" : ""}`} aria-pressed={dialogOpen} onClick={() => openProviderDialog()}>
+                <span className="provider-kind-badge provider-kind-chat">
                   {provider.label}
                 </span>
                 <span className="provider-list-copy">
@@ -3674,16 +3092,14 @@ function ProviderSettingsPage() {
                   {provider.ready ? t("ui_229") : t("ui_230")}
                 </Tag>
                 <span className="provider-list-edit">
-                  {dialogOpen && providerKind === provider.kind ? t("ui_231") : t("ui_209")}
+                  {dialogOpen ? t("ui_231") : t("ui_209")}
                 </span>
               </button>))}
           </div>) : (<p className="small muted provider-list-empty">{t("ui_232")}</p>)}
         <div className="provider-list-add">
           <span className="small muted">{t("ui_233")}</span>
-          <button type="button" className="button button-ghost" onClick={() => openProviderDialog("chat")}>
+          <button type="button" className="button button-ghost" onClick={() => openProviderDialog()}>
             <Plus size={14}/>{t("ui_234")}</button>
-          <button type="button" className="button button-ghost" onClick={() => openProviderDialog("embedding")}>
-            <Plus size={14}/>{t("ui_235")}</button>
         </div>
       </section>
 
@@ -3695,12 +3111,9 @@ function ProviderSettingsPage() {
           <div ref={providerDialogRef} className="provider-dialog" role="dialog" aria-modal="true" aria-labelledby="provider-dialog-title" tabIndex={-1}>
             <div className="provider-dialog-header">
               <div>
-                <span className="eyebrow">
-                  {providerKind === "chat" ? t("ui_247") : t("ui_248")}
-                </span>
+                <span className="eyebrow">{t("ui_247")}</span>
                 <h3 id="provider-dialog-title">
-                  {activeExists ? t("ui_209") : t("ui_202")}
-                  {providerKind === "chat" ? t("ui_249") : t("ui_215")}
+                  {chatExists ? t("ui_209") : t("ui_202")}{t("ui_249")}
                 </h3>
               </div>
               <button type="button" className="provider-dialog-close" aria-label={t("ui_250")} onClick={closeProviderDialog}>
@@ -3709,73 +3122,42 @@ function ProviderSettingsPage() {
             </div>
             <form className="provider-dialog-form" onSubmit={saveModel}>
               {error ? <Notice tone="error">{error}</Notice> : null}
-              <div className="provider-kind-switch" role="tablist" aria-label={t("ui_251")}>
-                <button type="button" role="tab" aria-selected={providerKind === "chat"} className={`provider-kind-option${providerKind === "chat" ? " active" : ""}`} onClick={() => switchProviderKind("chat")}>
-                  <span className="provider-kind-badge provider-kind-chat">{t("ui_252")}</span>
-                  <span>
-                    <strong>{t("ui_253")}</strong>
-                    <small>{t("ui_254")}</small>
-                  </span>
-                </button>
-                <button type="button" role="tab" aria-selected={providerKind === "embedding"} className={`provider-kind-option${providerKind === "embedding" ? " active" : ""}`} onClick={() => switchProviderKind("embedding")}>
-                  <span className="provider-kind-badge provider-kind-embedding">{t("ui_214")}</span>
-                  <span>
-                    <strong>{t("ui_255")}</strong>
-                    <small>{t("ui_256")}</small>
-                  </span>
-                </button>
-              </div>
-
-              {providerKind === "chat" ? (<div className="form-grid api-form-fields provider-fields">
-                  <label className="field span-2">
-                    <span>{t("ui_385")}</span>
-                    <select value={apiFormat} onChange={(event) => setApiFormat(event.target.value)}>
-                      <option value="openai">{t("ui_386")}</option>
-                      <option value="anthropic">{t("ui_387")}</option>
-                      <option value="gemini">{t("ui_388")}</option>
-                    </select>
-                  </label>
-                  <label className="field span-2">
-                    <span>{t("ui_257")}</span>
-                    <input value={baseUrl} onChange={(event) => setBaseUrl(event.target.value)} placeholder={apiFormat === "anthropic"
+              <div className="form-grid api-form-fields provider-fields">
+                <label className="field span-2">
+                  <span>{t("ui_385")}</span>
+                  <select value={apiFormat} onChange={(event) => setApiFormat(event.target.value)}>
+                    <option value="openai">{t("ui_386")}</option>
+                    <option value="anthropic">{t("ui_387")}</option>
+                    <option value="gemini">{t("ui_388")}</option>
+                  </select>
+                </label>
+                <label className="field span-2">
+                  <span>{t("ui_257")}</span>
+                  <input value={baseUrl} onChange={(event) => setBaseUrl(event.target.value)} placeholder={apiFormat === "anthropic"
                     ? "https://api.anthropic.com/v1"
                     : apiFormat === "gemini"
                     ? "https://generativelanguage.googleapis.com/v1beta"
                     : "https://api.example.com/v1"} spellCheck={false} autoCapitalize="off"/>
-                  </label>
-                  <label className="field span-2">
-                    <span>{t("ui_258")}</span>
-                    <input value={chatModel} onChange={(event) => setChatModel(event.target.value)} placeholder={t("ui_259")} spellCheck={false}/>
-                  </label>
-                  <label className="field span-2">
-                    <span>{t("ui_260")}</span>
-                    <input type="password" value={apiKey} onChange={(event) => setApiKey(event.target.value)} placeholder={model?.hasApiKey
+                </label>
+                <label className="field span-2">
+                  <span>{t("ui_258")}</span>
+                  <input value={chatModel} onChange={(event) => setChatModel(event.target.value)} placeholder={t("ui_259")} spellCheck={false}/>
+                </label>
+                <label className="field span-2">
+                  <span>{t("ui_260")}</span>
+                  <input type="password" value={apiKey} onChange={(event) => setApiKey(event.target.value)} placeholder={model?.hasApiKey
                     ? t("ui_261") : t("ui_262")} autoComplete="off" spellCheck={false}/>
-                  </label>
-                  <label className="field span-2">
-                    <span>{t("ui_263")}</span>
-                    <select value={reasoningEffort} onChange={(event) => setReasoningEffort(event.target.value)}>
-                      <option value="">{t("ui_519")}</option>
-                      <option value="low">{t("ui_520")}</option>
-                      <option value="high">{t("ui_521")}</option>
-                      <option value="max">{t("ui_522")}</option>
-                    </select>
-                  </label>
-                </div>) : (<div className="form-grid api-form-fields provider-fields">
-                  <label className="field span-2">
-                    <span>{t("ui_265")}</span>
-                    <input value={embeddingBaseUrl} onChange={(event) => setEmbeddingBaseUrl(event.target.value)} placeholder="https://embedding.example.com/v1" spellCheck={false} autoCapitalize="off"/>
-                  </label>
-                  <label className="field span-2">
-                    <span>{t("ui_266")}</span>
-                    <input value={embeddingModel} onChange={(event) => setEmbeddingModel(event.target.value)} placeholder={t("ui_267")} spellCheck={false}/>
-                  </label>
-                  <label className="field span-2">
-                    <span>{t("ui_268")}</span>
-                    <input type="password" value={embeddingApiKey} onChange={(event) => setEmbeddingApiKey(event.target.value)} placeholder={model?.hasEmbeddingApiKey
-                    ? t("ui_261") : t("ui_269")} autoComplete="off" spellCheck={false}/>
-                  </label>
-                </div>)}
+                </label>
+                <label className="field span-2">
+                  <span>{t("ui_263")}</span>
+                  <select value={reasoningEffort} onChange={(event) => setReasoningEffort(event.target.value)}>
+                    <option value="">{t("ui_519")}</option>
+                    <option value="low">{t("ui_520")}</option>
+                    <option value="high">{t("ui_521")}</option>
+                    <option value="max">{t("ui_522")}</option>
+                  </select>
+                </label>
+              </div>
               {testReport ? (<Notice tone="ok">
                   {t("ui_382", { p0: testReport.model, p1: testReport.latencyMs, p2: testReport.detail })}
                 </Notice>) : null}
@@ -4011,10 +3393,6 @@ function DataSettingsPage({ overview, refreshOverview, }: {
             <strong>{overview.memoryCount}</strong>
           </div>
           <div className="stat-card">
-            <span className="small muted">{t("ui_284")}</span>
-            <strong>{overview.documentCount}</strong>
-          </div>
-          <div className="stat-card">
             <span className="small muted">{t("ui_285")}</span>
             <strong>{overview.taskCount}</strong>
           </div>
@@ -4100,8 +3478,6 @@ function DataSettingsPage({ overview, refreshOverview, }: {
           <dd className="mono">{overview?.defaultCwd ?? "-"}</dd>
           <dt>{t("ui_011")}</dt>
           <dd>{t("ui_311")}</dd>
-          <dt>{t("ui_312")}</dt>
-          <dd>{t("ui_313")}</dd>
           <dt>MCP / Skill</dt>
           <dd>{t("ui_314")}</dd>
         </dl>

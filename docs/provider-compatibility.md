@@ -1,7 +1,8 @@
 # 服务商接口兼容说明（0.1.23）
 
-Polaris 现在支持 **OpenAI 兼容、Anthropic Messages、Google Gemini** 三种对话接口，均支持流式文本与工具调用，可在“接口类型”下拉框切换；向量接口仍只实现 OpenAI 风格 `/embeddings`。  
-依据：`src-tauri/src/agent.rs` 的 `call_chat_completion_stream`、`src-tauri/src/embeddings.rs` 的 `call_embeddings`、`src-tauri/src/settings.rs` 的 `ModelConfig` / `test_model_provider`。
+Polaris 支持 **OpenAI 兼容、Anthropic Messages、Google Gemini** 三种对话接口，均支持流式文本与工具调用，可在“接口类型”下拉框切换；不再提供独立的向量服务商配置。
+
+依据：`src-tauri/src/agent.rs` 的 `call_chat_completion_stream`、`src-tauri/src/settings.rs` 的 `ModelConfig` / `test_model_provider`。
 
 ## 对话模型
 
@@ -47,21 +48,10 @@ Polaris 现在支持 **OpenAI 兼容、Anthropic Messages、Google Gemini** 三�
 - 思考强度：`reasoning_effort` 映射为 `generationConfig.thinkingConfig`（minimal 512、low 1024、medium 4096、high 8192、max 16384，并设 `includeThoughts: true`；关闭时不传）
 - Base URL 示例：`https://generativelanguage.googleapis.com/v1beta`
 
-## 向量模型
-
-配置：`Embedding Base URL` + `embedding model` + `Embedding API Key`。
-
-- 请求：`POST {embeddingBaseUrl}/embeddings`
-- 鉴权：`Authorization: Bearer <API Key>`
-- 请求体：`{ "model": "...", "input": ["..."] }`
-- 响应：`data[].embedding`（数字数组），`index` 可选；必须覆盖全部输入
-- 向量维度取自服务商返回的数组长度，不预设固定值
-- 更换 embedding 模型/维度后会提示旧索引 `indexStale`，需要重建
-
 ## Base URL 写法
 
 - 推荐写接口根路径，例如 `https://api.example.com/v1` 或 `https://api.example.com`
-- 也兼容已经写成完整端点的配置：结尾是 `/chat/completions` 或 `/embeddings` 时直接使用，**不会重复拼接**成 `.../embeddings/embeddings`（0.1.21 实测发现原向量配置是完整端点，已修复）
+- 也兼容已经写成完整端点的配置：结尾是 `/chat/completions` 或 `/messages` 时直接使用，不会重复拼接
 - 保留服务商要求的前缀（不少兼容网关需要 `/v1`）
 - 目前只支持 `http://` / `https://`，并按所选接口类型使用对应协议路径（Anthropic `/messages`、Gemini `:streamGenerateContent`）
 
@@ -70,13 +60,12 @@ Polaris 现在支持 **OpenAI 兼容、Anthropic Messages、Google Gemini** 三�
 | API | 状态 |
 |---|---|
 | OpenAI-style Chat Completions | 支持（流式 + 非流式回退 + 工具调用） |
-| OpenAI-style Embeddings | 支持 |
 | Anthropic Messages `/v1/messages` | 兼容文本流 + 工具调用 |
 | Google Gemini `generateContent` | 兼容文本流 + 工具调用 |
 | OpenAI Responses API `/v1/responses` | 不支持 |
 | Azure OpenAI 原生 `api-key` / `api-version` | 不支持；需代理成标准 OpenAI 路径 |
 | 服务商自定义协议、OAuth / SigV4 等鉴权 | 不支持；目前只有 Bearer |
-| 同时配置多个对话 / 向量服务商并自动路由 | 不支持；目前是一组对话 + 一组向量配置 |
+| 同时配置多个对话服务商并自动路由 | 不支持；目前只有一组对话配置 |
 
 常见可用的类型：DeepSeek、通义千问 DashScope 兼容模式、SiliconFlow、OpenRouter、Ollama 的 `/v1` OpenAI 兼容端点、LM Studio、vLLM 等——**前提是实际接口符合上述路径、字段、SSE / tool_calls 形态**；没有逐家做兼容性实测。
 
@@ -86,6 +75,5 @@ Polaris 现在支持 **OpenAI 兼容、Anthropic Messages、Google Gemini** 三�
 
 - 使用当前表单里的 Base URL、模型名、API Key（未填 Key 时回退到已保存的 Key）和思考强度，**不保存配置**
 - 对话模型：实际发一条极小的流式 chat 请求（要求回复 OK、不带工具），复用聊天路径的 SSE 解析
-- 向量模型：实际发一条 `input: ["connection test"]` 的 embedding 请求并报告向量维度
 - 45 秒超时；成功显示模型、耗时（ms）与返回信息；失败原样显示错误信息
-- 会消耗极少量 Token / embedding 配额
+- 会消耗极少量 Token 配额
