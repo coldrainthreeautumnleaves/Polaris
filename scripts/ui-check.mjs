@@ -2600,4 +2600,55 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
   await browser.close();
 }
 
+// 40) Window chrome buttons stay visible and hit-testable above settings backdrops.
+{
+  const { browser, page, errors } = await open(makeMocks());
+  await page.waitForTimeout(250);
+  await page.locator(".sidebar-settings-button").click();
+  await page.locator(".settings-modal").waitFor();
+  await page.waitForTimeout(150);
+  const controls = await page.evaluate(() =>
+    Array.from(document.querySelectorAll(".window-control")).map((element) => {
+      const rect = element.getBoundingClientRect();
+      const style = getComputedStyle(element);
+      const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+      const chrome = document.querySelector(".window-chrome")?.getBoundingClientRect();
+      const backdrop = document.querySelector(".settings-backdrop");
+      return {
+        label: element.getAttribute("aria-label"),
+        hitSelf: hit === element || element.contains(hit),
+        visible:
+          rect.width > 0 &&
+          rect.height > 0 &&
+          rect.left >= 0 &&
+          rect.top >= 0 &&
+          rect.right <= window.innerWidth &&
+          rect.bottom <= window.innerHeight &&
+          Boolean(chrome && rect.top >= chrome.top && rect.bottom <= chrome.bottom),
+        color: style.color,
+        opacity: style.opacity,
+        chromeZ: Number(getComputedStyle(document.querySelector(".window-chrome")).zIndex),
+        backdropZ: backdrop ? Number(getComputedStyle(backdrop).zIndex) : 0,
+      };
+    }),
+  );
+  const labels = controls.map((item) => item.label);
+  const allVisible = controls.length === 3 && controls.every((item) => item.visible);
+  const allHit = controls.length === 3 && controls.every((item) => item.hitSelf);
+  const aboveBackdrop = controls.length === 3 && controls.every((item) => item.chromeZ > item.backdropZ);
+  const visibleColor = controls.length === 3 && controls.every((item) => item.opacity === "1" && item.color !== "rgba(0, 0, 0, 0)");
+  await page.screenshot({ path: path.join(outDir, "ui-40-window-controls-visible.png") });
+  console.log(
+    "window-controls-visible:",
+    "labels", JSON.stringify(labels),
+    "visible", allVisible,
+    "hit", allHit,
+    "aboveBackdrop", aboveBackdrop,
+    "visibleColor", visibleColor,
+    "controls", JSON.stringify(controls),
+    "errors:", errors,
+  );
+  await browser.close();
+}
+
 console.log("done");

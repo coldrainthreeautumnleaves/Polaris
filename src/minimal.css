@@ -98,6 +98,12 @@ body {
   background: #e5484d;
 }
 
+/* Keep the frameless window buttons above settings, provider and confirm
+   backdrops so minimize / maximize / close stay visible and clickable. */
+.app-shell .window-chrome {
+  z-index: 300;
+}
+
 .app-shell .chat-layout {
   grid-template-columns: 224px minmax(0, 1fr);
   background: var(--ui-canvas);
