@@ -498,7 +498,12 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch }: {
             return;
         let disposed = false;
         let registered = false;
-        void (async () => {
+        let attempts = 0;
+        let retryTimer: number | null = null;
+        const tryRegister = async () => {
+            if (disposed)
+                return;
+            attempts += 1;
             try {
                 await registerGlobalShortcut(VOICE_HOTKEY, (event) => {
                     if (disposed)
@@ -513,14 +518,26 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch }: {
                     return;
                 }
                 registered = true;
+                setVoiceError(null);
             }
             catch (err) {
-                if (!disposed)
-                    setVoiceError(t("ui_424", { p0: errorText(err) }));
+                if (disposed)
+                    return;
+                if (attempts < 6) {
+                    retryTimer = window.setTimeout(() => {
+                        void tryRegister();
+                    }, attempts * 700);
+                    return;
+                }
+                console.warn("voice hotkey registration failed", errorText(err));
+                setVoiceError(t("ui_424", { p0: VOICE_HOTKEY_LABEL }));
             }
-        })();
+        };
+        void tryRegister();
         return () => {
             disposed = true;
+            if (retryTimer !== null)
+                window.clearTimeout(retryTimer);
             if (registered)
                 void unregisterGlobalShortcut(VOICE_HOTKEY).catch(() => { });
         };
