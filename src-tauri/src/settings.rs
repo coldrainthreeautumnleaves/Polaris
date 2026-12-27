@@ -426,7 +426,8 @@ pub async fn list_chat_models(
     if base_url.is_empty() {
         return Err("尚未配置服务商 Base URL，请到「设置」配置。".into());
     }
-    let api_key = get_api_key().ok_or_else(|| "尚未配置 API Key，请到「设置」保存。".to_string())?;
+    let api_key =
+        get_api_key().ok_or_else(|| "尚未配置 API Key，请到「设置」保存。".to_string())?;
     let url = chat_models_url(base_url, &config.api_format);
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(12))

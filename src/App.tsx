@@ -110,31 +110,58 @@ type Overview = {
 };
 type Memory = {
     id: string;
-    kind: string;
-    scope: string;
+    name: string;
     content: string;
-    sourceType: string;
-    sourceId: string | null;
-    importance: number;
-    confidence: number;
+    enabled: boolean;
+    source: string;
     createdAt: string;
     updatedAt: string;
-    expiresAt: string | null;
-    status: string;
-    supersedesId: string | null;
 };
 type DocumentSummary = {
     id: string;
     title: string;
+    bytes: number;
     chunkCount: number;
+    indexed: number;
+    source: string;
+    keywords: string[];
     createdAt: string;
     updatedAt: string;
+};
+type DocumentChunk = {
+    seq: number;
+    text: string;
+    chars: number;
+};
+type DocumentDetail = {
+    id: string;
+    title: string;
+    content: string;
+    bytes: number;
+    chunks: DocumentChunk[];
+    source: string;
+    sourceId: string | null;
+    keywords: string[];
+    createdAt: string;
+    updatedAt: string;
+};
+type DocumentSaveResult = {
+    item: DocumentSummary;
+    duplicate: boolean;
+    indexNote: string | null;
 };
 type KnowledgeHit = {
     chunkId: string;
     documentId: string;
     title: string;
     content: string;
+    score: number;
+    seq: number;
+};
+type KnowledgeSearchResult = {
+    hits: KnowledgeHit[];
+    mode: string;
+    note: string | null;
 };
 type Capability = {
     id: string;
@@ -244,19 +271,48 @@ type EmbeddingStatus = {
     configured: boolean;
     embeddingModel: string;
     hasApiKey: boolean;
-    memoryTotal: number;
-    memoryEmbedded: number;
-    chunkTotal: number;
-    chunkEmbedded: number;
+    docs: number;
+    docsIndexed: number;
+    docsMissing: number;
+    chunks: number;
+    indexed: number;
+    model: string;
+    dim: number;
+    updatedAt: string;
     indexStale: boolean;
-    staleMemoryEmbeddings: number;
-    staleChunkEmbeddings: number;
+    autoIndexing: boolean;
+    lastAutoIndexError: string | null;
 };
 type EmbeddingBuildReport = {
-    memoryEmbedded: number;
+    docsEmbedded: number;
     chunksEmbedded: number;
     model: string;
     dim: number;
+    elapsedMs: number;
+};
+type AutoMemoryStatus = {
+    enabled: boolean;
+    idleMinutes: number;
+    maxTurns: number;
+    distillModel: string;
+    currentChatModel: string;
+    distillReady: boolean;
+    lastRunAt: string;
+    lastResult: string;
+    pendingSessions: number;
+    archiveCount: number;
+};
+type AutoMemoryRunItem = {
+    taskId: string;
+    ok: boolean;
+    title: string | null;
+    message: string;
+};
+type AutoMemoryRunReport = {
+    ran: number;
+    failed: number;
+    message: string | null;
+    results: AutoMemoryRunItem[];
 };
 type BackupInfo = {
     fileName: string;
@@ -380,13 +436,6 @@ type TaskSummary = {
     workingDir: string | null;
     createdAt: string;
     updatedAt: string;
-};
-const KIND_LABEL: Record<string, string> = {
-    fact: t("ui_025"),
-    preference: t("ui_026"),
-    decision: t("ui_027"),
-    episode: t("ui_028"),
-    other: t("ui_029"),
 };
 function errorText(error: unknown): string {
     if (typeof error === "string")
@@ -1298,8 +1347,6 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch }: {
             const shell = typeof args.shell === "string" ? args.shell : "powershell";
             const cwd = typeof args.cwd === "string" ? args.cwd : "";
             const memoryContent = typeof args.content === "string" ? args.content : "";
-            const memoryKind = typeof args.kind === "string" ? args.kind : "fact";
-            const memoryScope = typeof args.scope === "string" ? args.scope : "global";
             const knowledgeTitle = typeof args.title === "string" ? args.title : "";
             const filePath = typeof args.path === "string" ? args.path : "";
             const fileContent = memoryContent;
@@ -1326,8 +1373,8 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch }: {
                         <Tag>{shell}</Tag>
                         {cwd ? <span className="small muted mono">{cwd}</span> : null}
                       </>) : isMemory ? (<>
-                        <Tag tone="accent">{KIND_LABEL[memoryKind] ?? memoryKind}</Tag>
-                        <Tag>{memoryScope}</Tag>
+                        <Tag tone="accent">{t("ui_563")}</Tag>
+                        <span className="small muted">{t("ui_565")}</span>
                       </>) : isKnowledge ? (<>
                         <Tag tone="accent">{t("ui_017")}</Tag>
                         <span className="small muted">{t("ui_072")}</span>
@@ -1354,9 +1401,9 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch }: {
                 <div className="reference-list">
                   {view.memoryReferences.map((memory) => (<div className="reference-item" key={`memory-${memory.id}`}>
                       <div className="reference-head">
-                        <Tag tone="accent">{KIND_LABEL[memory.kind] ?? memory.kind}</Tag>
+                        <Tag tone="accent">{sourceLabel(memory.source)}</Tag>
                         <span className="small muted">
-                          id {memory.id.slice(0, 8)} · {memory.scope} · {memory.sourceType} · {formatDate(memory.updatedAt)}
+                          {memory.name} · id {memory.id.slice(0, 8)} · {formatDate(memory.updatedAt)}
                         </span>
                       </div>
                       <p>{memory.content.length > 300 ? `${memory.content.slice(0, 300)}……` : memory.content}</p>
@@ -1465,20 +1512,51 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch }: {
 /* ------------------------------------------------------------------ */
 /* 记忆                                                                 */
 /* ------------------------------------------------------------------ */
+function sourceLabel(source: string): string {
+    if (source === "manual")
+        return t("ui_530");
+    if (source === "tool")
+        return t("ui_531");
+    if (source === "auto")
+        return t("ui_532");
+    return source;
+}
+function boundedIntInput(value: string, fallback: number, min: number, max: number): number {
+    const trimmed = value.trim();
+    if (!trimmed)
+        return fallback;
+    const parsed = Number(trimmed);
+    if (!Number.isFinite(parsed))
+        return fallback;
+    return Math.min(max, Math.max(min, Math.round(parsed)));
+}
 function MemoryPage({ refreshOverview }: {
     refreshOverview: () => Promise<void>;
 }) {
     const [memories, setMemories] = useState<Memory[]>([]);
+    const [name, setName] = useState("");
     const [content, setContent] = useState("");
-    const [kind, setKind] = useState("fact");
-    const [scope, setScope] = useState("global");
-    const [query, setQuery] = useState("");
     const [loading, setLoading] = useState(true);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<string | null>(null);
+    const [notice, setNotice] = useState<string | null>(null);
     const [editingId, setEditingId] = useState<string | null>(null);
+    const [editName, setEditName] = useState("");
     const [editContent, setEditContent] = useState("");
+    const [togglingId, setTogglingId] = useState<string | null>(null);
     const [exportNotice, setExportNotice] = useState<string | null>(null);
+    const [autoStatus, setAutoStatus] = useState<AutoMemoryStatus | null>(null);
+    const [autoModels, setAutoModels] = useState<ChatModelOption[]>([]);
+    const [autoLoading, setAutoLoading] = useState(true);
+    const [autoEnabled, setAutoEnabled] = useState(false);
+    const [autoIdle, setAutoIdle] = useState("30");
+    const [autoMaxTurns, setAutoMaxTurns] = useState("40");
+    const [autoModel, setAutoModel] = useState("");
+    const [autoSaving, setAutoSaving] = useState(false);
+    const [autoRunning, setAutoRunning] = useState(false);
+    const [autoError, setAutoError] = useState<string | null>(null);
+    const [autoNotice, setAutoNotice] = useState<string | null>(null);
+    const [autoRunReport, setAutoRunReport] = useState<AutoMemoryRunReport | null>(null);
     const [partner, setPartner] = useState("");
     const [partnerDraft, setPartnerDraft] = useState("");
     const [partnerLoading, setPartnerLoading] = useState(true);
@@ -1486,14 +1564,11 @@ function MemoryPage({ refreshOverview }: {
     const [partnerNotice, setPartnerNotice] = useState<string | null>(null);
     const [partnerError, setPartnerError] = useState<string | null>(null);
     const partnerFileRef = useRef<HTMLInputElement | null>(null);
-    const load = useCallback(async (q = "") => {
+    const load = useCallback(async () => {
         setLoading(true);
         setError(null);
         try {
-            const rows = q.trim()
-                ? await invoke<Memory[]>("search_memories", { query: q.trim(), limit: 100 })
-                : await invoke<Memory[]>("list_memories");
-            setMemories(rows);
+            setMemories(await invoke<Memory[]>("list_memories"));
         }
         catch (err) {
             setError(errorText(err));
@@ -1502,9 +1577,34 @@ function MemoryPage({ refreshOverview }: {
             setLoading(false);
         }
     }, []);
+    const loadAuto = useCallback(async () => {
+        setAutoLoading(true);
+        setAutoError(null);
+        try {
+            const [status, models] = await Promise.all([
+                invoke<AutoMemoryStatus>("get_auto_memory_status"),
+                invoke<ChatModelOption[]>("list_chat_models").catch(() => [] as ChatModelOption[]),
+            ]);
+            setAutoStatus(status);
+            setAutoModels(Array.isArray(models) ? models : []);
+            setAutoEnabled(status.enabled);
+            setAutoIdle(String(status.idleMinutes));
+            setAutoMaxTurns(String(status.maxTurns));
+            setAutoModel(status.distillModel ?? "");
+        }
+        catch (err) {
+            setAutoError(errorText(err));
+        }
+        finally {
+            setAutoLoading(false);
+        }
+    }, []);
     useEffect(() => {
         void load();
     }, [load]);
+    useEffect(() => {
+        void loadAuto();
+    }, [loadAuto]);
     useEffect(() => {
         let alive = true;
         void invoke<string>("get_partner_profile").then((value) => {
@@ -1529,12 +1629,16 @@ function MemoryPage({ refreshOverview }: {
             return;
         setBusy(true);
         setError(null);
+        setNotice(null);
         try {
-            await invoke<Memory>("create_memory", {
-                input: { content, kind, scope, importance: 0.6 },
-            });
+            const input: { name?: string; content: string } = { content };
+            if (name.trim())
+                input.name = name.trim();
+            await invoke<Memory>("create_memory", { input });
+            setName("");
             setContent("");
-            await load(query);
+            setNotice(t("ui_574"));
+            await load();
             await refreshOverview();
         }
         catch (err) {
@@ -1544,16 +1648,14 @@ function MemoryPage({ refreshOverview }: {
             setBusy(false);
         }
     };
-    const search = async (event: FormEvent) => {
-        event.preventDefault();
-        await load(query);
-    };
     const remove = async (memory: Memory) => {
         if (!window.confirm(t("ui_096")))
             return;
+        setError(null);
+        setNotice(null);
         try {
             await invoke("delete_memory", { id: memory.id });
-            await load(query);
+            await load();
             await refreshOverview();
         }
         catch (err) {
@@ -1562,22 +1664,51 @@ function MemoryPage({ refreshOverview }: {
     };
     const startEdit = (memory: Memory) => {
         setEditingId(memory.id);
+        setEditName(memory.name);
         setEditContent(memory.content);
+        setError(null);
+        setNotice(null);
+    };
+    const cancelEdit = () => {
+        setEditingId(null);
+        setEditName("");
+        setEditContent("");
     };
     const saveEdit = async (id: string) => {
         if (!editContent.trim()) {
             setError(t("ui_097"));
             return;
         }
+        setError(null);
+        setNotice(null);
         try {
-            await invoke("update_memory", { id, patch: { content: editContent } });
-            setEditingId(null);
-            setEditContent("");
-            await load(query);
+            await invoke<Memory>("update_memory", { id, patch: { name: editName, content: editContent } });
+            cancelEdit();
+            setNotice(t("ui_582"));
+            await load();
             await refreshOverview();
         }
         catch (err) {
             setError(errorText(err));
+        }
+    };
+    const toggle = async (memory: Memory) => {
+        if (togglingId !== null)
+            return;
+        setTogglingId(memory.id);
+        setError(null);
+        setNotice(null);
+        try {
+            await invoke<Memory>("update_memory", { id: memory.id, patch: { enabled: !memory.enabled } });
+            setNotice(memory.enabled ? t("ui_581") : t("ui_580"));
+            await load();
+            await refreshOverview();
+        }
+        catch (err) {
+            setError(errorText(err));
+        }
+        finally {
+            setTogglingId(null);
         }
     };
     const exportMemories = async () => {
@@ -1587,6 +1718,60 @@ function MemoryPage({ refreshOverview }: {
         }
         catch (err) {
             setError(errorText(err));
+        }
+    };
+    const saveAuto = async (event: FormEvent) => {
+        event.preventDefault();
+        if (autoSaving || autoRunning || !autoStatus)
+            return;
+        setAutoSaving(true);
+        setAutoError(null);
+        setAutoNotice(null);
+        try {
+            const saved = await invoke<AutoMemoryStatus>("save_auto_memory_config", {
+                input: {
+                    enabled: autoEnabled,
+                    idleMinutes: boundedIntInput(autoIdle, autoStatus.idleMinutes, 1, 1440),
+                    maxTurns: boundedIntInput(autoMaxTurns, autoStatus.maxTurns, 1, 200),
+                    distillModel: autoModel,
+                },
+            });
+            setAutoStatus(saved);
+            setAutoEnabled(saved.enabled);
+            setAutoIdle(String(saved.idleMinutes));
+            setAutoMaxTurns(String(saved.maxTurns));
+            setAutoModel(saved.distillModel ?? "");
+            setAutoNotice(t("ui_557"));
+        }
+        catch (err) {
+            setAutoError(errorText(err));
+        }
+        finally {
+            setAutoSaving(false);
+        }
+    };
+    const runAutoNow = async () => {
+        if (autoRunning || !autoStatus?.enabled)
+            return;
+        setAutoRunning(true);
+        setAutoError(null);
+        setAutoNotice(null);
+        setAutoRunReport(null);
+        try {
+            const report = await invoke<AutoMemoryRunReport>("run_auto_memory_now");
+            setAutoRunReport(report);
+            try {
+                setAutoStatus(await invoke<AutoMemoryStatus>("get_auto_memory_status"));
+            }
+            catch {
+                // The run already finished; keep its report visible if the status refresh fails.
+            }
+        }
+        catch (err) {
+            setAutoError(errorText(err));
+        }
+        finally {
+            setAutoRunning(false);
         }
     };
     const savePartner = async () => {
@@ -1663,7 +1848,11 @@ function MemoryPage({ refreshOverview }: {
             setPartnerError(errorText(err));
         }
     };
-    return (<div className="page-stack">
+    const autoModelOptions = [...autoModels];
+    if (autoModel && !autoModelOptions.some((option) => option.id === autoModel))
+        autoModelOptions.push({ id: autoModel, label: autoModel });
+    const currentChatLabel = autoStatus?.currentChatModel?.trim() ? autoStatus.currentChatModel : t("ui_525");
+    return (<div className="page-stack memory-page">
       <section className="panel partner-panel">
         <div className="panel-header">
           <div>
@@ -1699,92 +1888,177 @@ function MemoryPage({ refreshOverview }: {
           <p className="small muted">{t("ui_435")}</p>
         </div>
       </section>
-      <section className="panel">
+
+      <section className="panel auto-memory-panel">
         <div className="panel-header">
           <div>
-            <span className="eyebrow">{t("ui_098")}</span>
-            <h2>{t("ui_099")}</h2>
-            <p className="muted">{t("ui_100")}</p>
+            <span className="eyebrow">AUTO MEMORY</span>
+            <h2>{t("ui_533")}</h2>
+            <p className="muted">{t("ui_534")}</p>
           </div>
           <div className="header-actions">
-            <Tag tone="accent">FTS5</Tag>
+            {autoStatus ? (<>
+                <Tag tone={autoStatus.enabled ? "ok" : "neutral"}>{autoStatus.enabled ? t("ui_535") : t("ui_536")}</Tag>
+                <Tag tone={autoStatus.distillReady ? "ok" : "warn"}>{autoStatus.distillReady ? t("ui_537") : t("ui_538")}</Tag>
+              </>) : null}
+          </div>
+        </div>
+        {autoLoading ? (<div className="loading-line">{t("ui_562")}</div>) : autoStatus ? (<>
+            {!autoStatus.distillReady ? (<Notice tone="info">{t("ui_540")}</Notice>) : null}
+            <div className="embedding-box auto-memory-status">
+              <div className="embedding-counts">
+                <div>
+                  <span className="small muted">{t("ui_539")}</span>
+                  <strong>{autoStatus.enabled ? t("ui_535") : t("ui_536")}</strong>
+                </div>
+                <div>
+                  <span className="small muted">{t("ui_541")}</span>
+                  <strong>{t("ui_542", { p0: String(autoStatus.pendingSessions) })}</strong>
+                </div>
+                <div>
+                  <span className="small muted">{t("ui_543")}</span>
+                  <strong>{t("ui_544", { p0: String(autoStatus.archiveCount) })}</strong>
+                </div>
+                <div>
+                  <span className="small muted">{t("ui_545")}</span>
+                  <strong>{autoStatus.lastRunAt ? formatDate(autoStatus.lastRunAt) : t("ui_546")}</strong>
+                </div>
+              </div>
+            </div>
+            <p className="small muted auto-memory-note">{t("ui_547")}</p>
+            {autoStatus.lastResult ? (<p className="small muted auto-memory-last">{t("ui_548", { p0: autoStatus.lastResult })}</p>) : null}
+            <form className="auto-memory-form" onSubmit={saveAuto}>
+              <label className="check-field auto-memory-toggle">
+                <input type="checkbox" checked={autoEnabled} onChange={(event) => setAutoEnabled(event.target.checked)}/>
+                <span>{t("ui_539")}</span>
+              </label>
+              <div className="form-grid">
+                <label className="field">
+                  <span>{t("ui_549")}</span>
+                  <input type="number" min={1} max={1440} step={1} value={autoIdle} onChange={(event) => setAutoIdle(event.target.value)}/>
+                  <small className="small muted">{t("ui_550")}</small>
+                </label>
+                <label className="field">
+                  <span>{t("ui_551")}</span>
+                  <input type="number" min={1} max={200} step={1} value={autoMaxTurns} onChange={(event) => setAutoMaxTurns(event.target.value)}/>
+                  <small className="small muted">{t("ui_552")}</small>
+                </label>
+                <label className="field span-2">
+                  <span>{t("ui_553")}</span>
+                  <select value={autoModel} onChange={(event) => setAutoModel(event.target.value)}>
+                    <option value="">{t("ui_554", { p0: currentChatLabel })}</option>
+                    {autoModelOptions.map((option) => (<option key={option.id} value={option.id}>{option.label || option.id}</option>))}
+                  </select>
+                </label>
+              </div>
+              <div className="form-actions auto-memory-actions">
+                <span className="small muted">{t("ui_555")}</span>
+                <div className="card-actions">
+                  <button className="button button-primary" type="submit" disabled={autoSaving || autoRunning}>
+                    <Save size={14}/>{autoSaving ? t("ui_207") : t("ui_556")}
+                  </button>
+                  <button className="button" type="button" disabled={autoRunning || autoSaving || !autoStatus.enabled} title={!autoStatus.enabled ? t("ui_560") : undefined} onClick={() => void runAutoNow()}>
+                    <Sparkles size={14}/>{autoRunning ? t("ui_559") : t("ui_558")}
+                  </button>
+                </div>
+              </div>
+            </form>
+            {autoError ? <Notice tone="error">{autoError}</Notice> : null}
+            {autoNotice ? <Notice tone="ok">{autoNotice}</Notice> : null}
+            {autoRunReport ? (<div className="auto-memory-report">
+                <Notice tone={autoRunReport.failed > 0 ? "error" : "ok"}>
+                  {t("ui_561", { p0: String(autoRunReport.ran), p1: String(autoRunReport.failed) })}
+                  {autoRunReport.message ? ` ${autoRunReport.message}` : ""}
+                </Notice>
+                {autoRunReport.results.length > 0 ? (<ul className="auto-memory-results">
+                    {autoRunReport.results.map((item) => (<li key={item.taskId}>
+                        <Tag tone={item.ok ? "ok" : "warn"}>{item.ok ? t("ui_041") : t("ui_150")}</Tag>
+                        <span>{item.title || item.taskId}</span>
+                        <span className="small muted">{item.message}</span>
+                      </li>))}
+                  </ul>) : null}
+              </div>) : null}
+          </>) : null}
+        {!autoLoading && !autoStatus && autoError ? <Notice tone="error">{autoError}</Notice> : null}
+      </section>
+
+      <section className="panel global-memory-panel">
+        <div className="panel-header">
+          <div>
+            <span className="eyebrow">GLOBAL MEMORY</span>
+            <h2>{t("ui_563")}</h2>
+            <p className="muted">{t("ui_564")}</p>
+          </div>
+          <div className="header-actions">
+            <Tag tone="accent">{t("ui_565")}</Tag>
+            <Tag>{t("ui_566", { p0: String(memories.length) })}</Tag>
             <button className="button button-small" type="button" onClick={() => void exportMemories()}>
-              <Download size={14}/>{t("ui_101")}</button>
+              <Download size={14}/>{t("ui_101")}
+            </button>
           </div>
         </div>
         {exportNotice ? (<div className="export-notice">
             <Notice tone="ok">{t("ui_102")}<span className="mono">{exportNotice}</span></Notice>
           </div>) : null}
-        <form className="form-grid" onSubmit={add}>
-          <textarea className="span-2" rows={3} value={content} onChange={(event) => setContent(event.target.value)} placeholder={t("ui_103")}/>
-          <label className="field">
-            <span>{t("ui_104")}</span>
-            <select value={kind} onChange={(event) => setKind(event.target.value)}>
-              <option value="fact">{t("ui_025")}</option>
-              <option value="preference">{t("ui_026")}</option>
-              <option value="decision">{t("ui_027")}</option>
-              <option value="episode">{t("ui_028")}</option>
-              <option value="other">{t("ui_029")}</option>
-            </select>
+        <form className="form-grid global-memory-form" onSubmit={add}>
+          <label className="field span-2">
+            <span>{t("ui_568")}</span>
+            <input value={name} maxLength={200} onChange={(event) => setName(event.target.value)} placeholder={t("ui_570")}/>
+            <small className="small muted">{t("ui_569")}</small>
           </label>
-          <label className="field">
-            <span>{t("ui_105")}</span>
-            <input value={scope} onChange={(event) => setScope(event.target.value)} placeholder="global"/>
+          <label className="field span-2">
+            <span>{t("ui_571")}</span>
+            <textarea rows={3} value={content} onChange={(event) => setContent(event.target.value)} placeholder={t("ui_103")}/>
           </label>
           <div className="form-actions span-2">
-            <span className="small muted">{t("ui_106")}</span>
+            <span className="small muted">{t("ui_572")}</span>
             <button className="button button-primary" type="submit" disabled={busy || !content.trim()}>
-              {busy ? t("ui_107") : t("ui_108")}
+              {busy ? t("ui_107") : t("ui_573")}
             </button>
           </div>
         </form>
-      </section>
-
-      {error ? <Notice tone="error">{error}</Notice> : null}
-
-      <section className="panel">
-        <form className="search-row" onSubmit={search}>
-          <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t("ui_109")} aria-label={t("ui_110")}/>
-          <button className="button" type="submit">{t("ui_111")}</button>
-          {query ? (<button className="button button-ghost" type="button" onClick={() => {
-                setQuery("");
-                void load("");
-            }}>{t("ui_112")}</button>) : null}
-        </form>
-
-        {loading ? (<div className="loading-line">{t("ui_113")}</div>) : memories.length === 0 ? (<Empty title={query ? t("ui_114") : t("ui_115")}>
-            {query ? t("ui_116") : t("ui_117")}
-          </Empty>) : (<div className="card-list">
-            {memories.map((memory) => (<article className="data-card" key={memory.id}>
+        {error ? <Notice tone="error">{error}</Notice> : null}
+        {notice ? <Notice tone="ok">{notice}</Notice> : null}
+        <div className="global-memory-list">
+          {loading ? (<div className="loading-line">{t("ui_113")}</div>) : memories.length === 0 ? (<Empty title={t("ui_115")}>{t("ui_117")}</Empty>) : (<div className="card-list">
+            {memories.map((memory) => (<article className={`data-card memory-card${memory.enabled ? "" : " memory-card-disabled"}`} key={memory.id}>
                 <div className="data-card-head">
                   <div className="tag-row">
-                    <Tag tone="accent">{KIND_LABEL[memory.kind] ?? memory.kind}</Tag>
-                    <Tag>{memory.scope}</Tag>
-                    <Tag tone="neutral">{t("ui_118")}{memory.sourceType}</Tag>
+                    <strong className="memory-card-name">{memory.name}</strong>
+                    <Tag tone={memory.enabled ? "ok" : "neutral"}>{memory.enabled ? t("ui_577") : t("ui_180")}</Tag>
+                    <Tag tone="accent">{sourceLabel(memory.source)}</Tag>
                   </div>
-                  <span className="small muted">{formatDate(memory.updatedAt)}</span>
+                  <span className="small muted">{t("ui_575", { p0: formatDate(memory.updatedAt) })}</span>
                 </div>
                 {editingId === memory.id ? (<div className="edit-block">
-                    <textarea rows={3} value={editContent} onChange={(event) => setEditContent(event.target.value)}/>
+                    <label className="field">
+                      <span>{t("ui_567")}</span>
+                      <input value={editName} maxLength={200} onChange={(event) => setEditName(event.target.value)} placeholder={t("ui_569")}/>
+                    </label>
+                    <label className="field">
+                      <span>{t("ui_571")}</span>
+                      <textarea rows={4} value={editContent} onChange={(event) => setEditContent(event.target.value)}/>
+                    </label>
                     <div className="card-actions">
-                      <button className="button button-primary button-small" onClick={() => void saveEdit(memory.id)}>{t("ui_119")}</button>
-                      <button className="button button-ghost button-small" onClick={() => {
-                        setEditingId(null);
-                        setEditContent("");
-                    }}>{t("ui_120")}</button>
+                      <button className="button button-primary button-small" type="button" onClick={() => void saveEdit(memory.id)}>{t("ui_119")}</button>
+                      <button className="button button-ghost button-small" type="button" onClick={cancelEdit}>{t("ui_120")}</button>
                     </div>
                   </div>) : (<>
                     <p className="memory-content">{memory.content}</p>
                     <div className="card-footer">
-                      <span className="small muted">{t("ui_121")}{memory.importance.toFixed(2)}{t("ui_122")}{memory.confidence.toFixed(2)}</span>
+                      <span className="small muted">{t("ui_576", { p0: sourceLabel(memory.source) })}</span>
                       <div className="card-actions">
-                        <button className="button button-ghost button-small" onClick={() => startEdit(memory)}>{t("ui_123")}</button>
-                        <button className="button button-danger button-small" onClick={() => void remove(memory)}>{t("ui_124")}</button>
+                        <button className="button button-ghost button-small" type="button" role="switch" aria-checked={memory.enabled} disabled={togglingId !== null} onClick={() => void toggle(memory)}>
+                          {memory.enabled ? t("ui_579") : t("ui_578")}
+                        </button>
+                        <button className="button button-ghost button-small" type="button" onClick={() => startEdit(memory)}>{t("ui_123")}</button>
+                        <button className="button button-danger button-small" type="button" onClick={() => void remove(memory)}>{t("ui_124")}</button>
                       </div>
                     </div>
                   </>)}
               </article>))}
           </div>)}
+        </div>
       </section>
     </div>);
 }
@@ -1927,47 +2201,90 @@ function RemindersPage() {
 /* ------------------------------------------------------------------ */
 /* 知识库                                                               */
 /* ------------------------------------------------------------------ */
+function searchModeLabel(mode: string): string {
+    if (mode === "hybrid")
+        return t("ui_618");
+    if (mode === "vector")
+        return t("ui_619");
+    if (mode === "keyword")
+        return t("ui_620");
+    return mode;
+}
+function documentSaveNotice(result: DocumentSaveResult, updated: boolean): {
+    tone: "ok" | "info";
+    text: string;
+} {
+    const base = result.duplicate
+        ? t("ui_595", { p0: result.item.title })
+        : updated
+            ? t("ui_594", { p0: result.item.title })
+            : t("ui_593", { p0: result.item.title });
+    return { tone: result.duplicate ? "info" : "ok", text: result.indexNote ? `${base} ${result.indexNote}` : base };
+}
 function KnowledgePage({ refreshOverview }: {
     refreshOverview: () => Promise<void>;
 }) {
     const [documents, setDocuments] = useState<DocumentSummary[]>([]);
+    const [embedding, setEmbedding] = useState<EmbeddingStatus | null>(null);
     const [title, setTitle] = useState("");
     const [body, setBody] = useState("");
     const [query, setQuery] = useState("");
-    const [hits, setHits] = useState<KnowledgeHit[] | null>(null);
+    const [searchResult, setSearchResult] = useState<KnowledgeSearchResult | null>(null);
+    const [searching, setSearching] = useState(false);
     const [loading, setLoading] = useState(true);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<string | null>(null);
-    const load = useCallback(async () => {
-        setLoading(true);
-        setError(null);
+    const [notice, setNotice] = useState<{
+        tone: "ok" | "info" | "error";
+        text: string;
+    } | null>(null);
+    const [indexBusy, setIndexBusy] = useState<"rebuild" | "clear" | null>(null);
+    const [indexNotice, setIndexNotice] = useState<string | null>(null);
+    const [indexError, setIndexError] = useState<string | null>(null);
+    const [editingId, setEditingId] = useState<string | null>(null);
+    const [editingDetail, setEditingDetail] = useState<DocumentDetail | null>(null);
+    const [editTitle, setEditTitle] = useState("");
+    const [editBody, setEditBody] = useState("");
+    const [editLoadingId, setEditLoadingId] = useState<string | null>(null);
+    const [editSaving, setEditSaving] = useState(false);
+    const loadData = useCallback(async (showLoading = false) => {
+        if (showLoading)
+            setLoading(true);
         try {
-            setDocuments(await invoke<DocumentSummary[]>("list_documents"));
+            const [docs, status] = await Promise.all([
+                invoke<DocumentSummary[]>("list_documents"),
+                invoke<EmbeddingStatus>("embedding_status"),
+            ]);
+            setDocuments(docs);
+            setEmbedding(status);
         }
         catch (err) {
             setError(errorText(err));
         }
         finally {
-            setLoading(false);
+            if (showLoading)
+                setLoading(false);
         }
     }, []);
     useEffect(() => {
-        void load();
-    }, [load]);
+        void loadData(true);
+    }, [loadData]);
     const add = async (event: FormEvent) => {
         event.preventDefault();
-        if (!body.trim() || busy)
+        if (!title.trim() || !body.trim() || busy)
             return;
         setBusy(true);
         setError(null);
+        setNotice(null);
         try {
-            await invoke<DocumentSummary>("add_document", {
-                input: { title: title.trim() || t("ui_125"), content: body, sourcePath: null },
+            const result = await invoke<DocumentSaveResult>("add_document", {
+                input: { title: title.trim(), content: body, sourcePath: null },
             });
+            setNotice(documentSaveNotice(result, false));
             setTitle("");
             setBody("");
-            setHits(null);
-            await load();
+            setSearchResult(null);
+            await loadData();
             await refreshOverview();
         }
         catch (err) {
@@ -2004,9 +2321,16 @@ function KnowledgePage({ refreshOverview }: {
     const remove = async (document: DocumentSummary) => {
         if (!window.confirm(t("ui_128", { p0: document.title })))
             return;
+        setError(null);
         try {
             await invoke("delete_document", { id: document.id });
-            await load();
+            if (editingId === document.id || editingDetail?.id === document.id) {
+                setEditingId(null);
+                setEditingDetail(null);
+                setEditTitle("");
+                setEditBody("");
+            }
+            await loadData();
             await refreshOverview();
         }
         catch (err) {
@@ -2016,28 +2340,140 @@ function KnowledgePage({ refreshOverview }: {
     const search = async (event: FormEvent) => {
         event.preventDefault();
         if (!query.trim()) {
-            setHits(null);
+            setSearchResult(null);
             return;
         }
+        if (searching)
+            return;
+        setSearching(true);
         setError(null);
         try {
-            setHits(await invoke<KnowledgeHit[]>("search_knowledge", { query: query.trim(), limit: 20 }));
+            setSearchResult(await invoke<KnowledgeSearchResult>("search_knowledge", { query: query.trim(), limit: 20 }));
         }
         catch (err) {
             setError(errorText(err));
         }
+        finally {
+            setSearching(false);
+        }
     };
-    return (<div className="page-stack">
+    const openEditor = async (document: DocumentSummary) => {
+        if (editLoadingId || editSaving)
+            return;
+        setEditLoadingId(document.id);
+        setError(null);
+        setNotice(null);
+        try {
+            const detail = await invoke<DocumentDetail>("get_document", { id: document.id });
+            setEditingId(document.id);
+            setEditingDetail(detail);
+            setEditTitle(detail.title);
+            setEditBody(detail.content);
+        }
+        catch (err) {
+            setError(errorText(err));
+        }
+        finally {
+            setEditLoadingId(null);
+        }
+    };
+    const cancelEdit = () => {
+        setEditingId(null);
+        setEditingDetail(null);
+        setEditTitle("");
+        setEditBody("");
+    };
+    const saveEdit = async (event: FormEvent, id: string) => {
+        event.preventDefault();
+        if (editSaving || !editTitle.trim() || !editBody.trim())
+            return;
+        setEditSaving(true);
+        setError(null);
+        setNotice(null);
+        try {
+            const result = await invoke<DocumentSaveResult>("update_document", {
+                id,
+                patch: { title: editTitle.trim(), content: editBody },
+            });
+            setNotice(documentSaveNotice(result, true));
+            await loadData();
+            await refreshOverview();
+            try {
+                const detail = await invoke<DocumentDetail>("get_document", { id });
+                setEditingDetail(detail);
+                setEditTitle(detail.title);
+                setEditBody(detail.content);
+            }
+            catch {
+                cancelEdit();
+            }
+        }
+        catch (err) {
+            setError(errorText(err));
+        }
+        finally {
+            setEditSaving(false);
+        }
+    };
+    const rebuildIndex = async () => {
+        if (indexBusy)
+            return;
+        setIndexBusy("rebuild");
+        setIndexError(null);
+        setIndexNotice(null);
+        try {
+            const result = await invoke<EmbeddingBuildReport>("rebuild_embeddings");
+            setIndexNotice(t("ui_617", {
+                p0: String(result.docsEmbedded),
+                p1: String(result.chunksEmbedded),
+                p2: result.model,
+                p3: String(result.dim),
+                p4: String(result.elapsedMs),
+            }));
+            await loadData();
+        }
+        catch (err) {
+            setIndexError(errorText(err));
+        }
+        finally {
+            setIndexBusy(null);
+        }
+    };
+    const clearIndex = async () => {
+        if (indexBusy)
+            return;
+        if (!window.confirm(t("ui_615")))
+            return;
+        setIndexBusy("clear");
+        setIndexError(null);
+        setIndexNotice(null);
+        try {
+            const removed = await invoke<number>("clear_embedding_index");
+            setIndexNotice(t("ui_616", { p0: String(removed) }));
+            await loadData();
+        }
+        catch (err) {
+            setIndexError(errorText(err));
+        }
+        finally {
+            setIndexBusy(null);
+        }
+    };
+    const indexTagTone: "warn" | "ok" = embedding?.indexStale ? "warn" : embedding?.configured ? "ok" : "warn";
+    const indexTagText = embedding?.indexStale
+        ? t("ui_238") : embedding?.configured
+        ? t("ui_229") : t("ui_230");
+    return (<div className="page-stack knowledge-page">
       <section className="panel">
         <div className="panel-header">
           <div>
             <span className="eyebrow">{t("ui_098")}</span>
             <h2>{t("ui_017")}</h2>
-            <p className="muted">{t("ui_129")}</p>
+            <p className="muted">{t("ui_584")}</p>
           </div>
           <Tag tone="accent">{documents.length}{t("ui_130")}</Tag>
         </div>
-        <form className="form-grid" onSubmit={add}>
+        <form className="form-grid knowledge-add-form" onSubmit={add}>
           <label className="field span-2">
             <span>{t("ui_131")}</span>
             <input value={title} onChange={(event) => setTitle(event.target.value)} placeholder={t("ui_132")}/>
@@ -2051,7 +2487,7 @@ function KnowledgePage({ refreshOverview }: {
             <label className="button button-ghost file-import-button">
               <Upload size={14}/>{t("ui_136")}<input className="file-import-input" type="file" accept=".txt,.md,.markdown,.json,.csv,.log" onChange={(event) => void importFile(event)}/>
             </label>
-            <button className="button button-primary" type="submit" disabled={busy || !body.trim()}>
+            <button className="button button-primary" type="submit" disabled={busy || !title.trim() || !body.trim()}>
               {busy ? t("ui_137") : t("ui_138")}
             </button>
           </div>
@@ -2059,40 +2495,152 @@ function KnowledgePage({ refreshOverview }: {
       </section>
 
       {error ? <Notice tone="error">{error}</Notice> : null}
+      {notice ? <Notice tone={notice.tone}>{notice.text}</Notice> : null}
+
+      <section className="panel index-panel">
+        <div className="panel-header">
+          <div>
+            <span className="eyebrow">VECTOR INDEX</span>
+            <h2>{t("ui_598")}</h2>
+            <p className="muted">{t("ui_599")}</p>
+          </div>
+          {embedding ? <Tag tone={indexTagTone}>{indexTagText}</Tag> : null}
+        </div>
+        {!embedding ? (loading ? <div className="loading-line">{t("ui_144")}</div> : null) : (<>
+          {embedding.indexStale ? (<div className="embedding-report"><Notice tone="info">{t("ui_600")}</Notice></div>) : null}
+          {embedding.autoIndexing ? (<div className="embedding-report"><Notice tone="info">{t("ui_601")}</Notice></div>) : null}
+          {embedding.lastAutoIndexError ? (<div className="embedding-report"><Notice tone="error">{t("ui_602", { p0: embedding.lastAutoIndexError })}</Notice></div>) : null}
+          {!embedding.configured ? (<div className="embedding-report"><Notice tone="info">{t("ui_603")}</Notice></div>) : null}
+          <div className="embedding-box">
+            <div className="embedding-counts">
+              <div>
+                <span className="small muted">{t("ui_604")}</span>
+                <strong>{embedding.docsIndexed}/{embedding.docs} {t("ui_607")}</strong>
+              </div>
+              <div>
+                <span className="small muted">{t("ui_605")}</span>
+                <strong>{embedding.docsMissing} {t("ui_607")}</strong>
+              </div>
+              <div>
+                <span className="small muted">{t("ui_606")}</span>
+                <strong>{embedding.indexed}/{embedding.chunks} {t("ui_608")}</strong>
+              </div>
+              <div>
+                <span className="small muted">{t("ui_609")}</span>
+                <strong>{embedding.model || embedding.embeddingModel || t("ui_242")}</strong>
+                <span className="small muted">{embedding.dim > 0 ? t("ui_610", { p0: String(embedding.dim) }) : t("ui_611")}</span>
+              </div>
+            </div>
+            <div className="index-actions">
+              <button className="button" type="button" disabled={indexBusy !== null || !embedding.configured} title={embedding.configured ? undefined : t("ui_244")} onClick={() => void rebuildIndex()}>
+                <RefreshCw size={14} className={indexBusy === "rebuild" ? "spin" : ""}/>
+                {indexBusy === "rebuild" ? t("ui_245") : t("ui_246")}
+              </button>
+              <button className="button button-ghost" type="button" disabled={indexBusy !== null} onClick={() => void clearIndex()}>
+                <Trash2 size={14}/>{indexBusy === "clear" ? t("ui_614") : t("ui_613")}
+              </button>
+            </div>
+          </div>
+          {embedding.updatedAt ? (<p className="small muted index-updated">{t("ui_612", { p0: formatDate(embedding.updatedAt) })}</p>) : null}
+          {indexError ? (<div className="embedding-report"><Notice tone="error">{indexError}</Notice></div>) : null}
+          {indexNotice ? (<div className="embedding-report"><Notice tone="ok">{indexNotice}</Notice></div>) : null}
+        </>)}
+      </section>
 
       <section className="panel">
         <form className="search-row" onSubmit={search}>
           <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t("ui_139")} aria-label={t("ui_140")}/>
-          <button className="button" type="submit">{t("ui_141")}</button>
-          {hits ? (<button className="button button-ghost" type="button" onClick={() => {
+          <button className="button" type="submit" disabled={searching}>{searching ? t("ui_622") : t("ui_141")}</button>
+          {searchResult ? (<button className="button button-ghost" type="button" onClick={() => {
                 setQuery("");
-                setHits(null);
+                setSearchResult(null);
             }}>{t("ui_112")}</button>) : null}
         </form>
 
-        {hits ? (hits.length === 0 ? (<Empty title={t("ui_142")}>{t("ui_143")}</Empty>) : (<div className="hit-list">
-              {hits.map((hit) => (<article className="hit-card" key={hit.chunkId}>
-                  <div className="hit-source">▤ {hit.title}</div>
-                  <p>{hit.content.length > 360 ? `${hit.content.slice(0, 360)}……` : hit.content}</p>
-                </article>))}
-            </div>)) : loading ? (<div className="loading-line">{t("ui_144")}</div>) : documents.length === 0 ? (<Empty title={t("ui_145")}>{t("ui_146")}</Empty>) : (<div className="card-list">
-            {documents.map((document) => (<article className="data-card doc-card" key={document.id}>
-                <div className="doc-icon">▤</div>
-                <div className="doc-main">
-                  <strong>{document.title}</strong>
-                  <span className="small muted">
-                    {document.chunkCount}{t("ui_147")}{formatDate(document.createdAt)}
-                  </span>
+        {searchResult ? (<>
+            <div className="search-summary">
+              <Tag tone="accent">{searchModeLabel(searchResult.mode)}</Tag>
+              <span className="small muted">{t("ui_621", { p0: String(searchResult.hits.length) })}</span>
+            </div>
+            {searchResult.note ? (<div className="search-note"><Notice tone="info">{searchResult.note}</Notice></div>) : null}
+            {searchResult.hits.length === 0 ? (<Empty title={t("ui_142")}>{t("ui_143")}</Empty>) : (<div className="hit-list">
+                {searchResult.hits.map((hit) => (<article className="hit-card" key={hit.chunkId}>
+                    <div className="hit-head">
+                      <div className="hit-source">▤ {hit.title}</div>
+                      <div className="tag-row">
+                        <Tag>{t("ui_591", { p0: String(hit.seq + 1) })}</Tag>
+                        <span className="small muted">{t("ui_623", { p0: hit.score.toFixed(3) })}</span>
+                      </div>
+                    </div>
+                    <p>{hit.content.length > 360 ? `${hit.content.slice(0, 360)}……` : hit.content}</p>
+                  </article>))}
+              </div>)}
+          </>) : loading ? (<div className="loading-line">{t("ui_144")}</div>) : documents.length === 0 ? (<Empty title={t("ui_145")}>{t("ui_146")}</Empty>) : (<div className="card-list">
+            {documents.map((document) => (<article className="data-card doc-card-item" key={document.id}>
+                <div className="doc-card">
+                  <div className="doc-icon">▤</div>
+                  <div className="doc-main">
+                    <strong>{document.title}</strong>
+                    <div className="tag-row doc-tags">
+                      <Tag tone="accent">{sourceLabel(document.source)}</Tag>
+                      <Tag tone={document.chunkCount > 0 && document.indexed >= document.chunkCount ? "ok" : "warn"}>
+                        {t("ui_596", { p0: String(document.indexed), p1: String(document.chunkCount) })}
+                      </Tag>
+                      <span className="small muted">{t("ui_575", { p0: formatDate(document.updatedAt) })}</span>
+                    </div>
+                    {document.keywords.length > 0 ? (<div className="tag-row doc-keywords">
+                        <span className="small muted">{t("ui_597")}</span>
+                        {document.keywords.map((keyword) => (<Tag key={keyword}>{keyword}</Tag>))}
+                      </div>) : null}
+                  </div>
+                  <div className="doc-actions">
+                    <button className="button button-ghost button-small" type="button" disabled={editLoadingId === document.id || editSaving} onClick={() => {
+                        if (editingId === document.id)
+                            cancelEdit();
+                        else
+                            void openEditor(document);
+                    }}>{editLoadingId === document.id ? t("ui_587") : editingId === document.id ? t("ui_586") : t("ui_585")}</button>
+                    <button className="button button-danger button-small" type="button" onClick={() => void remove(document)}>{t("ui_124")}</button>
+                  </div>
                 </div>
-                <button className="button button-danger button-small" onClick={() => void remove(document)}>{t("ui_124")}</button>
+                {editingId === document.id && editingDetail ? (<form className="doc-editor" onSubmit={(event) => void saveEdit(event, document.id)}>
+                    <div className="form-grid">
+                      <label className="field span-2">
+                        <span>{t("ui_131")}</span>
+                        <input value={editTitle} onChange={(event) => setEditTitle(event.target.value)} placeholder={t("ui_132")}/>
+                      </label>
+                      <label className="field span-2">
+                        <span>{t("ui_133")}</span>
+                        <textarea rows={8} value={editBody} onChange={(event) => setEditBody(event.target.value)} placeholder={t("ui_134")}/>
+                      </label>
+                    </div>
+                    <div className="doc-editor-meta small muted">
+                      {t("ui_589", { p0: String(editingDetail.chunks.length), p1: String(Array.from(editBody).length) })}
+                    </div>
+                    <div className="chunk-preview">
+                      <span className="small muted chunk-preview-title">{t("ui_590")}</span>
+                      <div className="chunk-list">
+                        {editingDetail.chunks.map((chunk) => (<article className="chunk-card" key={chunk.seq}>
+                            <div className="chunk-head">
+                              <strong>{t("ui_591", { p0: String(chunk.seq + 1) })}</strong>
+                              <span className="small muted">{t("ui_592", { p0: String(chunk.chars) })}</span>
+                            </div>
+                            <p>{chunk.text.length > 220 ? `${chunk.text.slice(0, 220)}……` : chunk.text}</p>
+                          </article>))}
+                      </div>
+                    </div>
+                    <div className="card-actions doc-editor-actions">
+                      <button className="button button-primary button-small" type="submit" disabled={editSaving || !editTitle.trim() || !editBody.trim()}>
+                        {editSaving ? t("ui_207") : t("ui_588")}
+                      </button>
+                      <button className="button button-ghost button-small" type="button" disabled={editSaving} onClick={cancelEdit}>{t("ui_120")}</button>
+                    </div>
+                  </form>) : editLoadingId === document.id ? (<div className="loading-line">{t("ui_587")}</div>) : null}
               </article>))}
           </div>)}
       </section>
     </div>);
 }
-/* ------------------------------------------------------------------ */
-/* 终端                                                                 */
-/* ------------------------------------------------------------------ */
 function TerminalPage({ defaultCwd }: {
     defaultCwd: string;
 }) {
@@ -2845,7 +3393,6 @@ function CapabilitiesPage() {
 /* ------------------------------------------------------------------ */
 function ProviderSettingsPage() {
     const [model, setModel] = useState<ModelConfigView | null>(null);
-    const [embedding, setEmbedding] = useState<EmbeddingStatus | null>(null);
     const [baseUrl, setBaseUrl] = useState("");
     const [embeddingBaseUrl, setEmbeddingBaseUrl] = useState("");
     const [chatModel, setChatModel] = useState("");
@@ -2855,9 +3402,7 @@ function ProviderSettingsPage() {
     const [reasoningEffort, setReasoningEffort] = useState("high");
     const [apiFormat, setApiFormat] = useState("openai");
     const [saving, setSaving] = useState(false);
-    const [building, setBuilding] = useState(false);
     const [error, setError] = useState<string | null>(null);
-    const [report, setReport] = useState<string | null>(null);
     const [testing, setTesting] = useState(false);
     const [testReport, setTestReport] = useState<ProviderTestReport | null>(null);
     const [testError, setTestError] = useState<string | null>(null);
@@ -2868,12 +3413,8 @@ function ProviderSettingsPage() {
     const providerDialogReturnFocusRef = useRef<HTMLElement | null>(null);
     const loadSettings = useCallback(async () => {
         try {
-            const [config, status] = await Promise.all([
-                invoke<ModelConfigView>("get_model_config"),
-                invoke<EmbeddingStatus>("embedding_status"),
-            ]);
+            const config = await invoke<ModelConfigView>("get_model_config");
             setModel(config);
-            setEmbedding(status);
             setBaseUrl(config.baseUrl);
             setEmbeddingBaseUrl(config.embeddingBaseUrl);
             setChatModel(config.chatModel);
@@ -2953,7 +3494,6 @@ function ProviderSettingsPage() {
             return;
         setSaving(true);
         setError(null);
-        setReport(null);
         try {
             const next = await invoke<ModelConfigView>("save_model_config", {
                 input: {
@@ -2976,7 +3516,6 @@ function ProviderSettingsPage() {
             setApiFormat(next.apiFormat || "openai");
             setApiKey("");
             setEmbeddingApiKey("");
-            setEmbedding(await invoke<EmbeddingStatus>("embedding_status"));
             setDialogOpen(false);
             setError(null);
         }
@@ -3011,24 +3550,6 @@ function ProviderSettingsPage() {
         }
         finally {
             setTesting(false);
-        }
-    };
-    const rebuildEmbeddings = async () => {
-        if (building)
-            return;
-        setBuilding(true);
-        setError(null);
-        setReport(null);
-        try {
-            const result = await invoke<EmbeddingBuildReport>("rebuild_embeddings");
-            setReport(t("ui_211", { p0: result.memoryEmbedded, p1: result.chunksEmbedded, p2: result.model, p3: result.dim }));
-            setEmbedding(await invoke<EmbeddingStatus>("embedding_status"));
-        }
-        catch (err) {
-            setError(errorText(err));
-        }
-        finally {
-            setBuilding(false);
         }
     };
     const chatReady = Boolean(model && model.hasApiKey && model.baseUrl.trim() && model.chatModel.trim());
@@ -3082,7 +3603,6 @@ function ProviderSettingsPage() {
         providerDialogReturnFocusRef.current =
             document.activeElement instanceof HTMLElement ? document.activeElement : null;
         loadProviderDraft(kind);
-        setReport(null);
         setDialogOpen(true);
     };
     const switchProviderKind = (kind: "chat" | "embedding") => {
@@ -3150,49 +3670,6 @@ function ProviderSettingsPage() {
         </div>
       </section>
 
-
-
-      <section className="panel">
-        <div className="panel-header">
-          <div>
-            <h3>{t("ui_236")}</h3>
-            <p className="muted">{t("ui_237")}</p>
-          </div>
-          <Tag tone={embedding?.indexStale ? "warn" : embedding?.configured ? "ok" : "warn"}>
-            {embedding?.indexStale
-            ? t("ui_238") : embedding?.configured
-            ? t("ui_229") : t("ui_230")}
-          </Tag>
-        </div>
-        {embedding?.indexStale ? (<div className="embedding-report">
-            <Notice tone="info">{t("ui_239")}{embedding.staleMemoryEmbeddings + embedding.staleChunkEmbeddings}{" "}{t("ui_240")}</Notice>
-          </div>) : null}
-        <div className="embedding-box">
-          <div className="embedding-counts">
-            <div>
-              <span className="small muted">{t("ui_236")}</span>
-              <strong>{embedding?.configured ? t("ui_241") : t("ui_242")}</strong>
-            </div>
-            <div>
-              <span className="small muted">{t("ui_015")}</span>
-              <strong>
-                {embedding?.memoryEmbedded ?? 0}/{embedding?.memoryTotal ?? 0}
-              </strong>
-            </div>
-            <div>
-              <span className="small muted">{t("ui_243")}</span>
-              <strong>
-                {embedding?.chunkEmbedded ?? 0}/{embedding?.chunkTotal ?? 0}
-              </strong>
-            </div>
-          </div>
-          <button className="button" type="button" disabled={building || !embedding?.configured} onClick={() => void rebuildEmbeddings()} title={embedding?.configured ? undefined : t("ui_244")}>
-            <RefreshCw size={14} className={building ? "spin" : ""}/>
-            {building ? t("ui_245") : t("ui_246")}
-          </button>
-        </div>
-        {report ? <div className="embedding-report"><Notice tone="ok">{report}</Notice></div> : null}
-      </section>
 
       {dialogOpen ? (<div className="provider-dialog-backdrop" onMouseDown={(event) => {
                 if (event.target === event.currentTarget)

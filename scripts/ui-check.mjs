@@ -10,35 +10,55 @@ const now = "2026-12-19T16:30:00+08:00";
 const memories = [
   {
     id: "a1b2c3d4-0000-4000-8000-000000000001",
-    kind: "preference",
-    scope: "global",
+    name: "回答偏好",
     content: "回答时优先给出结论，再补充依据。",
-    sourceType: "explicit",
-    sourceId: null,
-    importance: 0.8,
-    confidence: 1,
+    enabled: true,
+    source: "manual",
     createdAt: now,
     updatedAt: now,
-    expiresAt: null,
-    status: "active",
-    supersedesId: null,
   },
   {
     id: "a1b2c3d4-0000-4000-8000-000000000002",
-    kind: "fact",
-    scope: "work",
+    name: "周报时间",
     content: "周报每周五下午提交。",
-    sourceType: "explicit",
-    sourceId: null,
-    importance: 0.6,
-    confidence: 0.9,
+    enabled: false,
+    source: "tool",
     createdAt: now,
     updatedAt: now,
-    expiresAt: null,
-    status: "active",
-    supersedesId: null,
   },
 ];
+
+const documents = [
+  {
+    id: "doc-demo-1",
+    title: "团队周报模板",
+    bytes: 32,
+    chunkCount: 2,
+    indexed: 2,
+    source: "manual",
+    keywords: ["周报", "模板"],
+    createdAt: now,
+    updatedAt: now,
+  },
+];
+
+const documentDetails = {
+  "doc-demo-1": {
+    id: "doc-demo-1",
+    title: "团队周报模板",
+    content: "本周完成：\n\n下周计划：",
+    bytes: 32,
+    chunks: [
+      { seq: 0, text: "本周完成：", chars: 5 },
+      { seq: 1, text: "下周计划：", chars: 5 },
+    ],
+    source: "manual",
+    sourceId: null,
+    keywords: ["周报", "模板"],
+    createdAt: now,
+    updatedAt: now,
+  },
+};
 
 const capabilities = [
   {
@@ -123,13 +143,29 @@ function makeMocks(overrides = {}) {
       configured: true,
       embeddingModel: "text-embedding-3-small",
       hasApiKey: true,
-      memoryTotal: memories.length,
-      memoryEmbedded: memories.length,
-      chunkTotal: 1,
-      chunkEmbedded: 1,
+      docs: documents.length,
+      docsIndexed: documents.length,
+      docsMissing: 0,
+      chunks: 2,
+      indexed: 2,
+      model: "text-embedding-3-small",
+      dim: 1536,
+      updatedAt: now,
       indexStale: false,
-      staleMemoryEmbeddings: 0,
-      staleChunkEmbeddings: 0,
+      autoIndexing: false,
+      lastAutoIndexError: null,
+    },
+    get_auto_memory_status: {
+      enabled: true,
+      idleMinutes: 30,
+      maxTurns: 40,
+      distillModel: "",
+      currentChatModel: "deepseek-chat",
+      distillReady: true,
+      lastRunAt: "2026-12-19T15:30:00+08:00",
+      lastResult: "已整理 1 个会话，写入 1 条知识库摘要。",
+      pendingSessions: 2,
+      archiveCount: 3,
     },
     list_audit_log: [],
     list_backups: [
@@ -140,7 +176,10 @@ function makeMocks(overrides = {}) {
     list_background_terminal_tasks: [],
     list_tasks: [],
     list_memories: memories,
-    list_documents: [],
+    list_documents: documents,
+    documents_detail: documentDetails,
+    add_document_index_note: "已写入向量索引。",
+    update_document_index_note: "向量索引已更新。",
     list_capabilities: capabilities,
     list_shells: [
       { id: "powershell", label: "Windows PowerShell", available: true },
@@ -174,6 +213,37 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
     };
     let cancelFlag = false;
     let terminalCancelled = false;
+    window.__uiCalls = [];
+    const recordCall = (cmd, args = {}) => {
+      window.__uiCalls.push({ cmd, args });
+    };
+    const chunkText = (text) => {
+      const source = String(text ?? "");
+      const chunks = [];
+      for (let offset = 0; offset < source.length; offset += 500) {
+        const piece = source.slice(offset, offset + 500);
+        chunks.push({ seq: chunks.length, text: piece, chars: piece.length });
+      }
+      return chunks;
+    };
+    const ensureDocs = () => {
+      if (!Array.isArray(window.__docs)) {
+        window.__docs = (Array.isArray(mockData.list_documents) ? mockData.list_documents : []).map((item) => ({
+          ...item,
+          keywords: [...(item.keywords ?? [])],
+        }));
+      }
+      if (!window.__docDetails) {
+        window.__docDetails = {};
+        for (const [id, detail] of Object.entries(mockData.documents_detail ?? {})) {
+          window.__docDetails[id] = {
+            ...detail,
+            chunks: (detail.chunks ?? []).map((chunk) => ({ ...chunk })),
+            keywords: [...(detail.keywords ?? [])],
+          };
+        }
+      }
+    };
     window.__speechTranscript = "这是语音测试";
     class MockSpeechRecognition {
       constructor() {
@@ -496,6 +566,270 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
               : "连接成功：模型返回了 2 个字符",
           };
         }
+        if (cmd === "list_memories") {
+          if (!Array.isArray(window.__memories)) {
+            window.__memories = (Array.isArray(mockData.list_memories) ? mockData.list_memories : []).map((item) => ({ ...item }));
+          }
+          return window.__memories.map((item) => ({ ...item }));
+        }
+        if (cmd === "create_memory") {
+          if (!Array.isArray(window.__memories)) window.__memories = [];
+          const input = args.input ?? {};
+          const content = String(input.content ?? "").trim();
+          if (!content) throw new Error("记忆内容不能为空");
+          const chars = Array.from(content.split(/\s+/).join(" "));
+          const fallbackName = chars.length > 24 ? `${chars.slice(0, 24).join("")}…` : chars.join("");
+          const ts = new Date().toISOString();
+          const memory = {
+            id: `mem-${window.__memories.length + 1}`,
+            name: String(input.name ?? "").trim() || fallbackName,
+            content,
+            enabled: true,
+            source: "manual",
+            createdAt: ts,
+            updatedAt: ts,
+          };
+          window.__memories.push(memory);
+          recordCall("create_memory", { input: { ...input } });
+          return { ...memory };
+        }
+        if (cmd === "update_memory") {
+          if (!Array.isArray(window.__memories)) window.__memories = [];
+          recordCall("update_memory", args);
+          const memory = window.__memories.find((item) => item.id === args.id);
+          if (!memory) throw new Error("记忆不存在");
+          const patch = args.patch ?? {};
+          if (typeof patch.content === "string") {
+            const content = patch.content.trim();
+            if (!content) throw new Error("记忆内容不能为空");
+            memory.content = content;
+          }
+          if (typeof patch.name === "string") {
+            const chars = Array.from(memory.content.split(/\s+/).join(" "));
+            const fallbackName = chars.length > 24 ? `${chars.slice(0, 24).join("")}…` : chars.join("");
+            memory.name = patch.name.trim() || fallbackName;
+          }
+          if (typeof patch.enabled === "boolean") memory.enabled = patch.enabled;
+          memory.updatedAt = new Date().toISOString();
+          return { ...memory };
+        }
+        if (cmd === "delete_memory") {
+          if (!Array.isArray(window.__memories)) window.__memories = [];
+          recordCall("delete_memory", args);
+          const before = window.__memories.length;
+          window.__memories = window.__memories.filter((item) => item.id !== args.id);
+          return window.__memories.length !== before;
+        }
+        if (cmd === "export_memories") {
+          recordCall("export_memories", args);
+          return "C:\\Users\\demo\\AppData\\Roaming\\com.desktopagent.platform\\exports\\memories-test.md";
+        }
+        if (cmd === "get_auto_memory_status") {
+          if (!window.__autoMemory) window.__autoMemory = { ...(mockData.get_auto_memory_status ?? {}) };
+          return { ...window.__autoMemory };
+        }
+        if (cmd === "save_auto_memory_config") {
+          recordCall("save_auto_memory_config", args);
+          if (!window.__autoMemory) window.__autoMemory = { ...(mockData.get_auto_memory_status ?? {}) };
+          const input = args.input ?? {};
+          const clamp = (value, min, max, fallback) => {
+            const parsed = Number(value);
+            if (!Number.isFinite(parsed)) return fallback;
+            return Math.min(max, Math.max(min, Math.round(parsed)));
+          };
+          window.__autoMemory.enabled = Boolean(input.enabled);
+          if (input.idleMinutes !== undefined) {
+            window.__autoMemory.idleMinutes = clamp(input.idleMinutes, 1, 1440, window.__autoMemory.idleMinutes ?? 30);
+          }
+          if (input.maxTurns !== undefined) {
+            window.__autoMemory.maxTurns = clamp(input.maxTurns, 1, 200, window.__autoMemory.maxTurns ?? 40);
+          }
+          if (input.distillModel !== undefined) {
+            window.__autoMemory.distillModel = String(input.distillModel).trim();
+          }
+          const current = mockData.get_model_config ?? {};
+          const resolved = window.__autoMemory.distillModel || String(current.chatModel ?? "");
+          window.__autoMemory.currentChatModel = String(current.chatModel ?? "");
+          window.__autoMemory.distillReady = Boolean(current.hasApiKey && String(current.baseUrl ?? "").trim() && resolved);
+          return { ...window.__autoMemory };
+        }
+        if (cmd === "run_auto_memory_now") {
+          recordCall("run_auto_memory_now", args);
+          if (!window.__autoMemory) window.__autoMemory = { ...(mockData.get_auto_memory_status ?? {}) };
+          if (!window.__autoMemory.enabled) throw new Error("自动记忆是关的，先在页面上打开");
+          window.__autoMemory.lastRunAt = new Date().toISOString();
+          window.__autoMemory.lastResult = "已整理 1 个会话，写入 1 条知识库摘要。";
+          window.__autoMemory.pendingSessions = 1;
+          window.__autoMemory.archiveCount = (window.__autoMemory.archiveCount ?? 0) + 1;
+          return {
+            ran: 1,
+            failed: 0,
+            message: "本次整理完成。",
+            results: [{ taskId: "task-digest-1", ok: true, title: "周报整理", message: "已写入知识库《周报约定》" }],
+          };
+        }
+        if (cmd === "list_documents") {
+          ensureDocs();
+          return window.__docs.map((item) => ({ ...item, keywords: [...(item.keywords ?? [])] }));
+        }
+        if (cmd === "get_document") {
+          ensureDocs();
+          const detail = window.__docDetails[args.id];
+          if (!detail) throw new Error("没有这份文档（可能已经删了）");
+          return { ...detail, chunks: detail.chunks.map((chunk) => ({ ...chunk })), keywords: [...(detail.keywords ?? [])] };
+        }
+        if (cmd === "add_document") {
+          ensureDocs();
+          recordCall("add_document", args);
+          const input = args.input ?? {};
+          const title = String(input.title ?? "").trim();
+          const content = String(input.content ?? "");
+          if (!title) throw new Error("标题不能为空");
+          if (!content.trim()) throw new Error("正文不能为空");
+          const duplicate = window.__docs.find((item) => item.title === title && window.__docDetails[item.id]?.content === content);
+          if (duplicate) {
+            window.__lastDocumentSave = { duplicate: true, indexNote: null };
+            return { item: { ...duplicate, keywords: [...(duplicate.keywords ?? [])] }, duplicate: true, indexNote: null };
+          }
+          const chunks = chunkText(content);
+          const bytes = new TextEncoder().encode(content).length;
+          const ts = new Date().toISOString();
+          const id = `doc-added-${window.__docs.length + 1}`;
+          const indexed = mockData.embedding_status?.configured === false ? 0 : chunks.length;
+          const summary = {
+            id,
+            title,
+            bytes,
+            chunkCount: chunks.length,
+            indexed,
+            source: "manual",
+            keywords: [],
+            createdAt: ts,
+            updatedAt: ts,
+          };
+          window.__docs.push(summary);
+          window.__docDetails[id] = {
+            id,
+            title,
+            content,
+            bytes,
+            chunks,
+            source: "manual",
+            sourceId: null,
+            keywords: [],
+            createdAt: ts,
+            updatedAt: ts,
+          };
+          const indexNote = String(mockData.add_document_index_note ?? "已写入向量索引。");
+          window.__lastDocumentSave = { duplicate: false, indexNote };
+          return { item: { ...summary, keywords: [] }, duplicate: false, indexNote };
+        }
+        if (cmd === "update_document") {
+          ensureDocs();
+          recordCall("update_document", args);
+          const patch = args.patch ?? {};
+          const summary = window.__docs.find((item) => item.id === args.id);
+          const detail = window.__docDetails[args.id];
+          if (!summary || !detail) throw new Error("没有这份文档（可能已经删了）");
+          if (typeof patch.title === "string") {
+            const nextTitle = patch.title.trim();
+            if (!nextTitle) throw new Error("标题不能为空");
+            summary.title = nextTitle;
+            detail.title = nextTitle;
+          }
+          if (typeof patch.content === "string") {
+            if (!patch.content.trim()) throw new Error("正文不能为空");
+            const chunks = chunkText(patch.content);
+            const bytes = new TextEncoder().encode(patch.content).length;
+            detail.content = patch.content;
+            detail.chunks = chunks;
+            detail.bytes = bytes;
+            summary.bytes = bytes;
+            summary.chunkCount = chunks.length;
+            summary.indexed = mockData.embedding_status?.configured === false ? 0 : chunks.length;
+          }
+          const ts = new Date().toISOString();
+          summary.updatedAt = ts;
+          detail.updatedAt = ts;
+          const indexNote = String(mockData.update_document_index_note ?? "向量索引已更新。");
+          window.__lastDocumentSave = { duplicate: false, indexNote };
+          return { item: { ...summary, keywords: [...(summary.keywords ?? [])] }, duplicate: false, indexNote };
+        }
+        if (cmd === "delete_document") {
+          ensureDocs();
+          recordCall("delete_document", args);
+          const before = window.__docs.length;
+          window.__docs = window.__docs.filter((item) => item.id !== args.id);
+          delete window.__docDetails[args.id];
+          return window.__docs.length !== before;
+        }
+        if (cmd === "search_knowledge") {
+          recordCall("search_knowledge", args);
+          const query = String(args.query ?? "");
+          const byQuery = mockData.knowledge_search_by_query ?? {};
+          const fixture = Object.prototype.hasOwnProperty.call(byQuery, query)
+            ? byQuery[query]
+            : mockData.knowledge_search;
+          if (fixture) {
+            return {
+              hits: (fixture.hits ?? []).map((hit) => ({ ...hit })),
+              mode: fixture.mode ?? "hybrid",
+              note: fixture.note ?? null,
+            };
+          }
+          return { hits: [], mode: "hybrid", note: null };
+        }
+        if (cmd === "embedding_status") {
+          if (!window.__embedding) window.__embedding = { ...(mockData.embedding_status ?? {}) };
+          return { ...window.__embedding };
+        }
+        if (cmd === "rebuild_embeddings") {
+          recordCall("rebuild_embeddings", args);
+          if (!window.__embedding) window.__embedding = { ...(mockData.embedding_status ?? {}) };
+          if (!window.__embedding.configured) throw new Error("向量接口未配置");
+          ensureDocs();
+          if (window.__docs.length === 0) throw new Error("没有可索引的内容");
+          let chunks = 0;
+          window.__docs = window.__docs.map((item) => {
+            chunks += item.chunkCount ?? 0;
+            return { ...item, indexed: item.chunkCount ?? 0 };
+          });
+          window.__embedding = {
+            ...window.__embedding,
+            docs: window.__docs.length,
+            docsIndexed: window.__docs.length,
+            docsMissing: 0,
+            chunks,
+            indexed: chunks,
+            indexStale: false,
+            updatedAt: new Date().toISOString(),
+          };
+          return {
+            docsEmbedded: window.__docs.length,
+            chunksEmbedded: chunks,
+            model: window.__embedding.model || "text-embedding-3-small",
+            dim: window.__embedding.dim || 1536,
+            elapsedMs: 42,
+          };
+        }
+        if (cmd === "clear_embedding_index") {
+          recordCall("clear_embedding_index", args);
+          if (!window.__embedding) window.__embedding = { ...(mockData.embedding_status ?? {}) };
+          ensureDocs();
+          const removed = Number(window.__embedding.indexed ?? 0);
+          window.__docs = window.__docs.map((item) => ({ ...item, indexed: 0 }));
+          const chunks = window.__docs.reduce((sum, item) => sum + (item.chunkCount ?? 0), 0);
+          window.__embedding = {
+            ...window.__embedding,
+            docs: window.__docs.length,
+            docsIndexed: 0,
+            docsMissing: window.__docs.length,
+            chunks,
+            indexed: 0,
+            indexStale: false,
+          };
+          return removed;
+        }
         if (cmd === "get_partner_profile") {
           if (window.__partnerProfile === undefined) window.__partnerProfile = String(mockData.partner_profile ?? "");
           return window.__partnerProfile;
@@ -665,7 +999,7 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
         id: 2,
         role: "assistant",
         content: "",
-        toolCalls: [{ id: "call_2", name: "remember_memory", arguments: { content: "周报每周五下午提交。", kind: "fact", scope: "work" } }],
+        toolCalls: [{ id: "call_2", name: "remember_memory", arguments: { content: "周报每周五下午提交。", name: "周报时间" } }],
         toolCallId: null,
         name: null,
         createdAt: now,
@@ -675,7 +1009,7 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
       {
         callId: "call_2",
         name: "remember_memory",
-        arguments: { content: "周报每周五下午提交。", kind: "fact", scope: "work", importance: 0.7 },
+        arguments: { content: "周报每周五下午提交。", name: "周报时间" },
         createdAt: now,
       },
     ],
@@ -711,9 +1045,16 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
     configured: false,
     hasApiKey: false,
     embeddingModel: "",
+    model: "",
+    dim: 0,
+    docs: 0,
+    docsIndexed: 0,
+    docsMissing: 0,
+    chunks: 0,
+    indexed: 0,
     indexStale: false,
-    staleMemoryEmbeddings: 0,
-    staleChunkEmbeddings: 0,
+    autoIndexing: false,
+    lastAutoIndexError: null,
   };
   const { browser, page, errors } = await open(mocks);
   await page.waitForTimeout(250);
@@ -1079,6 +1420,11 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
     mimeType: "text/markdown",
     buffer: Buffer.from("# 本地资料\n\n这是从本地文件读取的知识库测试内容。"),
   });
+  await page.waitForFunction(() => {
+    const input = document.querySelector(".settings-modal .field input");
+    const textarea = document.querySelector(".settings-modal .field textarea");
+    return Boolean(input && input.value && textarea && textarea.value.includes("本地文件读取"));
+  });
   const loadedTitle = await page.locator(".settings-modal .field input").first().inputValue();
   const loadedBody = await page.locator(".settings-modal .field textarea").inputValue();
   await page.screenshot({ path: path.join(outDir, "ui-16-knowledge-file-import.png") });
@@ -1086,6 +1432,12 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
   await page.waitForTimeout(250);
   const afterTitle = await page.locator(".settings-modal .field input").first().inputValue();
   const afterBody = await page.locator(".settings-modal .field textarea").inputValue();
+  const addCall = await page.evaluate(() => {
+    const calls = (window.__uiCalls ?? []).filter((call) => call.cmd === "add_document");
+    return calls[calls.length - 1] ?? null;
+  });
+  const imported = addCall?.args?.input ?? {};
+  const noticeText = (await page.locator(".knowledge-page > .notice").allInnerTexts()).join(" ").replace(/\s+/g, " ");
   console.log(
     "knowledge-file-import: title",
     JSON.stringify(loadedTitle),
@@ -1093,6 +1445,14 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
     loadedBody.includes("本地文件读取"),
     "cleared",
     afterTitle === "" && afterBody === "",
+    "addTitle",
+    JSON.stringify(imported.title),
+    "addBodyHasText",
+    String(imported.content ?? "").includes("本地文件读取"),
+    "sourcePathNull",
+    imported.sourcePath === null,
+    "noticeShown",
+    noticeText.includes("已保存文档「本地资料」。") && noticeText.includes("已写入向量索引。"),
     "errors:",
     errors,
   );
@@ -1198,28 +1558,51 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
   await browser.close();
 }
 
-// 15) A changed embedding model marks the old index as stale.
+// 15) A changed embedding model marks the old index as stale on the knowledge page;
+//     the provider page no longer carries the old memory/chunk index card.
 {
   const mocks = makeMocks();
   mocks.embedding_status = {
     ...mocks.embedding_status,
     indexStale: true,
-    memoryEmbedded: 0,
-    chunkEmbedded: 0,
-    staleMemoryEmbeddings: 1,
-    staleChunkEmbeddings: 1,
+    docs: 2,
+    docsIndexed: 0,
+    docsMissing: 2,
+    chunks: 4,
+    indexed: 0,
   };
   const { browser, page, errors } = await open(mocks);
   await page.waitForTimeout(250);
   await page.locator(".sidebar-settings-button").click();
-  await page.waitForTimeout(250);
+  await page.waitForTimeout(200);
+  await page.locator(".settings-tab").filter({ hasText: "知识库" }).click();
+  await page.waitForTimeout(300);
   const panelText = (await page.locator(".settings-content").innerText()).replace(/\s+/g, " ");
   const rebuildButton = page.getByRole("button", { name: "重建向量索引" });
+  const rebuildEnabled = await rebuildButton.isEnabled();
+  await page.screenshot({ path: path.join(outDir, "ui-15-embedding-stale-knowledge.png") });
+  await rebuildButton.click();
+  await page.waitForTimeout(300);
+  const rebuiltText = (await page.locator(".settings-content").innerText()).replace(/\s+/g, " ");
+  const rebuildCalled = await page.evaluate(() => (window.__uiCalls ?? []).some((call) => call.cmd === "rebuild_embeddings"));
+  await page.locator(".settings-tab").filter({ hasText: "服务商" }).click();
+  await page.waitForTimeout(250);
+  const providerText = (await page.locator(".settings-content").innerText()).replace(/\s+/g, " ");
   console.log(
     "embedding-stale:",
-    panelText.includes("旧 embedding 模型向量"),
+    "staleHint:",
+    panelText.includes("索引由旧模型生成"),
+    "missingShown:",
+    panelText.includes("2 篇") && panelText.includes("缺失文档"),
     "rebuildEnabled:",
-    await rebuildButton.isEnabled(),
+    rebuildEnabled,
+    "rebuilt:",
+    rebuildCalled &&
+      rebuiltText.includes("向量索引已重建：1 篇文档、2 个知识块") &&
+      rebuiltText.includes("用时 42 ms") &&
+      !rebuiltText.includes("索引由旧模型生成"),
+    "providerOldCardRemoved:",
+    !providerText.includes("重建向量索引") && !providerText.includes("内存向量"),
     "errors:",
     errors,
   );
@@ -1400,6 +1783,7 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
   await page.waitForTimeout(300);
   let maxTabScroll = 0;
   let worstTab = "";
+  const tabContentOverflow = {};
   let modalWidth = 0;
   let modalWithinViewport = true;
   let modalBottomWithinViewport = true;
@@ -1409,14 +1793,17 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
     const metrics = await page.evaluate(() => {
       const modal = document.querySelector(".settings-modal");
       const rect = modal?.getBoundingClientRect();
+      const content = document.querySelector(".settings-content");
       return {
         viewport: window.innerWidth,
         docScroll: document.documentElement.scrollWidth,
+        contentOverflow: content ? content.scrollWidth - content.clientWidth : 0,
         modalWidth: rect ? Math.round(rect.width) : 0,
         modalWithinViewport: rect ? rect.right <= window.innerWidth + 1 : false,
         modalBottomWithinViewport: rect ? rect.bottom <= window.innerHeight + 1 : false,
       };
     });
+    tabContentOverflow[tab] = metrics.contentOverflow;
     if (metrics.docScroll > maxTabScroll) {
       maxTabScroll = metrics.docScroll;
       worstTab = tab;
@@ -1434,7 +1821,12 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
     modalBottomWithinViewport,
   };
   await page.screenshot({ path: path.join(outDir, "ui-23-reflow-640-settings.png") });
-  console.log("reflow-640:", JSON.stringify(chatMetrics), JSON.stringify(settingsMetrics), "errors:", errors);
+  for (const tab of ["记忆", "知识库"]) {
+    await page.locator(".settings-tab").filter({ hasText: tab }).click();
+    await page.waitForTimeout(160);
+    await page.screenshot({ path: path.join(outDir, tab === "记忆" ? "ui-23-reflow-640-memory.png" : "ui-23-reflow-640-knowledge.png") });
+  }
+  console.log("reflow-640:", JSON.stringify(chatMetrics), JSON.stringify({ ...settingsMetrics, contentOverflow: tabContentOverflow }), "errors:", errors);
   await browser.close();
 }
 
@@ -1897,6 +2289,314 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
     "errors:", errors,
   );
   await page.screenshot({ path: path.join(outDir, "ui-34-reminders.png") });
+  await browser.close();
+}
+
+// 30) Auto memory: status summary, config save, run-now digest, and disable.
+{
+  const { browser, page, errors } = await open(makeMocks());
+  await page.waitForTimeout(250);
+  await page.locator(".sidebar-settings-button").click();
+  await page.locator(".settings-tab").filter({ hasText: "记忆" }).click();
+  await page.waitForTimeout(300);
+  const panel = page.locator(".auto-memory-panel");
+  await panel.waitFor();
+  const initialText = (await panel.innerText()).replace(/\s+/g, " ");
+  const select = panel.locator("select");
+  const initialModelOption = await select.locator("option").first().innerText();
+  const form = panel.locator(".auto-memory-form");
+  const numberInputs = form.locator('input[type="number"]');
+  await numberInputs.nth(0).fill("45");
+  await numberInputs.nth(1).fill("25");
+  await select.selectOption("deepseek-reasoner");
+  await panel.getByRole("button", { name: "保存自动记忆设置" }).click();
+  await page.waitForTimeout(250);
+  const saveCall = await page.evaluate(() => (window.__uiCalls ?? []).filter((call) => call.cmd === "save_auto_memory_config").at(-1) ?? null);
+  const afterSaveText = (await panel.innerText()).replace(/\s+/g, " ");
+  const savedInput = saveCall?.args?.input ?? {};
+  const runButton = panel.getByRole("button", { name: "立即整理一次" });
+  const runEnabledBefore = await runButton.isEnabled();
+  await runButton.click();
+  await page.waitForTimeout(300);
+  const runCall = await page.evaluate(() => (window.__uiCalls ?? []).filter((call) => call.cmd === "run_auto_memory_now").at(-1) ?? null);
+  const afterRunText = (await panel.innerText()).replace(/\s+/g, " ");
+  const statusAfterRun = await page.evaluate(() => ({ ...(window.__autoMemory ?? {}) }));
+  await page.screenshot({ path: path.join(outDir, "ui-35-auto-memory.png") });
+  await form.locator('input[type="checkbox"]').uncheck();
+  await panel.getByRole("button", { name: "保存自动记忆设置" }).click();
+  await page.waitForTimeout(250);
+  const afterDisableText = (await panel.innerText()).replace(/\s+/g, " ");
+  const runDisabledAfterOff = await panel.getByRole("button", { name: "立即整理一次" }).isDisabled();
+  const saveCalls = await page.evaluate(() => (window.__uiCalls ?? []).filter((call) => call.cmd === "save_auto_memory_config"));
+  console.log(
+    "auto-memory:",
+    "initial:",
+    initialText.includes("静默等待的会话") && initialText.includes("原文归档") && initialText.includes("蒸馏模型就绪"),
+    "followOption:",
+    JSON.stringify(initialModelOption),
+    "saved:",
+    JSON.stringify(savedInput),
+    "saveNotice:",
+    afterSaveText.includes("自动记忆设置已保存"),
+    "runEnabled:",
+    runEnabledBefore,
+    "runCalled:",
+    Boolean(runCall),
+    "runSummary:",
+    afterRunText.includes("本次整理 1 个会话，失败 0 个"),
+    "runResultItem:",
+    afterRunText.includes("已写入知识库《周报约定》"),
+    "statusRefreshed:",
+    statusAfterRun.pendingSessions === 1 && statusAfterRun.archiveCount === 4,
+    "disabledTag:",
+    afterDisableText.includes("已关闭") && runDisabledAfterOff,
+    "secondSaveEnabled:",
+    saveCalls.at(-1)?.args?.input?.enabled === false,
+    "errors:",
+    errors,
+  );
+  await browser.close();
+}
+
+// 31) Global memory: create, disable, edit name+content, export, and delete.
+{
+  const { browser, page, errors } = await open(makeMocks());
+  await page.waitForTimeout(250);
+  await page.locator(".sidebar-settings-button").click();
+  await page.locator(".settings-tab").filter({ hasText: "记忆" }).click();
+  await page.waitForTimeout(300);
+  const panel = page.locator(".global-memory-panel");
+  await panel.waitFor();
+  const initialText = (await panel.innerText()).replace(/\s+/g, " ");
+  const initialCards = await panel.locator(".memory-card").count();
+  const form = panel.locator(".global-memory-form");
+  await form.locator("input").fill("语言偏好");
+  await form.locator("textarea").fill("默认用简体中文回答。");
+  await panel.getByRole("button", { name: "新增全局记忆" }).click();
+  await page.waitForTimeout(250);
+  const created = await page.evaluate(() => (window.__uiCalls ?? []).filter((call) => call.cmd === "create_memory").at(-1) ?? null);
+  const afterAddText = (await panel.innerText()).replace(/\s+/g, " ");
+  const formCleared = (await form.locator("input").inputValue()) === "" && (await form.locator("textarea").inputValue()) === "";
+  let card = panel.locator(".memory-card").filter({ hasText: "语言偏好" });
+  const newVisible = (await card.count()) === 1;
+  await card.getByRole("switch").click();
+  await page.waitForTimeout(250);
+  const toggled = await page.evaluate(() => (window.__uiCalls ?? []).filter((call) => call.cmd === "update_memory").at(-1) ?? null);
+  card = panel.locator(".memory-card").filter({ hasText: "语言偏好" });
+  const disabledText = (await card.innerText()).replace(/\s+/g, " ");
+  await card.getByRole("button", { name: "编辑" }).click();
+  await page.waitForTimeout(120);
+  const editor = card.locator(".edit-block");
+  await editor.locator("input").fill("语言偏好-改");
+  await editor.locator("textarea").fill("回答默认使用简体中文。");
+  await editor.getByRole("button", { name: "保存" }).click();
+  await page.waitForTimeout(300);
+  const edited = await page.evaluate(() => (window.__uiCalls ?? []).filter((call) => call.cmd === "update_memory").at(-1) ?? null);
+  card = panel.locator(".memory-card").filter({ hasText: "语言偏好-改" });
+  const editedText = (await card.innerText()).replace(/\s+/g, " ");
+  await panel.getByRole("button", { name: /导出记忆/ }).click();
+  await page.waitForTimeout(200);
+  const exportCalled = await page.evaluate(() => (window.__uiCalls ?? []).some((call) => call.cmd === "export_memories"));
+  const exportNoticeText = (await panel.innerText()).replace(/\s+/g, " ");
+  let confirmMessage = "";
+  page.once("dialog", async (dialog) => {
+    confirmMessage = dialog.message();
+    await dialog.accept();
+  });
+  const deleteCard = panel.locator(".memory-card").filter({ hasText: "周报时间" });
+  await deleteCard.getByRole("button", { name: "删除" }).click();
+  await page.waitForTimeout(300);
+  const deleted = await page.evaluate(() => (window.__uiCalls ?? []).filter((call) => call.cmd === "delete_memory").at(-1) ?? null);
+  const afterDeleteText = (await panel.innerText()).replace(/\s+/g, " ");
+  await page.screenshot({ path: path.join(outDir, "ui-36-global-memory.png") });
+  console.log(
+    "global-memory:",
+    "initialCards:",
+    initialCards,
+    "sources:",
+    initialText.includes("回答偏好") && initialText.includes("手动") && initialText.includes("助手写入"),
+    "createInput:",
+    JSON.stringify(created?.args?.input ?? null),
+    "createdVisible:",
+    newVisible && afterAddText.includes("全局记忆已添加"),
+    "formCleared:",
+    formCleared,
+    "togglePatch:",
+    JSON.stringify(toggled?.args?.patch ?? null),
+    "disabledUi:",
+    disabledText.includes("已停用"),
+    "editPatch:",
+    JSON.stringify(edited?.args?.patch ?? null),
+    "editedUi:",
+    editedText.includes("回答默认使用简体中文"),
+    "exportCalled:",
+    exportCalled && exportNoticeText.includes("memories-test.md"),
+    "deleteId:",
+    JSON.stringify(deleted?.args?.id ?? null),
+    "deletedUi:",
+    !afterDeleteText.includes("周报时间") && confirmMessage.includes("删除这条记忆"),
+    "errors:",
+    errors,
+  );
+  await browser.close();
+}
+
+// 32) Knowledge: hybrid search, empty-note, document edit/chunks, duplicate add, and index clearing.
+{
+  const detail = {
+    id: "doc-1",
+    title: "周报模板",
+    content: "第一段正文。\n\n第二段正文，写清楚本周完成与下周计划。",
+    bytes: 77,
+    chunks: [
+      { seq: 0, text: "第一段正文。", chars: 6 },
+      { seq: 1, text: "第二段正文，写清楚本周完成与下周计划。", chars: 19 },
+    ],
+    source: "auto",
+    sourceId: "task-digest-9",
+    keywords: ["周报", "计划"],
+    createdAt: now,
+    updatedAt: now,
+  };
+  const summary = {
+    id: "doc-1",
+    title: "周报模板",
+    bytes: 77,
+    chunkCount: 2,
+    indexed: 2,
+    source: "auto",
+    keywords: ["周报", "计划"],
+    createdAt: now,
+    updatedAt: now,
+  };
+  const mocks = makeMocks({
+    list_documents: [summary],
+    documents_detail: { "doc-1": detail },
+    knowledge_search_by_query: {
+      "周报": {
+        hits: [
+          { chunkId: "doc-1:1", documentId: "doc-1", title: "周报模板", content: "第二段正文，写清楚本周完成与下周计划。", score: 0.914, seq: 1 },
+        ],
+        mode: "hybrid",
+        note: null,
+      },
+      "不存在": {
+        hits: [],
+        mode: "keyword",
+        note: "向量索引为空，本次使用关键词匹配。",
+      },
+    },
+  });
+  mocks.embedding_status = {
+    ...mocks.embedding_status,
+    docs: 1,
+    docsIndexed: 1,
+    docsMissing: 0,
+    chunks: 2,
+    indexed: 2,
+    model: "text-embedding-3-small",
+    dim: 1536,
+  };
+  const { browser, page, errors } = await open(mocks);
+  await page.waitForTimeout(250);
+  await page.locator(".sidebar-settings-button").click();
+  await page.locator(".settings-tab").filter({ hasText: "知识库" }).click();
+  await page.waitForTimeout(300);
+  const pageRoot = page.locator(".knowledge-page");
+  const indexPanel = pageRoot.locator(".index-panel");
+  const indexText = (await indexPanel.innerText()).replace(/\s+/g, " ");
+  const indexOk =
+    indexText.includes("已索引文档") &&
+    indexText.includes("1/1 篇") &&
+    indexText.includes("缺失文档") &&
+    indexText.includes("0 篇") &&
+    indexText.includes("2/2 块") &&
+    indexText.includes("text-embedding-3-small") &&
+    indexText.includes("1536 维");
+  const searchInput = pageRoot.locator(".search-row input");
+  await searchInput.fill("周报");
+  await pageRoot.getByRole("button", { name: "检索" }).click();
+  await page.waitForTimeout(250);
+  const searchCalls = await page.evaluate(() => (window.__uiCalls ?? []).filter((call) => call.cmd === "search_knowledge"));
+  const hybridText = (await pageRoot.innerText()).replace(/\s+/g, " ");
+  const hitText = (await pageRoot.locator(".hit-card").first().innerText()).replace(/\s+/g, " ");
+  await pageRoot.locator(".hit-list").scrollIntoViewIfNeeded();
+  await page.screenshot({ path: path.join(outDir, "ui-37-knowledge-search.png") });
+  await searchInput.fill("不存在");
+  await pageRoot.getByRole("button", { name: "检索" }).click();
+  await page.waitForTimeout(250);
+  const emptyText = (await pageRoot.innerText()).replace(/\s+/g, " ");
+  const emptyCardCount = await pageRoot.locator(".hit-card").count();
+  await pageRoot.locator(".search-row").getByRole("button", { name: "清空", exact: true }).click();
+  await page.waitForTimeout(150);
+  const docCard = pageRoot.locator(".doc-card-item").filter({ hasText: "周报模板" });
+  const docCardText = (await docCard.innerText()).replace(/\s+/g, " ");
+  await docCard.getByRole("button", { name: "查看 / 编辑" }).click();
+  await page.waitForTimeout(250);
+  const editor = docCard.locator(".doc-editor");
+  await editor.waitFor();
+  const editorOpened = (await editor.locator(".chunk-card").count()) === 2;
+  const initialEditorText = (await editor.innerText()).replace(/\s+/g, " ");
+  const initialTitleValue = await editor.locator(".field input").inputValue();
+  await editor.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: path.join(outDir, "ui-39-knowledge-editor.png") });
+  await editor.locator(".field input").fill("周报模板（新版）");
+  await editor.locator(".field textarea").fill("整合后的周报说明，只剩一个分块。");
+  await editor.getByRole("button", { name: "保存修改" }).click();
+  await page.waitForTimeout(350);
+  const updateCall = await page.evaluate(() => (window.__uiCalls ?? []).filter((call) => call.cmd === "update_document").at(-1) ?? null);
+  const afterUpdateText = (await pageRoot.innerText()).replace(/\s+/g, " ");
+  const editedCard = pageRoot.locator(".doc-card-item").filter({ hasText: "周报模板（新版）" });
+  const updatedEditorText = (await editedCard.locator(".doc-editor").innerText()).replace(/\s+/g, " ");
+  const updatedChunkCount = await editedCard.locator(".chunk-card").count();
+  const updatedMeta = (await editedCard.locator(".doc-editor-meta").innerText()).replace(/\s+/g, " ");
+  const addForm = pageRoot.locator(".knowledge-add-form");
+  await addForm.locator(".field input").fill("重复资料");
+  await addForm.locator("textarea").fill("重复的正文内容。");
+  await pageRoot.getByRole("button", { name: "导入知识库" }).click();
+  await page.waitForTimeout(300);
+  const firstAdd = await page.evaluate(() => ({ ...(window.__lastDocumentSave ?? {}) }));
+  const firstNotice = (await page.locator(".knowledge-page > .notice").allInnerTexts()).join(" ").replace(/\s+/g, " ");
+  const countAfterFirst = await pageRoot.locator(".doc-card-item").count();
+  await addForm.locator(".field input").fill("重复资料");
+  await addForm.locator("textarea").fill("重复的正文内容。");
+  await pageRoot.getByRole("button", { name: "导入知识库" }).click();
+  await page.waitForTimeout(300);
+  const secondAdd = await page.evaluate(() => ({ ...(window.__lastDocumentSave ?? {}) }));
+  const secondNotice = (await page.locator(".knowledge-page > .notice").allInnerTexts()).join(" ").replace(/\s+/g, " ");
+  const countAfterSecond = await pageRoot.locator(".doc-card-item").count();
+  const addCalls = await page.evaluate(() => (window.__uiCalls ?? []).filter((call) => call.cmd === "add_document"));
+  let clearConfirm = "";
+  page.once("dialog", async (dialog) => {
+    clearConfirm = dialog.message();
+    await dialog.accept();
+  });
+  await indexPanel.getByRole("button", { name: "清空向量索引" }).click();
+  await page.waitForTimeout(300);
+  const clearCall = await page.evaluate(() => (window.__uiCalls ?? []).filter((call) => call.cmd === "clear_embedding_index").at(-1) ?? null);
+  const afterClearText = (await pageRoot.innerText()).replace(/\s+/g, " ");
+  await indexPanel.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: path.join(outDir, "ui-38-knowledge-edit-index.png") });
+  console.log(
+    "knowledge-redesign:",
+    "indexStats:", indexOk,
+    "searchHybrid:", hybridText.includes("混合检索") && hybridText.includes("命中 1 个片段") && hitText.includes("周报模板") && hitText.includes("第 2 块") && hitText.includes("分数 0.914"),
+    "searchCall:", JSON.stringify(searchCalls[0]?.args ?? null),
+    "emptyNote:", emptyText.includes("没有命中") && emptyText.includes("向量索引为空，本次使用关键词匹配。") && emptyText.includes("关键词检索") && emptyCardCount === 0,
+    "docCard:", docCardText.includes("自动整理") && docCardText.includes("已索引 2/2 块") && docCardText.includes("关键词") && docCardText.includes("周报"),
+    "editorOpened:", editorOpened && initialTitleValue === "周报模板" && initialEditorText.includes("分块数：2 · 字符数：27") && initialEditorText.includes("第 1 块") && initialEditorText.includes("6 字符"),
+    "updatePatch:", JSON.stringify(updateCall?.args?.patch ?? null),
+    "updateNotice:", afterUpdateText.includes("文档已更新：周报模板（新版）") && afterUpdateText.includes("向量索引已更新。"),
+    "chunksRefreshed:", updatedChunkCount === 1 && updatedMeta.includes("分块数：1 · 字符数：16") && updatedEditorText.includes("整合后的周报说明"),
+    "addFirst:", firstAdd.duplicate === false && firstNotice.includes("已保存文档「重复资料」。") && firstNotice.includes("已写入向量索引。") && countAfterFirst === 2,
+    "addDuplicate:", secondAdd.duplicate === true && secondNotice.includes("文档已存在，未重复导入：重复资料") && countAfterSecond === 2,
+    "addInputs:", JSON.stringify(addCalls.map((call) => call.args?.input?.sourcePath)),
+    "clearConfirm:", clearConfirm.includes("只删除向量数据"),
+    "clearCalled:", Boolean(clearCall),
+    "clearNotice:", afterClearText.includes("已清空向量索引：删除 2 条向量") && afterClearText.includes("已索引 0/1 块"),
+    "errors:",
+    errors,
+  );
   await browser.close();
 }
 

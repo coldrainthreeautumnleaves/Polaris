@@ -1,5 +1,6 @@
 mod agent;
 mod audit;
+mod auto_memory;
 mod backup;
 mod capabilities;
 mod db;
@@ -29,6 +30,7 @@ pub struct AppState {
     pub terminal_cancellations: Mutex<HashMap<String, Arc<AtomicBool>>>,
     pub background_terminals: Mutex<HashMap<String, Arc<terminal::BackgroundTerminalHandle>>>,
     pub interactive_terminal: Mutex<Option<terminal::InteractiveTerminalSession>>,
+    pub auto_memory: Arc<auto_memory::AutoMemoryRuntime>,
 }
 
 #[derive(Debug, Serialize)]
@@ -90,6 +92,7 @@ pub fn run() {
                 terminal_cancellations: Mutex::new(HashMap::new()),
                 background_terminals: Mutex::new(HashMap::new()),
                 interactive_terminal: Mutex::new(None),
+                auto_memory: Arc::new(auto_memory::AutoMemoryRuntime::default()),
             });
             Ok(())
         })
@@ -119,6 +122,9 @@ pub fn run() {
             memory::update_memory,
             memory::delete_memory,
             memory::export_memories,
+            auto_memory::get_auto_memory_status,
+            auto_memory::save_auto_memory_config,
+            auto_memory::run_auto_memory_now,
             partner::get_partner_profile,
             partner::save_partner_profile,
             reminders::list_reminders,
@@ -127,11 +133,14 @@ pub fn run() {
             reminders::ack_reminder,
             embeddings::search_memories,
             knowledge::list_documents,
+            knowledge::get_document,
             knowledge::add_document,
+            knowledge::update_document,
             knowledge::delete_document,
             embeddings::search_knowledge,
             embeddings::embedding_status,
             embeddings::rebuild_embeddings,
+            embeddings::clear_embedding_index,
             settings::get_model_config,
             settings::save_model_config,
             settings::set_chat_preferences,

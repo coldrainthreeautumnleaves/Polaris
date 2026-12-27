@@ -2868,6 +2868,265 @@ body {
 /* Responsive                                                          */
 /* ------------------------------------------------------------------ */
 
+/* ------------------------------------------------------------------ */
+/* Memory / knowledge redesign                                         */
+/* ------------------------------------------------------------------ */
+
+.app-shell .memory-card-name {
+  min-width: 0;
+  color: var(--ui-ink);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.app-shell .memory-card .data-card-head,
+.app-shell .memory-card .card-footer {
+  flex-wrap: wrap;
+}
+
+.app-shell .memory-card-disabled .memory-content {
+  opacity: 0.62;
+}
+
+.app-shell .global-memory-panel .form-grid {
+  margin-bottom: 4px;
+}
+
+.app-shell .global-memory-list {
+  margin-top: 12px;
+}
+
+.app-shell .auto-memory-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.app-shell .auto-memory-toggle {
+  align-self: flex-start;
+  margin: 0;
+  padding-bottom: 0;
+}
+
+.app-shell .auto-memory-form .field small {
+  line-height: 1.55;
+}
+
+.app-shell .auto-memory-status {
+  margin-top: 0;
+}
+
+.app-shell .auto-memory-note {
+  margin: 8px 0 0;
+  line-height: 1.6;
+}
+
+.app-shell .auto-memory-last {
+  margin: 4px 0 0;
+  overflow-wrap: anywhere;
+}
+
+.app-shell .auto-memory-actions {
+  align-items: flex-start;
+}
+
+.app-shell .auto-memory-actions .card-actions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.app-shell .auto-memory-report {
+  margin-top: 10px;
+}
+
+.app-shell .auto-memory-results {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.app-shell .auto-memory-results li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.app-shell .auto-memory-results li > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.app-shell .index-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.app-shell .index-updated {
+  margin: 8px 0 0;
+}
+
+.app-shell .search-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.app-shell .search-note {
+  margin-bottom: 10px;
+}
+
+.app-shell .hit-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+  margin-bottom: 5px;
+}
+
+.app-shell .hit-head .hit-source {
+  min-width: 0;
+  margin-bottom: 0;
+  overflow-wrap: anywhere;
+}
+
+.app-shell .doc-card-item {
+  display: block;
+}
+
+.app-shell .doc-card-item .doc-card {
+  align-items: flex-start;
+  min-width: 0;
+}
+
+.app-shell .doc-actions {
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 5px;
+}
+
+.app-shell .doc-main .tag-row {
+  flex-wrap: wrap;
+}
+
+.app-shell .doc-keywords {
+  align-items: center;
+}
+
+.app-shell .doc-keywords .tag {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.app-shell .doc-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--ui-border-soft);
+}
+
+.app-shell .doc-editor .form-grid {
+  gap: 10px;
+}
+
+.app-shell .doc-editor-meta {
+  line-height: 1.55;
+}
+
+.app-shell .chunk-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.app-shell .chunk-preview-title {
+  font-weight: 600;
+}
+
+.app-shell .chunk-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 260px;
+  overflow: auto;
+  padding-right: 2px;
+}
+
+.app-shell .chunk-card {
+  padding: 9px 11px;
+  background: var(--ui-surface);
+  border: 1px solid var(--ui-border-soft);
+  border-radius: 9px;
+}
+
+.app-shell .chunk-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+
+.app-shell .chunk-head strong {
+  color: var(--ui-ink-soft);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.app-shell .chunk-card p {
+  margin: 0;
+  color: var(--ui-ink-soft);
+  font-size: 12px;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.app-shell .doc-editor-actions {
+  justify-content: flex-end;
+}
+
+@media (max-width: 760px) {
+  .app-shell .doc-card-item .doc-card {
+    flex-wrap: wrap;
+  }
+
+  .app-shell .doc-actions {
+    width: 100%;
+    justify-content: flex-start;
+    padding-left: 46px;
+  }
+
+  .app-shell .auto-memory-actions .card-actions {
+    justify-content: flex-start;
+  }
+
+  .app-shell .embedding-counts {
+    gap: 12px 18px;
+  }
+}
+
 @media (max-width: 1040px) {
   .app-shell .window-chrome {
     background: linear-gradient(90deg, var(--ui-sidebar) 0 196px, var(--ui-canvas) 196px 100%);

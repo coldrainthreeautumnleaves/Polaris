@@ -1,7 +1,7 @@
 use rusqlite::{Connection, OptionalExtension, params};
 use std::path::Path;
 
-pub const SCHEMA_VERSION: i64 = 7;
+pub const SCHEMA_VERSION: i64 = 8;
 
 /// Open the local SQLite database and apply the schema.
 ///
@@ -273,6 +273,22 @@ pub fn init_schema(conn: &Connection) -> rusqlite::Result<()> {
             vector BLOB NOT NULL,
             created_at TEXT NOT NULL
         );
+
+        CREATE TABLE IF NOT EXISTS memory_archive (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            task_id TEXT NOT NULL,
+            turns INTEGER NOT NULL DEFAULT 0,
+            transcript TEXT NOT NULL,
+            archived_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_memory_archive_task ON memory_archive(task_id, id);
+        CREATE INDEX IF NOT EXISTS idx_memory_archive_at ON memory_archive(archived_at DESC);
+
+        CREATE TABLE IF NOT EXISTS auto_memory_cursors (
+            task_id TEXT PRIMARY KEY,
+            processed_turns INTEGER NOT NULL DEFAULT 0,
+            updated_at TEXT NOT NULL
+        );
         "#,
     )?;
     ensure_column(
@@ -287,12 +303,102 @@ pub fn init_schema(conn: &Connection) -> rusqlite::Result<()> {
         "attachments_json",
         "attachments_json TEXT NOT NULL DEFAULT '[]'",
     )?;
+    ensure_column(conn, "memories", "name", "name TEXT NOT NULL DEFAULT ''")?;
+    ensure_column(
+        conn,
+        "memories",
+        "enabled",
+        "enabled INTEGER NOT NULL DEFAULT 1",
+    )?;
+    ensure_column(
+        conn,
+        "memories",
+        "source",
+        "source TEXT NOT NULL DEFAULT 'manual'",
+    )?;
+    ensure_column(
+        conn,
+        "memories",
+        "sort_order",
+        "sort_order INTEGER NOT NULL DEFAULT 0",
+    )?;
+    ensure_column(
+        conn,
+        "documents",
+        "content",
+        "content TEXT NOT NULL DEFAULT ''",
+    )?;
+    ensure_column(
+        conn,
+        "documents",
+        "source",
+        "source TEXT NOT NULL DEFAULT 'manual'",
+    )?;
+    ensure_column(conn, "documents", "source_id", "source_id TEXT")?;
+    ensure_column(
+        conn,
+        "documents",
+        "keywords_json",
+        "keywords_json TEXT NOT NULL DEFAULT '[]'",
+    )?;
     ensure_fts_trigram(conn)?;
+    backfill_memory_items(conn)?;
+    backfill_document_content(conn)?;
     conn.execute(
         "INSERT INTO schema_meta(key, value) VALUES ('schema_version', ?1)
          ON CONFLICT(key) DO UPDATE SET value = excluded.value",
         params![SCHEMA_VERSION.to_string()],
     )?;
+    Ok(())
+}
+
+fn backfill_memory_items(conn: &Connection) -> rusqlite::Result<()> {
+    conn.execute_batch(
+        r#"
+        UPDATE memories
+        SET name = CASE
+            WHEN length(trim(content)) > 24 THEN substr(trim(content), 1, 24) || '…'
+            ELSE trim(content)
+        END
+        WHERE trim(name) = '';
+        UPDATE memories SET sort_order = rowid WHERE sort_order = 0;
+        "#,
+    )
+}
+
+fn backfill_document_content(conn: &Connection) -> rusqlite::Result<()> {
+    use sha2::{Digest, Sha256};
+    let mut stmt = conn.prepare(
+        "SELECT id, content FROM documents
+         WHERE (trim(content) = '' OR content_hash IS NULL OR content_hash = '')
+           AND EXISTS (SELECT 1 FROM doc_chunks c WHERE c.document_id = documents.id)",
+    )?;
+    let rows = stmt
+        .query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    drop(stmt);
+    for (id, existing_content) in rows {
+        let content = if existing_content.trim().is_empty() {
+            let mut chunks_stmt =
+                conn.prepare("SELECT content FROM doc_chunks WHERE document_id = ?1 ORDER BY ord")?;
+            let chunks = chunks_stmt
+                .query_map(params![id], |row| row.get::<_, String>(0))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            chunks.join("\n\n")
+        } else {
+            existing_content
+        };
+        let hash: String = Sha256::digest(content.as_bytes())
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        conn.execute(
+            "UPDATE documents SET content = ?1, content_hash = ?2, keywords_json = COALESCE(keywords_json, '[]') WHERE id = ?3",
+            params![content, hash, id],
+        )?;
+    }
     Ok(())
 }
 
@@ -598,5 +704,64 @@ mod tests {
         assert!(chunk_sql.contains("trigram"));
         assert_eq!(count_memories(&conn), 1);
         assert_eq!(count_chunks(&conn), 1);
+    }
+
+    #[test]
+    fn schema_v8_backfills_memory_names_and_document_text() {
+        let conn = Connection::open_in_memory().unwrap();
+        init_schema(&conn).unwrap();
+        let long = "长期保留的记忆内容".repeat(5);
+        conn.execute(
+            "INSERT INTO memories(id, content, created_at, updated_at) VALUES ('m1', ?1, 'now', 'now')",
+            params![long],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO documents(id, title, created_at, updated_at) VALUES ('d1', '旧文档', 'now', 'now')",
+            [],
+        )
+        .unwrap();
+        conn.execute_batch(
+            "INSERT INTO doc_chunks(id, document_id, ord, content, created_at) VALUES ('c1', 'd1', 0, '第一段。', 'now');
+             INSERT INTO doc_chunks(id, document_id, ord, content, created_at) VALUES ('c2', 'd1', 1, '第二段。', 'now');",
+        )
+        .unwrap();
+        init_schema(&conn).unwrap();
+
+        let (name, enabled, source): (String, i64, String) = conn
+            .query_row(
+                "SELECT name, enabled, source FROM memories WHERE id = 'm1'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(name.chars().count(), 25);
+        assert!(name.ends_with('…'));
+        assert_eq!(enabled, 1, "legacy active memories stay enabled");
+        assert_eq!(source, "manual");
+
+        let (content, hash): (String, String) = conn
+            .query_row(
+                "SELECT content, content_hash FROM documents WHERE id = 'd1'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(content, "第一段。\n\n第二段。");
+        assert_eq!(hash.len(), 64);
+        for table in [
+            "memory_archive",
+            "auto_memory_cursors",
+            "doc_chunk_embeddings",
+        ] {
+            let exists: i64 = conn
+                .query_row(
+                    "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?1",
+                    params![table],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert_eq!(exists, 1, "{table} should exist");
+        }
     }
 }

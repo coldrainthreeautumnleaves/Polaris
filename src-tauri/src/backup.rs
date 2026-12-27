@@ -187,12 +187,7 @@ mod tests {
     fn memory(content: &str) -> MemoryInput {
         MemoryInput {
             content: content.into(),
-            kind: None,
-            scope: None,
-            importance: None,
-            confidence: None,
-            source_type: None,
-            source_id: None,
+            name: None,
         }
     }
 

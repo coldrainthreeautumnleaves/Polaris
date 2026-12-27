@@ -38,15 +38,30 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
   The PTY is resized with the terminal view and the process tree is closed when
   the terminal is stopped or the page unmounts. The session lives in memory for
   the current app run only.
-- **Long-term memory** in local SQLite:
-  add / edit / delete / search; FTS5 `trigram` index for Chinese substring
-  queries; LIKE fallback for queries shorter than 3 characters. The tokenizer
-  benchmark and selection rationale are in `docs/fts-tokenizer-benchmark.md`.
+- **Global memory** in local SQLite (schema v8):
+  each item is `name + text + enabled`; add, edit, enable/disable, delete and
+  export. Enabled items are injected on every turn as long-term background —
+  a new name defaults to the first 24 characters and legacy active rows are
+  migrated into the same shape. The memory page no longer asks for
+  kind/scope/importance/confidence.
 - **Knowledge base** in local SQLite:
-  paste text → chunk → FTS5 `trigram` search → show source document; delete
-  cascades to chunks and index. The import form can also read a local
-  `.txt` / `.md` / `.json` / `.csv` / `.log` file up to 512 KB into the title and
-  body fields, using its filename (without extension) as the default title.
+  paste text or read a local `.txt` / `.md` / `.json` / `.csv` / `.log` file
+  (up to 512 KB) into the form; the filename seeds a blank title. Documents
+  keep the full source text, sentence-boundary chunks (target 500 chars, max
+  600, at least 80 chars of whole-sentence overlap), source
+  (`manual` / `tool` / `auto`), keywords and SHA-256 content hash. Duplicate
+  uploads return the existing document; documents can be viewed, edited
+  (re-chunked) and deleted. Deleting removes chunks and vectors.
+- **Automatic memory** (dsh-concierge mechanism, off by default):
+  after the configured quiet period (default 30 minutes; 1–1440 adjustable)
+  the next unprocessed turns (turn cursor per conversation, max 40 per digest,
+  max 24,000 input chars) are archived verbatim in `memory_archive`, then a
+  selected connected chat model decides `worth` and produces
+  `title / summary / keywords`. Worthwhile findings are SHA-256 deduplicated
+  and filed into the knowledge base as `source=auto` documents with their
+  keywords — never into global memory. Failures keep the cursor unchanged so
+  the same turns can be retried; settings and last result are persisted, and
+  “立即整理一次” runs the pending conversations immediately.
 - **Task checkpoints**: tasks and state snapshots stored in SQLite. The model can
   call `save_task_checkpoint` to persist a structured state (goal, plan,
   progress, decisions, files, unresolved questions); the latest checkpoint is
@@ -100,9 +115,11 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
 - **Custom prompt (0.2.6)**: the 记忆 settings page views, edits and saves a
   16,000-character custom prompt, imports markdown files, exports
   CUSTOM_PROMPT.md and copies it to the clipboard. Saved text is injected into the
-  system prompt on the next model request (up to 6,000 chars). The page states
-  what is sent to the model: custom prompt, top 5 matched memories, top 3 knowledge
-  chunks, the latest task checkpoint and current chat history.
+  system prompt on the next model request. The custom prompt and every enabled
+  global memory share the dsh-concierge-style 32,000-character user-context
+  budget (recently updated entries first; omitted entries are named in the
+  prompt instead of silently dropping whole sections). Knowledge chunks are
+  injected separately only when retrieved for the current question.
 - **Reminders (0.2.8)**: Settings → 提醒 creates one-time
   or daily reminders, persists them in settings, and checks every 5 seconds;
   due reminders raise a system Notification and an in-app banner, daily ones
@@ -138,7 +155,7 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
   `zvariant_derive`; no fixed upgrade available); npm prod audit found no
   known vulnerabilities.
 - **Memory export**: “导出记忆” writes a timestamped JSON export
-  (`memories-*.json`, marked `desktop-agent-platform/memories-v1`) under the app
+  (`memories-*.json`, marked `desktop-agent-platform/memories-v2`) under the app
   data `exports/` directory and shows the path.
 - **Tauri command allowlist**: `build.rs` declares `AppManifest::commands` for
   every application command, and the main-window capability lists only the
@@ -155,15 +172,25 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
   database with an older `schema_version` is backed up first as
   `agent-before-migration-*.db` (recorded in `schema_meta.last_migration_backup`);
   if that backup fails, migration is aborted instead of touching the data.
-- **Vector retrieval (v1.0 main feature)**: the embedding API is configured
-  separately from the chat API: its own Base URL, embedding service identifier
-  (`model`) and API key. Both API keys are stored separately in Windows
-  Credential Manager (never returned to the frontend). “重建向量索引” embeds
-   memories and knowledge chunks; memory/knowledge search merges keyword hits
-   with cosine-ranked vector hits. Without embedding config, keyword search
-   remains the fallback. Vector hits are filtered to the current embedding
-   `model` and dimension; if the configured model changes, old vectors are
-   excluded and the index panel shows “索引需要重建” until “重建向量索引” is run.
+- **Hybrid knowledge indexing & retrieval (dsh-concierge mechanism)**: the
+  embedding API stays separate from chat (own Base URL, model and API key; both
+  keys in Windows Credential Manager and never returned to the frontend).
+  Only knowledge chunks are embedded — global memory is always-on context, not
+  a vector search index. Adding a document embeds it in batches of 16 (20 s
+  request timeout) and writes vectors only after re-checking the document
+  text/hash/updated time and embedding config; editing drops old vectors and
+  re-indexes. Missing documents are repaired in the background, and the
+  knowledge page shows indexed/total documents, missing chunks, model/dim,
+  stale-model warnings and rebuild/clear-index actions. Chat retrieval runs
+  before the first model step with a strict 300 ms budget: BM25 keyword search
+  (Chinese single characters + bigrams, English words/prefixes; relative
+  threshold 0.2) and cosine vector search (minimum 0.45) are both attempted;
+  when both return hits they are fused by Reciprocal Rank Fusion (k=60), then
+  deduplicated by chunk text. Embedding failures/timeouts open a 60 s cooldown
+  and silently fall back to keyword hits. At most 5 chunks / 4,000 chars are
+  injected as `<polaris_knowledge>` material explicitly marked as retrieved
+  reference data, not user instructions. The knowledge page's search uses the
+  same hybrid pipeline with a longer UI budget and reports the mode used.
 - **Signed auto-update**: Settings → 数据与审计 → 应用更新. The UI calls the
   Tauri Updater plugin against
   `https://github.com/coldrainthreeautumnleaves/Polaris/releases/latest/download/latest.json`,
@@ -183,9 +210,10 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
   bounded loop when their risk is L0/L1. Approving a
   terminal command runs it through the same ConPTY terminal core, then the tool
   result is fed back to the model.
-  Message/assistant tool-call/tool-result history is persisted in SQLite; recent
-  long-term memories and knowledge hits are injected as clearly-labelled
-  reference data. A 12-step tool limit, a 300-second per-run time budget, an
+  Message/assistant tool-call/tool-result history is persisted in SQLite; all
+  enabled global memories/custom prompt are injected with the 32,000-char
+  budget and up to 5 hybrid-retrieved knowledge chunks are injected as
+  clearly-labelled reference data. A 12-step tool limit, a 300-second per-run time budget, an
   estimated per-run token budget and repeated-identical-tool-call detection
   (3 by default) stop runaway loops.
 - **Model tool-support fallback**: when an OpenAI-compatible endpoint rejects
@@ -219,13 +247,15 @@ The 服务商 tab exposes `reasoning_effort` (off / low / high / max); the
   using a per-run id; both paths return a result tagged “已取消” and append a
   terminal cancellation audit entry.
 - **Memory & knowledge tools for the agent**: `remember_memory` writes a
-  long-term memory only after explicit user approval (web UI shows the content,
-  kind and scope); `remember_knowledge` writes a knowledge-base document
-  (title + text, chunked and indexed) only after approval. Read-only
+  global-memory item (`content` + optional `name`) only after explicit user
+  approval; `remember_knowledge` writes a knowledge-base document (title +
+  text; SHA-256 duplicate detection, sentence chunks, source `tool`) only
+  after approval, and the background indexer adds its vectors. Read-only
   `search_memory` and `search_knowledge` run automatically inside the bounded
   tool loop and feed results back to the model. Explicit suggestions must be
   said in chat (“记住…” / “把这段记到知识库…”), or added from the respective
-  settings page; automatic memory extraction is still a v1.x item. Before
+  settings page; automatic distillation is described under “Automatic memory”
+  above. Before
   saving, the tool layer rejects obvious secret patterns (private-key blocks,
   token prefixes such as `sk-` / `ghp_` / `xoxb-`, and `password:` / `api_key=`
   style assignments) so model-driven writes do not persist credentials.
@@ -239,9 +269,10 @@ The 服务商 tab exposes `reasoning_effort` (off / low / high / max); the
   writes at 500k chars. New capabilities are seeded as `filesystem.read` (L0)
   and `filesystem.write` (L1) and can be disabled in the capability center.
 - **Context citations + compaction baseline**:
-  injected memory references carry `id / kind / scope / source / updated_at /
-  importance / confidence`; the chat shows “本轮参考资料” with the memory ids
-  and source titles. A coarse token estimator and `model.chat.contextTokenBudget`
+  the chat shows “本轮参考资料” with enabled memory names/ids and the
+  retrieved knowledge chunk titles; memory fields are `id / name / content /
+  enabled / source / updated_at` and knowledge hits carry score/seq. A coarse
+  token estimator and `model.chat.contextTokenBudget`
   (default 16000; configurable in the Capability Center) select the newest
   history suffix, keep assistant tool calls with their tool results, truncate
   oversized tool outputs for the prompt, and replace dropped history with a
@@ -317,7 +348,6 @@ The 服务商 tab exposes `reasoning_effort` (off / low / high / max); the
 
 ## Not connected yet
 
-- Automatic memory extraction (later v1.x small version)
 - Auto-update and code signing (the NSIS installer can already be built; see
   “Build installer” below)
 - MCP, Skill packs, image/video generation, small games (v2.0 / v3.0)
@@ -391,8 +421,10 @@ pnpm ui:check
 src/                 React + TypeScript UI
 src-tauri/           Tauri 2 Rust host
   src/db.rs          SQLite schema / migrations
-  src/memory.rs      long-term memory CRUD + search
-  src/knowledge.rs   documents, chunks, search
+src/memory.rs      global memory items (name/text/enabled) CRUD + export
+src/knowledge.rs   documents, sentence-boundary chunks, BM25 keyword ranking, dedupe
+src/auto_memory.rs idle timer, transcript archive, LLM distillation, cursor/status
+src/embeddings.rs  incremental vector index, thresholds, RRF hybrid retrieval, 300 ms budget
   src/terminal.rs    ConPTY terminal core
   src/tasks.rs       tasks + checkpoints
   src/capabilities.rs current runtime capability list

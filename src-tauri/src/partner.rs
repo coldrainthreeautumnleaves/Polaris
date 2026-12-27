@@ -4,7 +4,6 @@ use tauri::State;
 
 pub(crate) const PARTNER_PROFILE_KEY: &str = "partner_profile_md";
 pub(crate) const MAX_PARTNER_CHARS: usize = 16_000;
-pub(crate) const PARTNER_PROMPT_CHARS: usize = 6_000;
 
 pub(crate) fn load_partner_profile(conn: &Connection) -> Result<Option<String>, String> {
     conn.query_row(
