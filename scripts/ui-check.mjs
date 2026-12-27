@@ -2637,6 +2637,15 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
   const allHit = controls.length === 3 && controls.every((item) => item.hitSelf);
   const aboveBackdrop = controls.length === 3 && controls.every((item) => item.chromeZ > item.backdropZ);
   const visibleColor = controls.length === 3 && controls.every((item) => item.opacity === "1" && item.color !== "rgba(0, 0, 0, 0)");
+  const chromeStyle = await page.evaluate(() => {
+    const chrome = document.querySelector(".window-chrome");
+    const backdrop = document.querySelector(".settings-backdrop");
+    return {
+      chromeBackground: getComputedStyle(chrome).backgroundImage,
+      backdropBackground: backdrop ? getComputedStyle(backdrop).backgroundColor : "",
+    };
+  });
+  const dimmed = chromeStyle.chromeBackground.includes("rgb(167, 167, 168)") && chromeStyle.chromeBackground.includes("rgb(164, 164, 165)");
   await page.screenshot({ path: path.join(outDir, "ui-40-window-controls-visible.png") });
   console.log(
     "window-controls-visible:",
@@ -2645,6 +2654,7 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
     "hit", allHit,
     "aboveBackdrop", aboveBackdrop,
     "visibleColor", visibleColor,
+    "dimmedWithBackdrop", dimmed,
     "controls", JSON.stringify(controls),
     "errors:", errors,
   );
