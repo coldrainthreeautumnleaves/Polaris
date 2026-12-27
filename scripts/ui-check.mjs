@@ -949,8 +949,8 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
   );
   await page.keyboard.press("Escape");
   await page.waitForTimeout(150);
-  for (const tab of ["data", "memory", "knowledge", "terminal", "capabilities", "appearance"]) {
-    await page.locator(".settings-tab").filter({ hasText: { data: "数据与审计", memory: "记忆", knowledge: "知识库", terminal: "终端", capabilities: "能力", appearance: "外观" }[tab] }).click();
+  for (const tab of ["data", "memory", "terminal", "capabilities", "appearance"]) {
+    await page.locator(".settings-tab").filter({ hasText: { data: "数据与审计", memory: "记忆", terminal: "终端", capabilities: "能力", appearance: "外观" }[tab] }).click();
     await page.waitForTimeout(250);
     await page.screenshot({ path: path.join(outDir, `ui-03-settings-${tab}.png`) });
     console.log(`tab ${tab}:`, (await page.locator(".settings-content").innerText()).slice(0, 300));
@@ -1413,7 +1413,8 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
   const { browser, page, errors } = await open(makeMocks());
   await page.waitForTimeout(250);
   await page.locator(".sidebar-settings-button").click();
-  await page.locator(".settings-tab").filter({ hasText: "知识库" }).click();
+  await page.locator(".settings-tab").filter({ hasText: "记忆" }).click();
+  await page.locator(".memory-section-tab").filter({ hasText: "知识库" }).click();
   await page.waitForTimeout(150);
   await page.locator(".file-import-input").setInputFiles({
     name: "本地资料.md",
@@ -1575,7 +1576,8 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
   await page.waitForTimeout(250);
   await page.locator(".sidebar-settings-button").click();
   await page.waitForTimeout(200);
-  await page.locator(".settings-tab").filter({ hasText: "知识库" }).click();
+  await page.locator(".settings-tab").filter({ hasText: "记忆" }).click();
+  await page.locator(".memory-section-tab").filter({ hasText: "知识库" }).click();
   await page.waitForTimeout(300);
   const panelText = (await page.locator(".settings-content").innerText()).replace(/\s+/g, " ");
   const rebuildButton = page.getByRole("button", { name: "重建向量索引" });
@@ -1787,7 +1789,7 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
   let modalWidth = 0;
   let modalWithinViewport = true;
   let modalBottomWithinViewport = true;
-  for (const tab of ["服务商", "数据与审计", "记忆", "知识库", "终端", "能力", "外观"]) {
+  for (const tab of ["服务商", "数据与审计", "记忆", "终端", "能力", "外观"]) {
     await page.locator(".settings-tab").filter({ hasText: tab }).click();
     await page.waitForTimeout(160);
     const metrics = await page.evaluate(() => {
@@ -1821,11 +1823,12 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
     modalBottomWithinViewport,
   };
   await page.screenshot({ path: path.join(outDir, "ui-23-reflow-640-settings.png") });
-  for (const tab of ["记忆", "知识库"]) {
-    await page.locator(".settings-tab").filter({ hasText: tab }).click();
-    await page.waitForTimeout(160);
-    await page.screenshot({ path: path.join(outDir, tab === "记忆" ? "ui-23-reflow-640-memory.png" : "ui-23-reflow-640-knowledge.png") });
-  }
+  await page.locator(".settings-tab").filter({ hasText: "记忆" }).click();
+  await page.waitForTimeout(160);
+  await page.screenshot({ path: path.join(outDir, "ui-23-reflow-640-memory.png") });
+  await page.locator(".memory-section-tab").filter({ hasText: "知识库" }).click();
+  await page.waitForTimeout(160);
+  await page.screenshot({ path: path.join(outDir, "ui-23-reflow-640-knowledge.png") });
   console.log("reflow-640:", JSON.stringify(chatMetrics), JSON.stringify({ ...settingsMetrics, contentOverflow: tabContentOverflow }), "errors:", errors);
   await browser.close();
 }
@@ -2298,6 +2301,7 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
   await page.waitForTimeout(250);
   await page.locator(".sidebar-settings-button").click();
   await page.locator(".settings-tab").filter({ hasText: "记忆" }).click();
+  await page.locator(".memory-section-tab").filter({ hasText: "自动记忆" }).click();
   await page.waitForTimeout(300);
   const panel = page.locator(".auto-memory-panel");
   await panel.waitFor();
@@ -2364,6 +2368,7 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
   await page.waitForTimeout(250);
   await page.locator(".sidebar-settings-button").click();
   await page.locator(".settings-tab").filter({ hasText: "记忆" }).click();
+  await page.locator(".memory-section-tab").filter({ hasText: "全局记忆" }).click();
   await page.waitForTimeout(300);
   const panel = page.locator(".global-memory-panel");
   await panel.waitFor();
@@ -2500,7 +2505,8 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
   const { browser, page, errors } = await open(mocks);
   await page.waitForTimeout(250);
   await page.locator(".sidebar-settings-button").click();
-  await page.locator(".settings-tab").filter({ hasText: "知识库" }).click();
+  await page.locator(".settings-tab").filter({ hasText: "记忆" }).click();
+  await page.locator(".memory-section-tab").filter({ hasText: "知识库" }).click();
   await page.waitForTimeout(300);
   const pageRoot = page.locator(".knowledge-page");
   const indexPanel = pageRoot.locator(".index-panel");
@@ -2596,6 +2602,50 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
     "clearNotice:", afterClearText.includes("已清空向量索引：删除 2 条向量") && afterClearText.includes("已索引 0/1 块"),
     "errors:",
     errors,
+  );
+  await browser.close();
+}
+
+// 39b) Memory and knowledge base share one settings entry with sub-tabs.
+{
+  const { browser, page, errors } = await open(makeMocks());
+  await page.waitForTimeout(250);
+  await page.locator(".sidebar-settings-button").click();
+  await page.locator(".settings-modal").waitFor();
+  const topLabels = (await page.locator(".settings-tab").allInnerTexts()).map((text) => text.trim().split("\n")[0].trim());
+  const knowledgeTopTabs = await page.locator(".settings-tab").filter({ hasText: "知识库" }).count();
+  const memoryTopTabs = await page.locator(".settings-tab").filter({ hasText: "记忆" }).count();
+  await page.locator(".settings-tab").filter({ hasText: "记忆" }).click();
+  await page.waitForTimeout(200);
+  const subLabels = (await page.locator(".memory-sections [role=tab]").allInnerTexts()).map((text) => text.trim());
+  const promptVisible = await page.locator(".partner-panel").isVisible();
+  const autoHiddenByDefault = (await page.locator(".auto-memory-panel").count()) === 0;
+  const globalHiddenByDefault = (await page.locator(".global-memory-panel").count()) === 0;
+  const knowledgeHiddenByDefault = (await page.locator(".knowledge-page").count()) === 0;
+  await page.locator(".memory-section-tab").filter({ hasText: "自动记忆" }).click();
+  await page.waitForTimeout(150);
+  const autoVisible = await page.locator(".auto-memory-panel").isVisible();
+  await page.locator(".memory-section-tab").filter({ hasText: "全局记忆" }).click();
+  await page.waitForTimeout(150);
+  const globalVisible = await page.locator(".global-memory-panel").isVisible();
+  await page.locator(".memory-section-tab").filter({ hasText: "知识库" }).click();
+  await page.waitForTimeout(200);
+  const knowledgeVisible = await page.locator(".knowledge-page").isVisible();
+  const knowledgeInsideMemory = (await page.locator(".memory-page .knowledge-page").count()) === 1;
+  const selectedTab = (await page.locator(".memory-sections [role=tab][aria-selected=true]").innerText()).trim();
+  await page.screenshot({ path: path.join(outDir, "ui-39b-unified-memory-knowledge.png") });
+  console.log(
+    "memory-knowledge-merged:",
+    "topTabs", JSON.stringify(topLabels),
+    "singleTopEntry", memoryTopTabs === 1 && knowledgeTopTabs === 0,
+    "subTabs", JSON.stringify(subLabels),
+    "subTabsOrder", JSON.stringify(subLabels) === JSON.stringify(["自定义提示词", "全局记忆", "自动记忆", "知识库"]),
+    "defaultPromptOnly", promptVisible && autoHiddenByDefault && globalHiddenByDefault && knowledgeHiddenByDefault,
+    "auto", autoVisible,
+    "global", globalVisible,
+    "knowledge", knowledgeVisible && knowledgeInsideMemory,
+    "selected", JSON.stringify(selectedTab),
+    "errors:", errors,
   );
   await browser.close();
 }

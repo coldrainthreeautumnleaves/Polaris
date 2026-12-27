@@ -6,7 +6,7 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { check as checkForUpdate } from "@tauri-apps/plugin-updater";
 import { register as registerGlobalShortcut, unregister as unregisterGlobalShortcut } from "@tauri-apps/plugin-global-shortcut";
-import { Bell, BookOpen, BrainCircuit, Check, ChevronDown, Copy, Database, Download, HardDriveDownload, Mic, Minus, Palette, Paperclip, Plus, RefreshCw, RotateCcw, Save, Send, Server, Settings, Shapes, Sparkles, Square, SquareTerminal, Trash2, Upload, X, } from "lucide-react";
+import { Bell, BrainCircuit, Check, ChevronDown, Copy, Database, Download, HardDriveDownload, Mic, Minus, Palette, Paperclip, Plus, RefreshCw, RotateCcw, Save, Send, Server, Settings, Shapes, Sparkles, Square, SquareTerminal, Trash2, Upload, X, } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { Terminal as XTerm } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
@@ -14,7 +14,7 @@ import "@xterm/xterm/css/xterm.css";
 import "./App.css";
 import "./visual-refresh.css";
 import "./minimal.css";
-type SettingsTab = "provider" | "data" | "memory" | "knowledge" | "terminal" | "capabilities" | "appearance" | "reminders";
+type SettingsTab = "provider" | "data" | "memory" | "terminal" | "capabilities" | "appearance" | "reminders";
 type ThemeId = "navy" | "mist" | "clay" | "ink" | "violet";
 type ThemePreset = {
     id: ThemeId;
@@ -94,7 +94,6 @@ const SETTINGS_TABS: SettingsTabInfo[] = [
     { id: "provider", label: t("ui_011"), icon: Server, hint: t("ui_012") },
     { id: "data", label: t("ui_013"), icon: Database, hint: t("ui_014") },
     { id: "memory", label: t("ui_015"), icon: BrainCircuit, hint: t("ui_016") },
-    { id: "knowledge", label: t("ui_017"), icon: BookOpen, hint: t("ui_018") },
     { id: "terminal", label: t("ui_019"), icon: SquareTerminal, hint: t("ui_020") },
     { id: "capabilities", label: t("ui_021"), icon: Shapes, hint: t("ui_022") },
     { id: "appearance", label: t("ui_023"), icon: Palette, hint: t("ui_024") },
@@ -1530,9 +1529,12 @@ function boundedIntInput(value: string, fallback: number, min: number, max: numb
         return fallback;
     return Math.min(max, Math.max(min, Math.round(parsed)));
 }
+type MemorySection = "prompt" | "global" | "auto" | "knowledge";
+
 function MemoryPage({ refreshOverview }: {
     refreshOverview: () => Promise<void>;
 }) {
+    const [memorySection, setMemorySection] = useState<MemorySection>("prompt");
     const [memories, setMemories] = useState<Memory[]>([]);
     const [name, setName] = useState("");
     const [content, setContent] = useState("");
@@ -1852,8 +1854,20 @@ function MemoryPage({ refreshOverview }: {
     if (autoModel && !autoModelOptions.some((option) => option.id === autoModel))
         autoModelOptions.push({ id: autoModel, label: autoModel });
     const currentChatLabel = autoStatus?.currentChatModel?.trim() ? autoStatus.currentChatModel : t("ui_525");
+    const memorySections: Array<{ id: MemorySection; label: string }> = [
+        { id: "prompt", label: t("ui_425") },
+        { id: "global", label: t("ui_563") },
+        { id: "auto", label: t("ui_533") },
+        { id: "knowledge", label: t("ui_017") },
+    ];
     return (<div className="page-stack memory-page">
-      <section className="panel partner-panel">
+      <div className="memory-sections" role="tablist" aria-label={t("ui_015")}>
+        {memorySections.map((section) => (<button key={section.id} type="button" role="tab" aria-selected={memorySection === section.id} className={`memory-section-tab${memorySection === section.id ? " memory-section-tab-active" : ""}`} onClick={() => setMemorySection(section.id)}>
+            {section.label}
+          </button>))}
+      </div>
+
+      {memorySection === "prompt" ? (<section className="panel partner-panel">
         <div className="panel-header">
           <div>
             <span className="eyebrow">CUSTOM PROMPT</span>
@@ -1887,9 +1901,9 @@ function MemoryPage({ refreshOverview }: {
           <strong>{t("ui_434")}</strong>
           <p className="small muted">{t("ui_435")}</p>
         </div>
-      </section>
+      </section>) : null}
 
-      <section className="panel auto-memory-panel">
+      {memorySection === "auto" ? (<section className="panel auto-memory-panel">
         <div className="panel-header">
           <div>
             <span className="eyebrow">AUTO MEMORY</span>
@@ -1980,9 +1994,9 @@ function MemoryPage({ refreshOverview }: {
               </div>) : null}
           </>) : null}
         {!autoLoading && !autoStatus && autoError ? <Notice tone="error">{autoError}</Notice> : null}
-      </section>
+      </section>) : null}
 
-      <section className="panel global-memory-panel">
+      {memorySection === "global" ? (<section className="panel global-memory-panel">
         <div className="panel-header">
           <div>
             <span className="eyebrow">GLOBAL MEMORY</span>
@@ -2059,169 +2073,12 @@ function MemoryPage({ refreshOverview }: {
               </article>))}
           </div>)}
         </div>
-      </section>
+      </section>) : null}
+
+      {memorySection === "knowledge" ? <MemoryKnowledgePanel refreshOverview={refreshOverview}/> : null}
     </div>);
 }
-function localDateTimeInputValue(date: Date): string {
-    const pad = (value: number) => String(value).padStart(2, "0");
-    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
-}
-function defaultReminderDueLocal(): string {
-    return localDateTimeInputValue(new Date(Date.now() + 60 * 60 * 1000));
-}
-function RemindersPage() {
-    const [reminders, setReminders] = useState<Reminder[]>([]);
-    const [loading, setLoading] = useState(true);
-    const [busy, setBusy] = useState(false);
-    const [error, setError] = useState<string | null>(null);
-    const [notice, setNotice] = useState<string | null>(null);
-    const [text, setText] = useState("");
-    const [dueLocal, setDueLocal] = useState(defaultReminderDueLocal);
-    const [repeatKind, setRepeatKind] = useState<"once" | "daily">("once");
-    const load = useCallback(async () => {
-        try {
-            setReminders(await invoke<Reminder[]>("list_reminders"));
-        }
-        catch (err) {
-            setError(errorText(err));
-        }
-        finally {
-            setLoading(false);
-        }
-    }, []);
-    useEffect(() => {
-        void load();
-        const timer = window.setInterval(() => void load(), 15000);
-        return () => window.clearInterval(timer);
-    }, [load]);
-    const add = async (event: FormEvent) => {
-        event.preventDefault();
-        if (busy)
-            return;
-        const value = text.trim();
-        if (!value) {
-            setError(t("ui_459"));
-            return;
-        }
-        const due = new Date(dueLocal);
-        if (Number.isNaN(due.getTime())) {
-            setError(t("ui_460"));
-            return;
-        }
-        setBusy(true);
-        setError(null);
-        setNotice(null);
-        try {
-            await invoke<Reminder>("create_reminder", { text: value, dueAt: due.toISOString(), repeatKind });
-            setText("");
-            setDueLocal(defaultReminderDueLocal());
-            setNotice(t("ui_465"));
-            await load();
-        }
-        catch (err) {
-            setError(errorText(err));
-        }
-        finally {
-            setBusy(false);
-        }
-    };
-    const remove = async (reminder: Reminder) => {
-        if (!window.confirm(t("ui_457")))
-            return;
-        setError(null);
-        try {
-            await invoke<boolean>("delete_reminder", { id: reminder.id });
-            setNotice(t("ui_457"));
-            await load();
-        }
-        catch (err) {
-            setError(errorText(err));
-        }
-    };
-    return (<div className="page-stack reminders-page">
-      <section className="panel reminders-panel">
-        <div className="panel-header">
-          <div>
-            <span className="eyebrow">REMINDERS</span>
-            <h2>{t("ui_442")}</h2>
-            <p className="muted">{t("ui_443")}</p>
-          </div>
-          <Tag tone="accent">{t("ui_441")}</Tag>
-        </div>
-        <form className="form-grid reminder-form" onSubmit={add}>
-          <label className="field span-2">
-            <span>{t("ui_444")}</span>
-            <input value={text} maxLength={200} onChange={(event) => setText(event.target.value)} placeholder={t("ui_444")}/>
-          </label>
-          <label className="field">
-            <span>{t("ui_445")}</span>
-            <input type="datetime-local" value={dueLocal} onChange={(event) => setDueLocal(event.target.value)}/>
-          </label>
-          <label className="field">
-            <span>{t("ui_446")}</span>
-            <select value={repeatKind} onChange={(event) => setRepeatKind(event.target.value as "once" | "daily")}>
-              <option value="once">{t("ui_447")}</option>
-              <option value="daily">{t("ui_448")}</option>
-            </select>
-          </label>
-          <div className="form-actions span-2">
-            <button className="button button-primary" type="submit" disabled={busy}>
-              <Plus size={14}/>{busy ? `${t("ui_449")}…` : t("ui_449")}
-            </button>
-          </div>
-        </form>
-        <p className="small muted">{t("ui_458")}</p>
-        {error ? <Notice tone="error">{error}</Notice> : null}
-        {notice ? <Notice tone="ok">{notice}</Notice> : null}
-      </section>
-      <section className="panel reminders-list-panel">
-        {loading ? <div className="loading-line">{t("ui_113")}</div> : reminders.length === 0 ? (<Empty title={t("ui_450")}>{t("ui_443")}</Empty>) : (<div className="card-list">
-            {reminders.map((reminder) => (<article className="data-card reminder-card" key={reminder.id}>
-                <div className="data-card-head">
-                  <div className="tag-row">
-                    <Tag tone="accent">{reminder.repeatKind === "daily" ? t("ui_448") : t("ui_447")}</Tag>
-                    {reminder.status === "done" ? <Tag tone="neutral">{t("ui_463")}</Tag> : null}
-                  </div>
-                  <span className="small muted">{t("ui_452", { p0: formatDate(reminder.dueAt) })}</span>
-                </div>
-                <p className="memory-content">{reminder.text}</p>
-                <div className="card-footer">
-                  <span className="small muted">{reminder.lastNotifiedAt ? t("ui_464", { p0: formatDate(reminder.lastNotifiedAt) }) : ""}</span>
-                  <div className="card-actions">
-                    <button className="button button-danger button-small" type="button" onClick={() => void remove(reminder)}>
-                      <Trash2 size={13}/>{t("ui_451")}
-                    </button>
-                  </div>
-                </div>
-              </article>))}
-          </div>)}
-      </section>
-    </div>);
-}
-/* ------------------------------------------------------------------ */
-/* 知识库                                                               */
-/* ------------------------------------------------------------------ */
-function searchModeLabel(mode: string): string {
-    if (mode === "hybrid")
-        return t("ui_618");
-    if (mode === "vector")
-        return t("ui_619");
-    if (mode === "keyword")
-        return t("ui_620");
-    return mode;
-}
-function documentSaveNotice(result: DocumentSaveResult, updated: boolean): {
-    tone: "ok" | "info";
-    text: string;
-} {
-    const base = result.duplicate
-        ? t("ui_595", { p0: result.item.title })
-        : updated
-            ? t("ui_594", { p0: result.item.title })
-            : t("ui_593", { p0: result.item.title });
-    return { tone: result.duplicate ? "info" : "ok", text: result.indexNote ? `${base} ${result.indexNote}` : base };
-}
-function KnowledgePage({ refreshOverview }: {
+function MemoryKnowledgePanel({ refreshOverview }: {
     refreshOverview: () => Promise<void>;
 }) {
     const [documents, setDocuments] = useState<DocumentSummary[]>([]);
@@ -2640,6 +2497,166 @@ function KnowledgePage({ refreshOverview }: {
           </div>)}
       </section>
     </div>);
+}
+
+function localDateTimeInputValue(date: Date): string {
+    const pad = (value: number) => String(value).padStart(2, "0");
+    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+function defaultReminderDueLocal(): string {
+    return localDateTimeInputValue(new Date(Date.now() + 60 * 60 * 1000));
+}
+function RemindersPage() {
+    const [reminders, setReminders] = useState<Reminder[]>([]);
+    const [loading, setLoading] = useState(true);
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState<string | null>(null);
+    const [notice, setNotice] = useState<string | null>(null);
+    const [text, setText] = useState("");
+    const [dueLocal, setDueLocal] = useState(defaultReminderDueLocal);
+    const [repeatKind, setRepeatKind] = useState<"once" | "daily">("once");
+    const load = useCallback(async () => {
+        try {
+            setReminders(await invoke<Reminder[]>("list_reminders"));
+        }
+        catch (err) {
+            setError(errorText(err));
+        }
+        finally {
+            setLoading(false);
+        }
+    }, []);
+    useEffect(() => {
+        void load();
+        const timer = window.setInterval(() => void load(), 15000);
+        return () => window.clearInterval(timer);
+    }, [load]);
+    const add = async (event: FormEvent) => {
+        event.preventDefault();
+        if (busy)
+            return;
+        const value = text.trim();
+        if (!value) {
+            setError(t("ui_459"));
+            return;
+        }
+        const due = new Date(dueLocal);
+        if (Number.isNaN(due.getTime())) {
+            setError(t("ui_460"));
+            return;
+        }
+        setBusy(true);
+        setError(null);
+        setNotice(null);
+        try {
+            await invoke<Reminder>("create_reminder", { text: value, dueAt: due.toISOString(), repeatKind });
+            setText("");
+            setDueLocal(defaultReminderDueLocal());
+            setNotice(t("ui_465"));
+            await load();
+        }
+        catch (err) {
+            setError(errorText(err));
+        }
+        finally {
+            setBusy(false);
+        }
+    };
+    const remove = async (reminder: Reminder) => {
+        if (!window.confirm(t("ui_457")))
+            return;
+        setError(null);
+        try {
+            await invoke<boolean>("delete_reminder", { id: reminder.id });
+            setNotice(t("ui_457"));
+            await load();
+        }
+        catch (err) {
+            setError(errorText(err));
+        }
+    };
+    return (<div className="page-stack reminders-page">
+      <section className="panel reminders-panel">
+        <div className="panel-header">
+          <div>
+            <span className="eyebrow">REMINDERS</span>
+            <h2>{t("ui_442")}</h2>
+            <p className="muted">{t("ui_443")}</p>
+          </div>
+          <Tag tone="accent">{t("ui_441")}</Tag>
+        </div>
+        <form className="form-grid reminder-form" onSubmit={add}>
+          <label className="field span-2">
+            <span>{t("ui_444")}</span>
+            <input value={text} maxLength={200} onChange={(event) => setText(event.target.value)} placeholder={t("ui_444")}/>
+          </label>
+          <label className="field">
+            <span>{t("ui_445")}</span>
+            <input type="datetime-local" value={dueLocal} onChange={(event) => setDueLocal(event.target.value)}/>
+          </label>
+          <label className="field">
+            <span>{t("ui_446")}</span>
+            <select value={repeatKind} onChange={(event) => setRepeatKind(event.target.value as "once" | "daily")}>
+              <option value="once">{t("ui_447")}</option>
+              <option value="daily">{t("ui_448")}</option>
+            </select>
+          </label>
+          <div className="form-actions span-2">
+            <button className="button button-primary" type="submit" disabled={busy}>
+              <Plus size={14}/>{busy ? `${t("ui_449")}…` : t("ui_449")}
+            </button>
+          </div>
+        </form>
+        <p className="small muted">{t("ui_458")}</p>
+        {error ? <Notice tone="error">{error}</Notice> : null}
+        {notice ? <Notice tone="ok">{notice}</Notice> : null}
+      </section>
+      <section className="panel reminders-list-panel">
+        {loading ? <div className="loading-line">{t("ui_113")}</div> : reminders.length === 0 ? (<Empty title={t("ui_450")}>{t("ui_443")}</Empty>) : (<div className="card-list">
+            {reminders.map((reminder) => (<article className="data-card reminder-card" key={reminder.id}>
+                <div className="data-card-head">
+                  <div className="tag-row">
+                    <Tag tone="accent">{reminder.repeatKind === "daily" ? t("ui_448") : t("ui_447")}</Tag>
+                    {reminder.status === "done" ? <Tag tone="neutral">{t("ui_463")}</Tag> : null}
+                  </div>
+                  <span className="small muted">{t("ui_452", { p0: formatDate(reminder.dueAt) })}</span>
+                </div>
+                <p className="memory-content">{reminder.text}</p>
+                <div className="card-footer">
+                  <span className="small muted">{reminder.lastNotifiedAt ? t("ui_464", { p0: formatDate(reminder.lastNotifiedAt) }) : ""}</span>
+                  <div className="card-actions">
+                    <button className="button button-danger button-small" type="button" onClick={() => void remove(reminder)}>
+                      <Trash2 size={13}/>{t("ui_451")}
+                    </button>
+                  </div>
+                </div>
+              </article>))}
+          </div>)}
+      </section>
+    </div>);
+}
+/* ------------------------------------------------------------------ */
+/* 知识库                                                               */
+/* ------------------------------------------------------------------ */
+function searchModeLabel(mode: string): string {
+    if (mode === "hybrid")
+        return t("ui_618");
+    if (mode === "vector")
+        return t("ui_619");
+    if (mode === "keyword")
+        return t("ui_620");
+    return mode;
+}
+function documentSaveNotice(result: DocumentSaveResult, updated: boolean): {
+    tone: "ok" | "info";
+    text: string;
+} {
+    const base = result.duplicate
+        ? t("ui_595", { p0: result.item.title })
+        : updated
+            ? t("ui_594", { p0: result.item.title })
+            : t("ui_593", { p0: result.item.title });
+    return { tone: result.duplicate ? "info" : "ok", text: result.indexNote ? `${base} ${result.indexNote}` : base };
 }
 function TerminalPage({ defaultCwd }: {
     defaultCwd: string;
@@ -4363,7 +4380,6 @@ function SettingsHub({ tab, onTabChange, overview, refreshOverview, theme, onThe
               {tab === "provider" ? <ProviderSettingsPage /> : null}
               {tab === "data" ? <DataSettingsPage overview={overview} refreshOverview={refreshOverview}/> : null}
               {tab === "memory" ? <MemoryPage refreshOverview={refreshOverview}/> : null}
-              {tab === "knowledge" ? <KnowledgePage refreshOverview={refreshOverview}/> : null}
               {tab === "terminal" ? <TerminalPage defaultCwd={overview?.defaultCwd ?? ""}/> : null}
               {tab === "capabilities" ? <CapabilitiesPage /> : null}
               {tab === "appearance" ? <AppearancePage theme={theme} onThemeChange={onThemeChange}/> : null}

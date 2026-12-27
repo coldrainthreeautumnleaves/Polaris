@@ -253,9 +253,9 @@ The 服务商 tab exposes `reasoning_effort` (off / low / high / max); the
   after approval, and the background indexer adds its vectors. Read-only
   `search_memory` and `search_knowledge` run automatically inside the bounded
   tool loop and feed results back to the model. Explicit suggestions must be
-  said in chat (“记住…” / “把这段记到知识库…”), or added from the respective
-  settings page; automatic distillation is described under “Automatic memory”
-  above. Before
+  said in chat (“记住…” / “把这段记到知识库…”), or added from the 记忆 settings
+  page (全局记忆 / 知识库 sub-tabs); automatic distillation is described under
+  “Automatic memory” above. Before
   saving, the tool layer rejects obvious secret patterns (private-key blocks,
   token prefixes such as `sk-` / `ghp_` / `xoxb-`, and `password:` / `api_key=`
   style assignments) so model-driven writes do not persist credentials.
@@ -301,8 +301,10 @@ The 服务商 tab exposes `reasoning_effort` (off / low / high / max); the
   `docs/provider-compatibility.md` for request/SSE details
   and unsupported APIs. The tab also holds
   the vector index panel, plus tabs for 数据与审计, 记忆,
-  知识库, 终端 and 能力. Closing supports the close button, backdrop click, and
-  Escape.
+  终端, 能力, 外观 and 提醒. The single 记忆 tab contains four sub-tabs:
+  自定义提示词, 全局记忆, 自动记忆 and 知识库 (import, search, document editing and
+  vector index management); there is no separate top-level 知识库 tab. Closing
+  supports the close button, backdrop click, and Escape.
 - **Redesigned visual system**: a quiet neutral canvas instead of a nested
   card-on-card layout; a centered ~860 px conversation column, slim title
   header with service-provider connection chip, flat typography-first assistant
