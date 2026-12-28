@@ -884,6 +884,52 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
   await browser.close();
 }
 
+// 3d) A persistent session merges write_stdin follow-ups into its command cell.
+{
+  const taskId = "44444444-4444-4444-8444-444444444444";
+  const base = {
+    command: "Start-Sleep -Seconds 2; Write-Output 'hello-session'",
+    shell: "powershell",
+    cwd: "C:\\Users\\demo",
+    sessionId: 1,
+    outputTruncated: false,
+    timedOut: false,
+    cancelled: false,
+  };
+  const agentView = {
+    taskId,
+    status: "completed",
+    messages: [
+      { id: 1, role: "user", content: "运行会话命令", toolCalls: [], toolCallId: null, name: null, createdAt: now },
+      { id: 2, role: "assistant", content: "", toolCalls: [{ id: "call_exec", name: "exec_command", arguments: { cmd: "Start-Sleep -Seconds 2; Write-Output 'hello-session'", yield_time_ms: 250 } }], toolCallId: null, name: null, createdAt: now },
+      { id: 3, role: "tool", content: JSON.stringify({ ...base, output: "", running: true, exitCode: null, durationMs: 250 }), toolCalls: [], toolCallId: "call_exec", name: "exec_command", createdAt: now },
+      { id: 4, role: "assistant", content: "", toolCalls: [{ id: "call_stdin", name: "write_stdin", arguments: { session_id: 1, chars: "", yield_time_ms: 10000 } }], toolCallId: null, name: null, createdAt: now },
+      { id: 5, role: "tool", content: JSON.stringify({ ...base, output: "hello-session\nsession-done\n", running: false, exitCode: 0, durationMs: 2427 }), toolCalls: [], toolCallId: "call_stdin", name: "write_stdin", createdAt: now },
+    ],
+    pending: [],
+    memoryReferences: [],
+  };
+  const { browser, page, errors } = await open(
+    makeMocks({
+      list_tasks: [{ id: taskId, title: "运行会话命令", status: "done", workingDir: null, createdAt: now, updatedAt: now }],
+      agent_get_state: agentView,
+    }),
+  );
+  await page.waitForTimeout(350);
+  const card = page.locator(".terminal-card");
+  const cardText = (await card.innerText()).replace(/\s+/g, " ");
+  console.log(
+    "terminal-session:",
+    "cards:", await card.count(),
+    "session:", cardText.includes("终端会话 #1"),
+    "merged:", cardText.includes("已运行") && cardText.includes("退出码 0") && cardText.includes("耗时 2427 ms"),
+    "output:", cardText.includes("hello-session") && cardText.includes("session-done"),
+    "errors:", errors,
+  );
+  await page.screenshot({ path: path.join(outDir, "ui-05d-terminal-session.png") });
+  await browser.close();
+}
+
 // 4) Save the provider while chat is already mounted; model readiness must refresh.
 {
   const mocks = makeMocks();

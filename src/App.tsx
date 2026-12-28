@@ -558,6 +558,22 @@ function parseTerminalToolResult(message: AgentMessage, call?: AgentToolCall): T
         sessionId: typeof data.sessionId === "number" ? data.sessionId : null,
     };
 }
+function mergeTerminalSessionRun(messages: AgentMessage[], message: AgentMessage, run: TerminalRun): TerminalRun {
+    if (run.sessionId === null || run.sessionId === undefined)
+        return run;
+    let merged = { ...run };
+    for (const other of messages) {
+        if (other.id <= message.id || other.role !== "tool" || other.name !== "write_stdin")
+            continue;
+        const followUp = parseTerminalToolResult(other);
+        if (followUp.sessionId !== run.sessionId)
+            continue;
+        if (followUp.output)
+            merged = { ...merged, output: merged.output ? `${merged.output}\n${followUp.output}` : followUp.output };
+        merged = { ...merged, status: followUp.status, exitCode: followUp.exitCode, durationMs: followUp.durationMs, error: followUp.error };
+    }
+    return merged;
+}
 function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch }: {
     onOpenSettings: (tab?: SettingsTab) => void;
     refreshOverview: () => Promise<void>;
@@ -1279,9 +1295,15 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch }: {
     const sessionActionsLocked = sending || deciding !== null || cancelling || live !== null;
     const messages = view?.messages ?? [];
     const toolCallsById = new Map<string, AgentToolCall>();
+    const terminalSessionOwners = new Map<number, number>();
     for (const message of messages) {
         for (const call of message.toolCalls)
             toolCallsById.set(call.id, call);
+        if (message.role === "tool" && message.name === "exec_command") {
+            const run = parseTerminalToolResult(message, message.toolCallId ? toolCallsById.get(message.toolCallId) : undefined);
+            if (run.sessionId !== null && run.sessionId !== undefined)
+                terminalSessionOwners.set(run.sessionId, message.id);
+        }
     }
     const hasConversation = messages.length > 0 || pendingCount > 0 || live !== null || pendingUserText !== null;
     const activeRunTaskId = live?.taskId ?? view?.taskId ?? null;
@@ -1414,7 +1436,11 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch }: {
               </div>) : (messages.map((message) => {
             if (message.role === "tool") {
                 if (message.name === "run_terminal" || message.name === "exec_command" || message.name === "write_stdin") {
-                    return (<TerminalCard key={message.id} run={parseTerminalToolResult(message, message.toolCallId ? toolCallsById.get(message.toolCallId) : undefined)}/>);
+                    const parsed = parseTerminalToolResult(message, message.toolCallId ? toolCallsById.get(message.toolCallId) : undefined);
+                    if (message.name === "write_stdin" && parsed.sessionId !== null && parsed.sessionId !== undefined && terminalSessionOwners.has(parsed.sessionId))
+                        return null;
+                    const run = message.name === "exec_command" ? mergeTerminalSessionRun(messages, message, parsed) : parsed;
+                    return (<TerminalCard key={message.id} run={run}/>);
                 }
                 return (<details className="tool-result" key={message.id}>
                       <summary>{t("ui_059")}<span className="mono">{message.name ?? "tool"}</span>
@@ -1426,7 +1452,7 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch }: {
                 message.content.length === 0 &&
                 message.toolCalls.length > 0 &&
                 !message.reasoningContent) {
-                if (message.toolCalls.every((call) => call.name === "run_terminal"))
+                if (message.toolCalls.every((call) => call.name === "run_terminal" || call.name === "exec_command" || call.name === "write_stdin"))
                     return null;
                 return (<div className="tool-call-note" key={message.id}>{t("ui_060")}{message.toolCalls.map((call) => call.name).join("、")}
                     </div>);
@@ -1494,7 +1520,7 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch }: {
             const memoryContent = typeof args.content === "string" ? args.content : "";
             const filePath = typeof args.path === "string" ? args.path : "";
             const fileContent = memoryContent;
-            if (deciding === call.callId && (call.name === "run_terminal" || call.name === "exec_command") && liveTerminal?.callId === call.callId)
+            if (deciding === call.callId && (call.name === "run_terminal" || call.name === "exec_command"))
                 return null;
             const approvalSummary = isTerminal
                 ? t("ui_066") : isMemory
