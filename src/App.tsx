@@ -910,6 +910,9 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch }: {
         };
     }, [modelConfig?.baseUrl, modelConfig?.hasApiKey, modelConfig?.apiFormat, settingsEpoch]);
     const pendingCount = view?.pending.length ?? 0;
+    const waitingApprovalCount = view
+        ? view.pending.length - (deciding && view.pending.some((call) => call.callId === deciding) ? 1 : 0)
+        : 0;
     const openTask = async (taskId: string) => {
         if (!taskId || taskId === view?.taskId)
             return;
@@ -1473,6 +1476,8 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch }: {
             const memoryContent = typeof args.content === "string" ? args.content : "";
             const filePath = typeof args.path === "string" ? args.path : "";
             const fileContent = memoryContent;
+            if (deciding === call.callId && call.name === "run_terminal" && liveTerminal?.callId === call.callId)
+                return null;
             const approvalSummary = isTerminal
                 ? t("ui_066") : isMemory
                 ? t("ui_067") : isFileWrite
@@ -1531,7 +1536,7 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch }: {
 
           {error ? <div className="chat-error"><Notice tone="error">{error}</Notice></div> : null}
           {voiceError ? <div className="chat-error"><Notice tone="error">{voiceError}</Notice></div> : null}
-          {pendingCount > 0 ? (<div className="chat-pending-note">{t("ui_082")}{pendingCount}{t("ui_083")}</div>) : null}
+          {waitingApprovalCount > 0 ? (<div className="chat-pending-note">{t("ui_082")}{waitingApprovalCount}{t("ui_083")}</div>) : null}
           <form className={`composer${sending || deciding !== null || live !== null ? " composer-compact" : ""}`} onSubmit={submit}>
             {attachments.length > 0 ? (<div className="composer-attachments">
                 {attachments.map((attachment) => (<span className="composer-attachment" key={attachment.id}>
