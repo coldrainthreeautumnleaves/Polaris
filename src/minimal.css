@@ -623,6 +623,14 @@ body {
   white-space: nowrap;
 }
 
+.app-shell .terminal-card-prompt {
+  flex: 0 0 auto;
+  color: var(--ui-muted);
+  font-family: var(--ui-mono);
+  font-size: 12px;
+  font-weight: 600;
+}
+
 .app-shell .terminal-card-meta {
   display: flex;
   flex: 0 0 auto;
@@ -643,19 +651,20 @@ body {
   overflow-wrap: anywhere;
 }
 
-.app-shell .terminal-details {
+.app-shell .terminal-expand-toggle {
+  display: block;
   margin: 2px 0 0 13px;
+  padding: 0;
   color: var(--ui-muted);
   font-size: 11px;
-}
-
-.app-shell .terminal-details summary {
+  background: transparent;
+  border: 0;
   cursor: pointer;
   user-select: none;
 }
 
-.app-shell .terminal-details[open] + .terminal-output-preview {
-  display: none;
+.app-shell .terminal-expand-toggle:hover {
+  color: var(--ui-ink-soft);
 }
 
 .app-shell .terminal-output-full {

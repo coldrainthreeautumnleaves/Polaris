@@ -565,8 +565,9 @@ export const zhCN: Record<string, string> = {
   "ui_632": "退出码 {p0}",
   "ui_633": "耗时 {p0} ms",
   "ui_634": "无输出",
-  "ui_635": "展开完整输出（{p0} 行）",
+  "ui_635": "… 前面还有 {p0} 行，点击展开",
   "ui_636": "终端会话 #{p0}",
+  "ui_637": "收起输出",
 };
 
 export function t(key: string, params?: Record<string, unknown>): string {

@@ -810,16 +810,16 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
   const card = page.locator(".terminal-card");
   const cardText = (await card.innerText()).replace(/\s+/g, " ");
   const outputText = await card.locator(".terminal-output-preview").innerText();
-  const details = card.locator(".terminal-details");
+  const details = card.locator(".terminal-expand-toggle");
   const detailsCount = await details.count();
-  await details.locator("summary").click();
-  const fullOutputText = await details.locator(".terminal-output-full").innerText();
+  await details.click();
+  const fullOutputText = await card.locator(".terminal-output-full").innerText();
   console.log(
     "terminal-card:",
     "cards:", await card.count(),
     "command:", cardText.includes("Get-ChildItem"),
-    "output:", outputText.includes("hello") && outputText.includes("world"),
-    "previewLimited:", !outputText.includes("line6") && fullOutputText.includes("line8"),
+    "output:", outputText.includes("line8") && !outputText.includes("hello"),
+    "previewLimited:", outputText.includes("line4") && !outputText.includes("line3") && fullOutputText.includes("hello") && fullOutputText.includes("line8"),
     "details:", detailsCount,
     "ansiStripped:", !outputText.includes("\u001b"),
     "status:", cardText.includes("已运行") && cardText.includes("退出码 0") && cardText.includes("耗时 42 ms"),

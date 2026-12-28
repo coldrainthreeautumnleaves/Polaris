@@ -474,10 +474,24 @@ function terminalStatusLabel(status: TerminalStatus): string {
 function TerminalCard({ run }: {
     run: TerminalRun;
 }) {
+    const [elapsed, setElapsed] = useState(0);
+    const [expanded, setExpanded] = useState(false);
+    useEffect(() => {
+        if (run.status !== "running") {
+            setElapsed(0);
+            return;
+        }
+        const started = Date.now();
+        const timer = window.setInterval(() => setElapsed(Date.now() - started), 1000);
+        return () => window.clearInterval(timer);
+    }, [run.status, run.callId]);
     const displayText = cleanTerminalOutput(run.output || run.error || "");
     const lines = displayText ? displayText.split("\n") : [];
-    const preview = lines.slice(0, 5).join("\n");
+    const preview = lines.slice(-5).join("\n");
     const hasMore = lines.length > 5;
+    const hiddenCount = Math.max(0, lines.length - 5);
+    const prompt = run.shell === "powershell" || run.shell === "pwsh" ? "PS>" : run.shell === "cmd" ? ">" : "$";
+    const shownDuration = run.durationMs > 0 ? run.durationMs : elapsed;
     return (<article className={`terminal-card terminal-card-${run.status}`}>
       <div className="terminal-card-head">
         <span className={`terminal-status-dot terminal-status-${run.status}`} aria-hidden="true"/>
@@ -485,17 +499,15 @@ function TerminalCard({ run }: {
           <span>{terminalStatusLabel(run.status)}</span>
         </div>
         {run.sessionId !== null && run.sessionId !== undefined ? (<span className="terminal-card-session">{t("ui_636", { p0: String(run.sessionId) })}</span>) : null}
+        <span className="terminal-card-prompt" aria-hidden="true">{prompt}</span>
         <code className="terminal-card-command" title={`${run.shell}${run.cwd ? ` · ${run.cwd}` : ""}\n${run.command}`}>{run.command}</code>
         <div className="terminal-card-meta">
           {run.exitCode !== null ? <span>{t("ui_632", { p0: String(run.exitCode) })}</span> : null}
-          {run.durationMs > 0 ? <span>{t("ui_633", { p0: String(run.durationMs) })}</span> : null}
+          {shownDuration > 0 ? <span>{t("ui_633", { p0: String(shownDuration) })}</span> : null}
         </div>
       </div>
-      {hasMore ? (<details className="terminal-details">
-          <summary>{t("ui_635", { p0: String(lines.length) })}</summary>
-          <pre className="terminal-output-full">{displayText}</pre>
-        </details>) : null}
-      {preview ? (<pre className="terminal-output-preview">{preview}</pre>) : (<div className="terminal-empty">{run.status === "running" ? t("ui_630") : t("ui_634")}</div>)}
+      {hasMore ? (<button className="terminal-expand-toggle" type="button" aria-expanded={expanded} onClick={() => setExpanded((value) => !value)}>{expanded ? t("ui_637") : t("ui_635", { p0: String(hiddenCount) })}</button>) : null}
+      {expanded ? (<pre className="terminal-output-full">{displayText}</pre>) : preview ? (<pre className="terminal-output-preview">{preview}</pre>) : (<div className="terminal-empty">{run.status === "running" ? t("ui_630") : t("ui_634")}</div>)}
       {run.outputTruncated ? (<div className="terminal-card-note">{t("ui_631", { p0: run.outputFile ?? "" })}</div>) : null}
     </article>);
 }
