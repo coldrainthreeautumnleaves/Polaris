@@ -20,6 +20,12 @@
   --ui-border-strong: #d8d8de;
   --ui-shadow-card: 0 1px 2px rgba(24, 24, 27, 0.03);
   --ui-shadow-modal: 0 24px 72px rgba(24, 24, 27, 0.16), 0 2px 8px rgba(24, 24, 27, 0.05);
+  --ui-sidebar-bg: linear-gradient(180deg, #fdfdfe 0%, #f7f7fa 100%);
+  --ui-chat-bg:
+    radial-gradient(1000px 520px at 82% -12%, rgb(var(--accent-rgb) / 0.10), transparent 62%),
+    radial-gradient(760px 420px at 6% 108%, rgb(var(--accent-rgb) / 0.055), transparent 64%),
+    var(--ui-canvas);
+  --ui-header-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.80), rgba(255, 255, 255, 0.36));
   --chrome-side-bg: #fbfbfc;
   --chrome-main-bg: #f6f6f7;
   --ui-ok-ink: #146c4b;
@@ -132,7 +138,7 @@ body {
 }
 
 .app-shell .chat-main {
-  background: var(--ui-canvas);
+  background: var(--ui-chat-bg);
   padding-bottom: 16px;
 }
 
@@ -143,16 +149,16 @@ body {
 }
 
 .app-shell[data-theme="clay"] .conversation-sidebar {
-  background: var(--ui-sidebar);
+  background: var(--ui-sidebar-bg);
   border-right-color: var(--ui-border);
 }
 
 .app-shell[data-theme="clay"] .chat-main {
-  background: var(--ui-canvas);
+  background: var(--ui-chat-bg);
 }
 
 .app-shell[data-theme="clay"] .chat-main > .chat-header {
-  background: transparent;
+  background: var(--ui-header-bg);
   border-bottom-color: var(--ui-border-soft);
 }
 
@@ -177,8 +183,8 @@ body {
 }
 
 .app-shell[data-theme="clay"] .session-item-active {
-  background: var(--ui-surface);
-  border-color: var(--ui-border);
+  background: linear-gradient(90deg, rgb(var(--accent-rgb) / 0.10), var(--ui-surface) 72%);
+  border-color: rgb(var(--accent-rgb) / 0.22);
 }
 
 /* ------------------------------------------------------------------ */
@@ -188,8 +194,9 @@ body {
 .app-shell .conversation-sidebar {
   gap: 4px;
   padding: 17px 12px 12px;
-  background: var(--ui-sidebar);
+  background: var(--ui-sidebar-bg);
   border-right: 1px solid var(--ui-border);
+  box-shadow: inset -1px 0 0 rgba(255, 255, 255, 0.7);
 }
 
 .app-shell .session-brand {
@@ -201,9 +208,9 @@ body {
   width: 30px;
   height: 30px;
   color: #ffffff;
-  background: var(--accent-700);
+  background: linear-gradient(135deg, var(--accent-600), var(--accent-800));
   border-radius: 9px;
-  box-shadow: none;
+  box-shadow: 0 6px 14px rgb(var(--accent-rgb) / 0.22);
 }
 
 .app-shell .session-brand strong {
@@ -229,10 +236,10 @@ body {
   color: var(--ui-ink);
   font-size: 12.5px;
   font-weight: 600;
-  background: var(--ui-surface);
+  background: linear-gradient(180deg, var(--ui-surface), #fcfcfe);
   border: 1px solid var(--ui-border);
   border-radius: 10px;
-  box-shadow: var(--ui-shadow-card);
+  box-shadow: 0 2px 6px rgba(24, 24, 27, 0.04);
 }
 
 .app-shell .new-chat-button svg {
@@ -242,8 +249,8 @@ body {
 .app-shell .new-chat-button:hover {
   color: var(--ui-ink);
   background: var(--ui-surface);
-  border-color: var(--ui-border-strong);
-  box-shadow: none;
+  border-color: rgb(var(--accent-rgb) / 0.28);
+  box-shadow: 0 4px 12px rgb(var(--accent-rgb) / 0.08);
   filter: none;
   transform: none;
 }
@@ -292,14 +299,14 @@ body {
 
 .app-shell .session-item-active {
   color: var(--ui-ink);
-  background: var(--ui-surface);
-  border-color: var(--ui-border);
-  box-shadow: 0 1px 2px rgba(24, 24, 27, 0.03);
+  background: linear-gradient(90deg, rgb(var(--accent-rgb) / 0.10), var(--ui-surface) 72%);
+  border-color: rgb(var(--accent-rgb) / 0.22);
+  box-shadow: 0 4px 12px rgba(24, 24, 27, 0.045);
 }
 
 .app-shell .session-item.session-item-active:hover {
-  background: var(--ui-surface);
-  border-color: var(--ui-border);
+  background: linear-gradient(90deg, rgb(var(--accent-rgb) / 0.12), var(--ui-surface) 72%);
+  border-color: rgb(var(--accent-rgb) / 0.26);
 }
 
 .app-shell .session-copy {
@@ -358,7 +365,7 @@ body {
 
 .app-shell .sidebar-settings-button:hover {
   color: var(--ui-ink);
-  background: rgba(24, 24, 27, 0.045);
+  background: rgb(var(--accent-rgb) / 0.07);
   border-color: transparent;
 }
 
@@ -369,9 +376,9 @@ body {
 .app-shell .chat-main > .chat-header {
   min-height: 54px;
   padding: 10px max(32px, calc((100% - 840px) / 2));
-  background: transparent;
+  background: var(--ui-header-bg);
   border-bottom: 1px solid var(--ui-border-soft);
-  backdrop-filter: none;
+  backdrop-filter: blur(10px);
 }
 
 .app-shell .chat-main .chat-title {
@@ -438,10 +445,10 @@ body {
   height: 26px;
   color: var(--accent-600);
   font-size: 10.5px;
-  background: var(--accent-50);
-  border: 1px solid var(--accent-100);
+  background: linear-gradient(135deg, var(--accent-50), #ffffff);
+  border: 1px solid rgb(var(--accent-rgb) / 0.20);
   border-radius: 8px;
-  box-shadow: none;
+  box-shadow: 0 2px 7px rgb(var(--accent-rgb) / 0.10);
 }
 
 /* A user message needs no avatar or bubble chrome beyond its shape. */
@@ -451,14 +458,14 @@ body {
 
 .app-shell .chat-panel .bubble-assistant .bubble {
   max-width: min(760px, 100%);
-  padding: 3px 0;
+  padding: 12px 16px;
   color: #27272a;
   font-size: 14px;
   line-height: 1.8;
-  background: transparent;
-  border: 0;
-  border-radius: 0;
-  box-shadow: none;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.97), rgba(255, 255, 255, 0.88));
+  border: 1px solid var(--ui-border);
+  border-radius: 14px;
+  box-shadow: 0 4px 16px rgba(24, 24, 27, 0.04);
 }
 
 .app-shell .chat-panel .bubble-user .bubble {
@@ -467,16 +474,16 @@ body {
   color: var(--ui-ink);
   font-size: 13.5px;
   line-height: 1.68;
-  background: var(--ui-surface);
-  border: 1px solid var(--ui-border);
+  background: linear-gradient(135deg, rgb(var(--accent-rgb) / 0.15), rgb(var(--accent-rgb) / 0.06));
+  border: 1px solid rgb(var(--accent-rgb) / 0.22);
   border-radius: 16px 16px 6px 16px;
-  box-shadow: 0 1px 2px rgba(24, 24, 27, 0.03);
+  box-shadow: 0 4px 14px rgb(var(--accent-rgb) / 0.08);
 }
 
 .app-shell .chat-panel .bubble-with-tool,
 .app-shell .chat-panel .bubble-streaming {
-  background: transparent;
-  border-color: transparent;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.97), rgba(255, 255, 255, 0.88));
+  border-color: var(--ui-border);
 }
 
 .app-shell .chat-panel .bubble-assistant .reasoning-block {
@@ -602,6 +609,19 @@ body {
   font-weight: 600;
 }
 
+.app-shell .terminal-card-running .terminal-card-title {
+  color: var(--accent-700);
+}
+
+.app-shell .terminal-card-success .terminal-card-title {
+  color: var(--ui-ok-ink);
+}
+
+.app-shell .terminal-card-error .terminal-card-title,
+.app-shell .terminal-card-timeout .terminal-card-title {
+  color: var(--ui-danger-ink);
+}
+
 .app-shell .terminal-card-session {
   flex: 0 0 auto;
   padding: 0 5px;
@@ -610,6 +630,11 @@ body {
   font-size: 10.5px;
   background: var(--ui-subtle);
   border-radius: 4px;
+}
+
+.app-shell .terminal-card-running .terminal-card-session {
+  color: var(--accent-700);
+  background: rgb(var(--accent-rgb) / 0.10);
 }
 
 .app-shell .terminal-card-command {
@@ -831,10 +856,10 @@ body {
   margin-bottom: 6px;
   color: var(--accent-700);
   font-size: 24px;
-  background: var(--accent-50);
-  border: 1px solid var(--accent-100);
+  background: linear-gradient(135deg, var(--accent-50), #ffffff);
+  border: 1px solid rgb(var(--accent-rgb) / 0.20);
   border-radius: 14px;
-  box-shadow: none;
+  box-shadow: 0 10px 24px rgb(var(--accent-rgb) / 0.12);
 }
 
 .app-shell .chat-welcome h2 {
@@ -864,7 +889,7 @@ body {
   background: var(--ui-surface);
   border: 1px solid var(--ui-border);
   border-radius: 14px;
-  box-shadow: var(--ui-shadow-card);
+  box-shadow: 0 8px 24px rgba(24, 24, 27, 0.05);
 }
 
 .app-shell .suggestion {
@@ -895,7 +920,7 @@ body {
 
 .app-shell .suggestion:hover:not(:disabled) {
   color: var(--ui-ink);
-  background: var(--ui-subtle);
+  background: linear-gradient(90deg, rgb(var(--accent-rgb) / 0.07), var(--ui-subtle));
   border-color: var(--ui-border-soft);
   padding-left: 14px;
   transform: none;
@@ -921,16 +946,16 @@ body {
   width: min(840px, calc(100% - 64px));
   margin: 4px auto 22px;
   padding: 11px 12px 10px 16px;
-  background: var(--ui-surface);
-  border: 1px solid var(--ui-border);
+  background: linear-gradient(180deg, #ffffff, #fcfcfd);
+  border: 1px solid var(--ui-border-strong);
   border-radius: 18px;
-  box-shadow: 0 1px 2px rgba(24, 24, 27, 0.03), 0 10px 28px rgba(24, 24, 27, 0.045);
+  box-shadow: 0 2px 4px rgba(24, 24, 27, 0.035), 0 14px 32px rgba(24, 24, 27, 0.06);
   transition: border-color 140ms ease, box-shadow 140ms ease;
 }
 
 .app-shell .chat-panel .composer:focus-within {
-  border-color: rgb(var(--accent-rgb) / 0.42);
-  box-shadow: 0 1px 2px rgba(24, 24, 27, 0.03), 0 0 0 3px rgb(var(--accent-rgb) / 0.07);
+  border-color: rgb(var(--accent-rgb) / 0.55);
+  box-shadow: 0 2px 4px rgba(24, 24, 27, 0.035), 0 0 0 4px rgb(var(--accent-rgb) / 0.10), 0 14px 32px rgb(var(--accent-rgb) / 0.09);
 }
 
 .app-shell .chat-panel .composer textarea {
@@ -987,14 +1012,14 @@ body {
   padding: 6px 16px;
   font-weight: 600;
   color: #ffffff;
-  background: var(--accent-700);
+  background: linear-gradient(135deg, var(--accent-600), var(--accent-800));
   border-color: transparent;
-  box-shadow: none;
+  box-shadow: 0 4px 12px rgb(var(--accent-rgb) / 0.22);
 }
 
 .app-shell .chat-panel .composer-row .button-primary:hover:not(:disabled) {
-  background: var(--accent-800);
-  box-shadow: none;
+  background: linear-gradient(135deg, var(--accent-700), var(--accent-800));
+  box-shadow: 0 6px 16px rgb(var(--accent-rgb) / 0.28);
 }
 
 .app-shell .chat-panel .composer-actions .composer-voice {
@@ -1392,10 +1417,10 @@ body {
 
 .app-shell .panel,
 .app-shell .hero-card {
-  background: var(--ui-surface);
+  background: linear-gradient(180deg, #ffffff, #fdfdff);
   border: 1px solid var(--ui-border);
   border-radius: 14px;
-  box-shadow: none;
+  box-shadow: 0 6px 20px rgba(24, 24, 27, 0.035);
 }
 
 .app-shell .panel {
