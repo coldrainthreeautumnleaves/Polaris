@@ -1,6 +1,6 @@
 [package]
 name = "desktop-agent-platform"
-version = "0.2.13"
+version = "0.2.14"
 description = "Polaris（北极星）— v1.0 开发中"
 authors = ["The Project Contributors"]
 license = "MIT"
@@ -27,7 +27,8 @@ uuid = { version = "1.29.3", features = ["v4"] }
 thiserror = "2.0.21"
 portable-pty = "0.9.0"
 rusqlite = { version = "0.44.0", features = ["bundled", "backup"] }
-keyring = { version = "4.2.0", features = ["v1"] }
+keyring-core = "1.1.1"
+windows-native-keyring-store = "1.1.0"
 reqwest = { version = "0.13.5", default-features = false, features = ["json", "rustls"] }
 tokio = { version = "1.54.2", features = ["time"] }
 tauri-plugin-updater = "2"

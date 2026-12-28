@@ -1,9 +1,10 @@
 use crate::AppState;
-use keyring::Entry;
+use keyring_core::Entry;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
+use std::sync::OnceLock;
 use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
@@ -90,8 +91,24 @@ pub struct ChatModelOption {
     pub label: String,
 }
 
+fn ensure_keyring_store() -> Result<(), String> {
+    static INIT: OnceLock<Result<(), String>> = OnceLock::new();
+    INIT.get_or_init(|| {
+        let store = windows_native_keyring_store::Store::new()
+            .map_err(|e| format!("Windows 凭据管理器不可用：{e}"))?;
+        keyring_core::set_default_store(store);
+        Ok(())
+    })
+    .clone()
+}
+
+fn keyring_entry_for_service(service: &str, username: &str) -> Result<Entry, String> {
+    ensure_keyring_store()?;
+    Entry::new(service, username).map_err(|e| format!("Windows 凭据管理器不可用：{e}"))
+}
+
 fn keyring_entry_for(username: &str) -> Result<Entry, String> {
-    Entry::new(KEYRING_SERVICE, username).map_err(|e| format!("Windows 凭据管理器不可用：{e}"))
+    keyring_entry_for_service(KEYRING_SERVICE, username)
 }
 
 pub fn get_api_key() -> Option<String> {
@@ -535,7 +552,8 @@ mod tests {
     #[test]
     fn keyring_roundtrip_probe() {
         let entry =
-            Entry::new("com.desktopagent.platform.test", "settings-roundtrip-probe").unwrap();
+            keyring_entry_for_service("com.desktopagent.platform.test", "settings-roundtrip-probe")
+                .unwrap();
         entry.set_password("probe-value").unwrap();
         assert_eq!(entry.get_password().unwrap(), "probe-value");
         let _ = entry.delete_credential();
