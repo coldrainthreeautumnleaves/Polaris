@@ -140,6 +140,23 @@ struct AgentStreamEvent {
     delta: String,
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AgentTerminalEvent {
+    task_id: String,
+    call_id: String,
+    kind: String,
+    command: String,
+    shell: String,
+    cwd: String,
+    delta: String,
+    exit_code: Option<i32>,
+    timed_out: bool,
+    cancelled: bool,
+    duration_ms: u64,
+    error: Option<String>,
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct StreamOutcome {
     pub(crate) content: String,
@@ -2288,6 +2305,9 @@ fn terminal_tool_result(
     result: &crate::terminal::TerminalResult,
     max_output_chars: usize,
     workspace: Option<&Path>,
+    command: &str,
+    shell: &str,
+    cwd: &str,
 ) -> String {
     let total_chars = result.output.chars().count();
     let truncated = total_chars > max_output_chars;
@@ -2297,6 +2317,9 @@ fn terminal_tool_result(
         None
     };
     json!({
+        "command": command,
+        "shell": shell,
+        "cwd": cwd,
         "exitCode": result.exit_code,
         "timedOut": result.timed_out,
         "cancelled": result.cancelled,
@@ -2451,6 +2474,10 @@ fn emit_agent_stream(
             delta: delta.to_string(),
         },
     );
+}
+
+fn emit_agent_terminal(app: &tauri::AppHandle, event: AgentTerminalEvent) {
+    let _ = app.emit("agent-terminal", event);
 }
 
 fn process_sse_data<F: FnMut(&str, &str)>(
@@ -4192,21 +4219,68 @@ pub async fn agent_decide_tool(
                                 arguments.get("cwd").and_then(|value| value.as_str()),
                             ) {
                                 Ok(cwd) => {
+                                    let shell = arguments
+                                        .get("shell")
+                                        .and_then(|value| value.as_str())
+                                        .unwrap_or("powershell")
+                                        .to_string();
+                                    let cwd_display = portable_path_display(&cwd);
                                     let request = TerminalRequest {
-                                        command,
-                                        shell: arguments
-                                            .get("shell")
-                                            .and_then(|value| value.as_str())
-                                            .map(|value| value.to_string()),
-                                        cwd: Some(portable_path_display(&cwd)),
+                                        command: command.clone(),
+                                        shell: Some(shell.clone()),
+                                        cwd: Some(cwd_display.clone()),
                                         timeout_ms: Some(timeout_ms),
                                     };
+                                    emit_agent_terminal(
+                                        &app,
+                                        AgentTerminalEvent {
+                                            task_id: task_id.clone(),
+                                            call_id: call_id.clone(),
+                                            kind: "start".into(),
+                                            command: command.clone(),
+                                            shell: shell.clone(),
+                                            cwd: cwd_display.clone(),
+                                            delta: String::new(),
+                                            exit_code: None,
+                                            timed_out: false,
+                                            cancelled: false,
+                                            duration_ms: 0,
+                                            error: None,
+                                        },
+                                    );
+                                    let output_app = app.clone();
+                                    let output_task_id = task_id.clone();
+                                    let output_call_id = call_id.clone();
+                                    let output_command = command.clone();
+                                    let output_shell = shell.clone();
+                                    let output_cwd = cwd_display.clone();
+                                    let on_output: crate::terminal::TerminalOutputCallback =
+                                        Arc::new(move |chunk: &str| {
+                                            emit_agent_terminal(
+                                                &output_app,
+                                                AgentTerminalEvent {
+                                                    task_id: output_task_id.clone(),
+                                                    call_id: output_call_id.clone(),
+                                                    kind: "output".into(),
+                                                    command: output_command.clone(),
+                                                    shell: output_shell.clone(),
+                                                    cwd: output_cwd.clone(),
+                                                    delta: chunk.to_string(),
+                                                    exit_code: None,
+                                                    timed_out: false,
+                                                    cancelled: false,
+                                                    duration_ms: 0,
+                                                    error: None,
+                                                },
+                                            );
+                                        });
                                     let cancel = begin_cancel(&state, &task_id);
                                     let cancel_for_task = Arc::clone(&cancel);
                                     let joined = tauri::async_runtime::spawn_blocking(move || {
-                                        crate::terminal::run_command_cancellable(
+                                        crate::terminal::run_command_cancellable_with_output(
                                             request,
                                             Some(cancel_for_task.as_ref()),
+                                            Some(on_output),
                                         )
                                     })
                                     .await;
@@ -4217,13 +4291,58 @@ pub async fn agent_decide_tool(
                                     match outcome {
                                         Ok(result) => {
                                             cancelled_by_user |= result.cancelled;
+                                            emit_agent_terminal(
+                                                &app,
+                                                AgentTerminalEvent {
+                                                    task_id: task_id.clone(),
+                                                    call_id: call_id.clone(),
+                                                    kind: "finish".into(),
+                                                    command: command.clone(),
+                                                    shell: shell.clone(),
+                                                    cwd: cwd_display.clone(),
+                                                    delta: String::new(),
+                                                    exit_code: result.exit_code,
+                                                    timed_out: result.timed_out,
+                                                    cancelled: result.cancelled,
+                                                    duration_ms: result.duration_ms,
+                                                    error: None,
+                                                },
+                                            );
                                             terminal_tool_result(
                                                 &result,
                                                 max_output_chars,
                                                 Some(&workspace),
+                                                &command,
+                                                &shell,
+                                                &cwd_display,
                                             )
                                         }
-                                        Err(error) => json!({"error": error}).to_string(),
+                                        Err(error) => {
+                                            emit_agent_terminal(
+                                                &app,
+                                                AgentTerminalEvent {
+                                                    task_id: task_id.clone(),
+                                                    call_id: call_id.clone(),
+                                                    kind: "error".into(),
+                                                    command: command.clone(),
+                                                    shell: shell.clone(),
+                                                    cwd: cwd_display.clone(),
+                                                    delta: error.clone(),
+                                                    exit_code: None,
+                                                    timed_out: false,
+                                                    cancelled: false,
+                                                    duration_ms: 0,
+                                                    error: Some(error.clone()),
+                                                },
+                                            );
+                                            json!({
+                                                "command": command,
+                                                "shell": shell,
+                                                "cwd": cwd_display,
+                                                "error": error
+                                            })
+                                            .to_string()
+                                        }
                                     }
                                 }
                                 Err(error) => json!({"error": error}).to_string(),
@@ -5164,10 +5283,20 @@ mod tests {
             cancelled: false,
             duration_ms: 3,
         };
-        let payload: Value =
-            serde_json::from_str(&terminal_tool_result(&result, 20, Some(&workspace))).unwrap();
+        let payload: Value = serde_json::from_str(&terminal_tool_result(
+            &result,
+            20,
+            Some(&workspace),
+            "echo hi",
+            "powershell",
+            "C:\\workspace",
+        ))
+        .unwrap();
         assert_eq!(payload["outputTruncated"], true);
         assert_eq!(payload["exitCode"], 0);
+        assert_eq!(payload["command"], "echo hi");
+        assert_eq!(payload["shell"], "powershell");
+        assert_eq!(payload["cwd"], "C:\\workspace");
         assert!(payload["output"].as_str().unwrap().chars().count() <= 21);
         let relative = payload["outputFile"].as_str().unwrap();
         assert!(relative.starts_with(".desktop-agent/tool-outputs/terminal-"));
@@ -5176,8 +5305,15 @@ mod tests {
             output
         );
 
-        let without_workspace: Value =
-            serde_json::from_str(&terminal_tool_result(&result, 20, None)).unwrap();
+        let without_workspace: Value = serde_json::from_str(&terminal_tool_result(
+            &result,
+            20,
+            None,
+            "echo hi",
+            "powershell",
+            "C:\\workspace",
+        ))
+        .unwrap();
         assert!(without_workspace["outputFile"].is_null());
         assert_eq!(without_workspace["outputTruncated"], true);
     }

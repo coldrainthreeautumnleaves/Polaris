@@ -774,6 +774,110 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
   await browser.close();
 }
 
+// 3b) Completed run_terminal tool results render as visible terminal command cards.
+{
+  const taskId = "33333333-3333-4333-8333-333333333333";
+  const terminalResult = {
+    command: "Get-ChildItem",
+    shell: "powershell",
+    cwd: "C:\\Users\\demo",
+    exitCode: 0,
+    timedOut: false,
+    cancelled: false,
+    durationMs: 42,
+    output: "\u001b[32mhello\u001b[0m\r\nworld\r\n",
+    outputTruncated: false,
+    outputFile: null,
+  };
+  const agentView = {
+    taskId,
+    status: "completed",
+    messages: [
+      { id: 1, role: "user", content: "查看当前目录", toolCalls: [], toolCallId: null, name: null, createdAt: now },
+      { id: 2, role: "assistant", content: "", toolCalls: [{ id: "call_terminal", name: "run_terminal", arguments: { command: "Get-ChildItem", shell: "powershell" } }], toolCallId: null, name: null, createdAt: now },
+      { id: 3, role: "tool", content: JSON.stringify(terminalResult), toolCalls: [], toolCallId: "call_terminal", name: "run_terminal", createdAt: now },
+    ],
+    pending: [],
+    memoryReferences: [],
+  };
+  const { browser, page, errors } = await open(
+    makeMocks({
+      list_tasks: [{ id: taskId, title: "查看当前目录", status: "done", workingDir: null, createdAt: now, updatedAt: now }],
+      agent_get_state: agentView,
+    }),
+  );
+  await page.waitForTimeout(350);
+  const card = page.locator(".terminal-card");
+  const cardText = (await card.innerText()).replace(/\s+/g, " ");
+  const outputText = await card.locator(".terminal-output").innerText();
+  console.log(
+    "terminal-card:",
+    "cards:", await card.count(),
+    "command:", cardText.includes("Get-ChildItem"),
+    "output:", outputText.includes("hello") && outputText.includes("world"),
+    "ansiStripped:", !outputText.includes("\u001b"),
+    "status:", cardText.includes("已完成") && cardText.includes("退出码 0") && cardText.includes("耗时 42 ms"),
+    "genericToolResult:", await page.locator(".tool-result").count(),
+    "errors:", errors,
+  );
+  await page.screenshot({ path: path.join(outDir, "ui-05b-terminal-card.png") });
+  await browser.close();
+}
+
+// 3c) A running terminal streams output into the chat before the final tool result.
+{
+  const { browser, page, errors } = await open(makeMocks());
+  await page.waitForTimeout(300);
+  await page.evaluate(() => {
+    const base = {
+      taskId: "live-terminal-task",
+      callId: "live-terminal-call",
+      command: "ping 127.0.0.1",
+      shell: "powershell",
+      cwd: "C:\\Users\\demo",
+      delta: "",
+      exitCode: null,
+      timedOut: false,
+      cancelled: false,
+      durationMs: 0,
+      error: null,
+    };
+    window.__tauriMockEmit("agent-terminal", { ...base, kind: "start" });
+    window.__tauriMockEmit("agent-terminal", { ...base, kind: "output", delta: "line one\r\n" });
+  });
+  await page.waitForTimeout(200);
+  let card = page.locator(".terminal-card");
+  const runningText = (await card.innerText()).replace(/\s+/g, " ");
+  const running = runningText.includes("运行中") && runningText.includes("ping 127.0.0.1") && runningText.includes("line one");
+  await page.evaluate(() => {
+    const base = {
+      taskId: "live-terminal-task",
+      callId: "live-terminal-call",
+      command: "ping 127.0.0.1",
+      shell: "powershell",
+      cwd: "C:\\Users\\demo",
+      delta: "",
+      timedOut: false,
+      cancelled: false,
+      durationMs: 123,
+      error: null,
+    };
+    window.__tauriMockEmit("agent-terminal", { ...base, kind: "finish", exitCode: 0 });
+  });
+  await page.waitForTimeout(200);
+  card = page.locator(".terminal-card");
+  const finishedText = (await card.innerText()).replace(/\s+/g, " ");
+  console.log(
+    "terminal-live:",
+    "running:", running,
+    "finished:", finishedText.includes("已完成") && finishedText.includes("退出码 0") && finishedText.includes("耗时 123 ms"),
+    "outputKept:", finishedText.includes("line one"),
+    "errors:", errors,
+  );
+  await page.screenshot({ path: path.join(outDir, "ui-05c-terminal-live.png") });
+  await browser.close();
+}
+
 // 4) Save the provider while chat is already mounted; model readiness must refresh.
 {
   const mocks = makeMocks();

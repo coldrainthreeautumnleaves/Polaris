@@ -305,6 +305,35 @@ type AgentStreamEvent = {
     kind: "start" | "reasoning_delta" | "content_delta";
     delta: string;
 };
+type AgentTerminalEvent = {
+    taskId: string;
+    callId: string;
+    kind: "start" | "output" | "finish" | "error";
+    command: string;
+    shell: string;
+    cwd: string;
+    delta: string;
+    exitCode: number | null;
+    timedOut: boolean;
+    cancelled: boolean;
+    durationMs: number;
+    error?: string | null;
+};
+type TerminalStatus = "running" | "success" | "error" | "timeout" | "cancelled";
+type TerminalRun = {
+    taskId: string;
+    callId: string;
+    command: string;
+    shell: string;
+    cwd: string;
+    output: string;
+    status: TerminalStatus;
+    exitCode: number | null;
+    durationMs: number;
+    outputTruncated: boolean;
+    outputFile: string | null;
+    error: string | null;
+};
 type PendingCall = {
     callId: string;
     name: string;
@@ -419,6 +448,99 @@ function prettyToolContent(value: string): string {
         return value;
     }
 }
+function cleanTerminalOutput(value: string): string {
+    return value
+        .replace(/\x1b\][^\x07]*(?:\x07|\x1b\\)/g, "")
+        .replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "")
+        .replace(/\r\n/g, "\n")
+        .replace(/\r/g, "\n")
+        .replace(/[ \t]+\n/g, "\n")
+        .trimEnd();
+}
+function terminalStatusLabel(status: TerminalStatus): string {
+    if (status === "running")
+        return t("ui_625");
+    if (status === "success")
+        return t("ui_626");
+    if (status === "cancelled")
+        return t("ui_628");
+    if (status === "timeout")
+        return t("ui_629");
+    return t("ui_627");
+}
+function TerminalCard({ run }: {
+    run: TerminalRun;
+}) {
+    const tone = run.status === "running" ? "accent" : run.status === "success" ? "ok" : run.status === "cancelled" ? "neutral" : "warn";
+    return (<article className={`terminal-card terminal-card-${run.status}`}>
+      <div className="terminal-card-head">
+        <div className="terminal-card-title">
+          <SquareTerminal size={14} aria-hidden="true"/>
+          <span>{t("ui_624")}</span>
+          <span className="terminal-card-shell">{run.shell}</span>
+        </div>
+        <div className="terminal-card-meta">
+          {run.exitCode !== null ? <span>{t("ui_632", { p0: String(run.exitCode) })}</span> : null}
+          {run.durationMs > 0 ? <span>{t("ui_633", { p0: String(run.durationMs) })}</span> : null}
+          <Tag tone={tone}>{terminalStatusLabel(run.status)}</Tag>
+        </div>
+      </div>
+      {run.cwd ? <div className="terminal-card-cwd">{run.cwd}</div> : null}
+      <pre className="terminal-command"><span className="terminal-prompt" aria-hidden="true">›</span><code>{run.command}</code></pre>
+      {run.output ? (<pre className="terminal-output">{cleanTerminalOutput(run.output)}</pre>) : run.error ? (<pre className="terminal-output terminal-output-error">{cleanTerminalOutput(run.error)}</pre>) : (<div className="terminal-empty">{run.status === "running" ? t("ui_630") : t("ui_634")}</div>)}
+      {run.outputTruncated ? (<div className="terminal-card-note">{t("ui_631", { p0: run.outputFile ?? "" })}</div>) : null}
+    </article>);
+}
+function parseTerminalToolResult(message: AgentMessage, call?: AgentToolCall): TerminalRun {
+    const args = (call?.arguments && typeof call.arguments === "object" ? call.arguments : {}) as Record<string, unknown>;
+    let data: Record<string, unknown> = {};
+    let parsed = false;
+    try {
+        const value: unknown = JSON.parse(message.content);
+        if (value && typeof value === "object" && !Array.isArray(value)) {
+            data = value as Record<string, unknown>;
+            parsed = true;
+        }
+    }
+    catch {
+        parsed = false;
+    }
+    if (!parsed) {
+        return {
+            taskId: "",
+            callId: message.toolCallId ?? "",
+            command: typeof args.command === "string" ? args.command : "",
+            shell: typeof args.shell === "string" ? args.shell : "powershell",
+            cwd: typeof args.cwd === "string" ? args.cwd : "",
+            output: "",
+            status: "error",
+            exitCode: null,
+            durationMs: 0,
+            outputTruncated: false,
+            outputFile: null,
+            error: message.content,
+        };
+    }
+    const exitCode = typeof data.exitCode === "number" ? data.exitCode : null;
+    const timedOut = data.timedOut === true;
+    const cancelled = data.cancelled === true;
+    const error = typeof data.error === "string" ? data.error : null;
+    const status: TerminalStatus = cancelled ? "cancelled" : timedOut ? "timeout" : error ? "error" : exitCode === 0 ? "success" : "error";
+    return {
+        taskId: "",
+        callId: message.toolCallId ?? "",
+        command: typeof data.command === "string" ? data.command : typeof args.command === "string" ? args.command : "",
+        shell: typeof data.shell === "string" ? data.shell : typeof args.shell === "string" ? args.shell : "powershell",
+        cwd: typeof data.cwd === "string" ? data.cwd : typeof args.cwd === "string" ? args.cwd : "",
+        output: typeof data.output === "string" ? data.output : "",
+        status,
+        exitCode,
+        durationMs: typeof data.durationMs === "number" ? data.durationMs : 0,
+        outputTruncated: data.outputTruncated === true,
+        outputFile: typeof data.outputFile === "string" ? data.outputFile : null,
+        error,
+    };
+}
 function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch }: {
     onOpenSettings: (tab?: SettingsTab) => void;
     refreshOverview: () => Promise<void>;
@@ -442,6 +564,7 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch }: {
         reasoning: string;
         content: string;
     } | null>(null);
+    const [liveTerminal, setLiveTerminal] = useState<TerminalRun | null>(null);
     const [pendingUserText, setPendingUserText] = useState<string | null>(null);
     const [pendingAttachments, setPendingAttachments] = useState<ChatAttachmentInfo[]>([]);
     const [attachments, setAttachments] = useState<ComposerAttachment[]>([]);
@@ -545,6 +668,7 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch }: {
     useEffect(() => {
         let alive = true;
         let unlisten: (() => void) | undefined;
+        let unlistenTerminal: (() => void) | undefined;
         void listen<AgentStreamEvent>("agent-stream", (event) => {
             const payload = event.payload;
             if (!alive)
@@ -574,11 +698,54 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch }: {
                 unlisten = dispose;
             else
                 dispose();
+            })
+            .catch(() => { });
+        void listen<AgentTerminalEvent>("agent-terminal", (event) => {
+            const payload = event.payload;
+            if (!alive)
+                return;
+            if (payload.kind === "start") {
+                setLiveTerminal({
+                    taskId: payload.taskId,
+                    callId: payload.callId,
+                    command: payload.command,
+                    shell: payload.shell,
+                    cwd: payload.cwd,
+                    output: "",
+                    status: "running",
+                    exitCode: null,
+                    durationMs: 0,
+                    outputTruncated: false,
+                    outputFile: null,
+                    error: null,
+                });
+                return;
+            }
+            setLiveTerminal((current) => {
+                if (!current || current.callId !== payload.callId || current.taskId !== payload.taskId)
+                    return current;
+                if (payload.kind === "output")
+                    return { ...current, output: current.output + payload.delta };
+                if (payload.kind === "error")
+                    return { ...current, status: "error", error: payload.error ?? payload.delta };
+                if (payload.kind === "finish") {
+                    const status: TerminalStatus = payload.cancelled ? "cancelled" : payload.timedOut ? "timeout" : payload.exitCode === 0 ? "success" : "error";
+                    return { ...current, status, exitCode: payload.exitCode, durationMs: payload.durationMs };
+                }
+                return current;
+            });
+        })
+            .then((dispose) => {
+            if (alive)
+                unlistenTerminal = dispose;
+            else
+                dispose();
         })
             .catch(() => { });
         return () => {
             alive = false;
             unlisten?.();
+            unlistenTerminal?.();
         };
     }, []);
     useEffect(() => {
@@ -592,6 +759,8 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch }: {
         view?.pending.length,
         live?.reasoning.length,
         live?.content.length,
+        liveTerminal?.output.length,
+        liveTerminal?.status,
         pendingUserText,
         loadingHistory,
     ]);
@@ -750,6 +919,7 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch }: {
         }
         setLoadingHistory(true);
         setLive(null);
+        setLiveTerminal(null);
         stickToBottomRef.current = true;
         setError(null);
         try {
@@ -771,6 +941,7 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch }: {
         }
         setView(null);
         setLive(null);
+        setLiveTerminal(null);
         stickToBottomRef.current = true;
         setDraft("");
         setAttachments([]);
@@ -900,6 +1071,7 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch }: {
         }
         setSending(true);
         setLive(null);
+        setLiveTerminal(null);
         stickToBottomRef.current = true;
         setPendingUserText(text);
         setPendingAttachments(sentAttachments.map((item) => ({ name: item.name, chars: item.chars })));
@@ -925,6 +1097,7 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch }: {
         finally {
             setSending(false);
             setLive(null);
+            setLiveTerminal(null);
             setPendingUserText(null);
             setPendingAttachments([]);
             if (creatingTask)
@@ -936,6 +1109,7 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch }: {
             return;
         setDeciding(callId);
         setLive(null);
+        setLiveTerminal(null);
         stickToBottomRef.current = true;
         setError(null);
         try {
@@ -954,6 +1128,7 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch }: {
         finally {
             setDeciding(null);
             setLive(null);
+            setLiveTerminal(null);
         }
     };
     const cancelRun = async () => {
@@ -1082,6 +1257,11 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch }: {
     const activeTask = view ? tasks.find((task) => task.id === view.taskId) : undefined;
     const sessionActionsLocked = sending || deciding !== null || cancelling || live !== null;
     const messages = view?.messages ?? [];
+    const toolCallsById = new Map<string, AgentToolCall>();
+    for (const message of messages) {
+        for (const call of message.toolCalls)
+            toolCallsById.set(call.id, call);
+    }
     const hasConversation = messages.length > 0 || pendingCount > 0 || live !== null || pendingUserText !== null;
     const activeRunTaskId = live?.taskId ?? view?.taskId ?? null;
     const decidingTerminal = deciding !== null &&
@@ -1212,6 +1392,9 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch }: {
                 <p className="chat-welcome-note">{t("ui_058")}</p>
               </div>) : (messages.map((message) => {
             if (message.role === "tool") {
+                if (message.name === "run_terminal") {
+                    return (<TerminalCard key={message.id} run={parseTerminalToolResult(message, message.toolCallId ? toolCallsById.get(message.toolCallId) : undefined)}/>);
+                }
                 return (<details className="tool-result" key={message.id}>
                       <summary>{t("ui_059")}<span className="mono">{message.name ?? "tool"}</span>
                       </summary>
@@ -1222,6 +1405,8 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch }: {
                 message.content.length === 0 &&
                 message.toolCalls.length > 0 &&
                 !message.reasoningContent) {
+                if (message.toolCalls.every((call) => call.name === "run_terminal"))
+                    return null;
                 return (<div className="tool-call-note" key={message.id}>{t("ui_060")}{message.toolCalls.map((call) => call.name).join("、")}
                     </div>);
             }
@@ -1341,6 +1526,7 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch }: {
                     </div>))}
                 </div>
               </details>) : null}
+            {liveTerminal ? <TerminalCard run={liveTerminal}/> : null}
           </div>
 
           {error ? <div className="chat-error"><Notice tone="error">{error}</Notice></div> : null}

@@ -29,6 +29,8 @@ pub struct TerminalResult {
     pub duration_ms: u64,
 }
 
+pub type TerminalOutputCallback = Arc<dyn Fn(&str) + Send + Sync>;
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BackgroundTerminalTask {
@@ -144,6 +146,16 @@ pub fn run_command_cancellable(
     request: TerminalRequest,
     cancel: Option<&AtomicBool>,
 ) -> Result<TerminalResult, String> {
+    run_command_cancellable_with_output(request, cancel, None)
+}
+
+/// Same as `run_command_cancellable`, with an optional callback receiving
+/// decoded output chunks while the process is still running.
+pub fn run_command_cancellable_with_output(
+    request: TerminalRequest,
+    cancel: Option<&AtomicBool>,
+    on_output: Option<TerminalOutputCallback>,
+) -> Result<TerminalResult, String> {
     let command = request.command.trim();
     if command.is_empty() {
         return Err("命令不能为空".into());
@@ -238,6 +250,7 @@ pub fn run_command_cancellable(
         let mut writer = writer;
         let mut chunk = [0u8; 4096];
         let mut handled_cursor_queries = 0usize;
+        let mut emitted_bytes = 0usize;
         loop {
             match reader.read(&mut chunk) {
                 Ok(0) => break,
@@ -255,8 +268,29 @@ pub fn run_command_cancellable(
                         }
                         handled_cursor_queries = query_count;
                     }
+                    if let Some(callback) = on_output.as_ref() {
+                        let pending = &data[emitted_bytes..];
+                        let valid_len = match std::str::from_utf8(pending) {
+                            Ok(text) => text.len(),
+                            Err(error) => error.valid_up_to(),
+                        };
+                        if valid_len > 0 {
+                            let text = String::from_utf8_lossy(&pending[..valid_len]).into_owned();
+                            emitted_bytes += valid_len;
+                            drop(data);
+                            callback(&text);
+                        }
+                    }
                 }
                 Err(_) => break,
+            }
+        }
+        if let Some(callback) = on_output.as_ref() {
+            let data = reader_buffer.lock().unwrap_or_else(|e| e.into_inner());
+            if emitted_bytes < data.len() {
+                let text = String::from_utf8_lossy(&data[emitted_bytes..]).into_owned();
+                drop(data);
+                callback(&text);
             }
         }
         let _ = done_tx.send(());
@@ -921,6 +955,39 @@ mod tests {
             result.output.contains("hello-from-pty"),
             "output: {:?}",
             result.output
+        );
+    }
+
+    #[test]
+    fn run_command_streams_output_chunks_while_running() {
+        let chunks = Arc::new(Mutex::new(Vec::<String>::new()));
+        let chunks_for_callback = Arc::clone(&chunks);
+        let callback: Arc<dyn Fn(&str) + Send + Sync> = Arc::new(move |chunk: &str| {
+            chunks_for_callback
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push(chunk.to_string());
+        });
+        let result = run_command_cancellable_with_output(
+            TerminalRequest {
+                command: "Write-Output 'stream-hello'; Start-Sleep -Milliseconds 150; Write-Output 'stream-world'".into(),
+                shell: Some("powershell".into()),
+                cwd: None,
+                timeout_ms: Some(20_000),
+            },
+            None,
+            Some(callback),
+        )
+        .unwrap();
+        assert_eq!(result.exit_code, Some(0), "output: {:?}", result.output);
+        let collected = chunks.lock().unwrap_or_else(|e| e.into_inner()).join("");
+        assert!(
+            collected.contains("stream-hello"),
+            "streamed: {collected:?}"
+        );
+        assert!(
+            collected.contains("stream-world"),
+            "streamed: {collected:?}"
         );
     }
 

@@ -554,6 +554,17 @@ export const zhCN: Record<string, string> = {
   "ui_621": "命中 {p0} 个片段",
   "ui_622": "正在检索……",
   "ui_623": "分数 {p0}",
+  "ui_624": "终端",
+  "ui_625": "运行中",
+  "ui_626": "已完成",
+  "ui_627": "执行失败",
+  "ui_628": "已取消",
+  "ui_629": "已超时",
+  "ui_630": "等待输出……",
+  "ui_631": "输出已截断，完整内容保存在 {p0}",
+  "ui_632": "退出码 {p0}",
+  "ui_633": "耗时 {p0} ms",
+  "ui_634": "无输出",
 };
 
 export function t(key: string, params?: Record<string, unknown>): string {
