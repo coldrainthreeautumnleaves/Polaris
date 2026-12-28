@@ -1,10 +1,11 @@
 use chrono::Utc;
 use portable_pty::{ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_system};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 use tauri::Emitter;
 
@@ -30,6 +31,75 @@ pub struct TerminalResult {
 }
 
 pub type TerminalOutputCallback = Arc<dyn Fn(&str) + Send + Sync>;
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TerminalSessionOutcome {
+    pub session_id: Option<i32>,
+    pub command: String,
+    pub shell: String,
+    pub cwd: String,
+    pub output: String,
+    pub output_truncated: bool,
+    pub running: bool,
+    pub exit_code: Option<i32>,
+    pub timed_out: bool,
+    pub cancelled: bool,
+    pub duration_ms: u64,
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+struct SessionStatus {
+    running: bool,
+    exit_code: Option<i32>,
+    timed_out: bool,
+    cancelled: bool,
+}
+
+struct TerminalSession {
+    command: String,
+    shell: String,
+    cwd: String,
+    input_tx: Mutex<Option<mpsc::Sender<Vec<u8>>>>,
+    output: Arc<Mutex<Vec<u8>>>,
+    status: Arc<Mutex<SessionStatus>>,
+    cancel: Arc<AtomicBool>,
+    started: Instant,
+}
+
+impl TerminalSession {
+    fn write_input(&self, data: &[u8]) -> Result<(), String> {
+        let sender = self
+            .input_tx
+            .lock()
+            .map_err(|_| "终端会话输入状态已损坏".to_string())?
+            .clone()
+            .ok_or_else(|| "终端会话已结束".to_string())?;
+        sender
+            .send(data.to_vec())
+            .map_err(|_| "终端会话已结束".to_string())
+    }
+}
+
+pub struct TerminalSessionManager {
+    next_id: AtomicI32,
+    sessions: Mutex<HashMap<i32, Arc<TerminalSession>>>,
+}
+
+impl Default for TerminalSessionManager {
+    fn default() -> Self {
+        Self {
+            next_id: AtomicI32::new(1),
+            sessions: Mutex::new(HashMap::new()),
+        }
+    }
+}
+
+impl Drop for TerminalSessionManager {
+    fn drop(&mut self) {
+        self.kill_all();
+    }
+}
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -354,6 +424,348 @@ pub fn run_command_cancellable_with_output(
         cancelled,
         duration_ms: started.elapsed().as_millis() as u64,
     })
+}
+
+fn cap_session_output(output: String, max_chars: usize) -> (String, bool) {
+    let total = output.chars().count();
+    if total <= max_chars {
+        return (output, false);
+    }
+    let mut capped: String = output.chars().take(max_chars).collect();
+    capped.push('…');
+    (capped, true)
+}
+
+impl TerminalSessionManager {
+    fn cleanup_finished_sessions(&self) {
+        if let Ok(mut sessions) = self.sessions.lock() {
+            sessions.retain(|_, session| {
+                session
+                    .status
+                    .lock()
+                    .map(|status| status.running)
+                    .unwrap_or(false)
+            });
+        }
+    }
+
+    pub fn kill_all(&self) {
+        if let Ok(mut sessions) = self.sessions.lock() {
+            for session in sessions.values() {
+                session.cancel.store(true, Ordering::SeqCst);
+            }
+            sessions.clear();
+        }
+    }
+
+    pub fn session_meta(&self, session_id: i32) -> Option<(String, String, String)> {
+        let sessions = self.sessions.lock().ok()?;
+        let session = sessions.get(&session_id)?;
+        Some((
+            session.command.clone(),
+            session.shell.clone(),
+            session.cwd.clone(),
+        ))
+    }
+
+    fn wait_session(
+        session: &TerminalSession,
+        offset: usize,
+        yield_time_ms: u64,
+        on_output: Option<&TerminalOutputCallback>,
+    ) -> (String, SessionStatus) {
+        let deadline = Instant::now() + Duration::from_millis(yield_time_ms.clamp(250, 30_000));
+        let mut emitted = offset;
+        loop {
+            let (text, next_offset, status) = {
+                let data = session.output.lock().unwrap_or_else(|e| e.into_inner());
+                let next_offset = data.len();
+                let text = if next_offset > emitted {
+                    String::from_utf8_lossy(&data[emitted..next_offset]).into_owned()
+                } else {
+                    String::new()
+                };
+                let status = *session.status.lock().unwrap_or_else(|e| e.into_inner());
+                (text, next_offset, status)
+            };
+            if !text.is_empty() {
+                if let Some(callback) = on_output {
+                    callback(&text);
+                }
+                emitted = next_offset;
+            }
+            if !status.running || Instant::now() >= deadline {
+                let data = session.output.lock().unwrap_or_else(|e| e.into_inner());
+                let text = if data.len() > offset {
+                    String::from_utf8_lossy(&data[offset..]).into_owned()
+                } else {
+                    String::new()
+                };
+                return (text, status);
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+    }
+
+    pub fn exec_command(
+        &self,
+        request: TerminalRequest,
+        yield_time_ms: u64,
+        max_output_chars: usize,
+        on_output: Option<TerminalOutputCallback>,
+    ) -> Result<TerminalSessionOutcome, String> {
+        let command = request.command.trim().to_string();
+        if command.is_empty() {
+            return Err("命令不能为空".into());
+        }
+        let shell = request
+            .shell
+            .unwrap_or_else(|| "powershell".into())
+            .to_lowercase();
+        if shell == "wsl" || shell == "bash" {
+            return Err("WSL 终端在 v1.x 小版本中加入，当前版本未启用".into());
+        }
+        if !matches!(shell.as_str(), "powershell" | "pwsh" | "cmd") {
+            return Err(format!("不支持的终端类型：{shell}"));
+        }
+        let program = resolve_shell_program(&shell)
+            .ok_or_else(|| format!("找不到终端程序：{shell}（当前系统未安装或不在 PATH）"))?;
+        let cwd = request
+            .cwd
+            .filter(|value| !value.trim().is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(default_cwd);
+        if !cwd.is_dir() {
+            return Err(format!("工作目录不存在：{}", cwd.display()));
+        }
+        self.cleanup_finished_sessions();
+        if self
+            .sessions
+            .lock()
+            .map(|sessions| sessions.len() >= 64)
+            .unwrap_or(false)
+        {
+            return Err("终端会话过多（最多 64 个），请先等待或关闭已有会话".into());
+        }
+
+        let pty_system = native_pty_system();
+        let pair = pty_system
+            .openpty(PtySize {
+                rows: 40,
+                cols: 160,
+                pixel_width: 0,
+                pixel_height: 0,
+            })
+            .map_err(|e| format!("打开 ConPTY 失败：{e}"))?;
+        let mut builder = match shell.as_str() {
+            "cmd" => {
+                let mut b = CommandBuilder::new(&program);
+                b.args(["/D", "/S", "/C"]);
+                b.arg(&command);
+                b
+            }
+            "pwsh" => {
+                let mut b = CommandBuilder::new(&program);
+                b.args(["-NoLogo", "-NoProfile", "-Command"]);
+                b.arg(&command);
+                b
+            }
+            _ => {
+                let mut b = CommandBuilder::new(&program);
+                b.args(["-NoLogo", "-NoProfile", "-Command"]);
+                b.arg(&command);
+                b
+            }
+        };
+        builder.cwd(&cwd);
+        builder.env("TERM", "xterm-256color");
+        let mut child = pair
+            .slave
+            .spawn_command(builder)
+            .map_err(|e| format!("启动终端进程失败：{e}"))?;
+        drop(pair.slave);
+        let mut killer = child.clone_killer();
+        let pid = child.process_id();
+        let mut reader = pair
+            .master
+            .try_clone_reader()
+            .map_err(|e| format!("连接终端输出失败：{e}"))?;
+        let writer = pair
+            .master
+            .take_writer()
+            .map_err(|e| format!("连接终端输入失败：{e}"))?;
+        let master = pair.master;
+
+        let output = Arc::new(Mutex::new(Vec::<u8>::new()));
+        let status = Arc::new(Mutex::new(SessionStatus {
+            running: true,
+            ..Default::default()
+        }));
+        let cancel = Arc::new(AtomicBool::new(false));
+        let (input_tx, input_rx) = mpsc::channel::<Vec<u8>>();
+        let id = self.next_id.fetch_add(1, Ordering::SeqCst);
+        let cwd_display = cwd.to_string_lossy().into_owned();
+        let session = Arc::new(TerminalSession {
+            command: command.clone(),
+            shell: shell.clone(),
+            cwd: cwd_display.clone(),
+            input_tx: Mutex::new(Some(input_tx.clone())),
+            output: Arc::clone(&output),
+            status: Arc::clone(&status),
+            cancel: Arc::clone(&cancel),
+            started: Instant::now(),
+        });
+
+        let reader_output = Arc::clone(&output);
+        let reader_input = input_tx.clone();
+        std::thread::spawn(move || {
+            let mut chunk = [0u8; 4096];
+            let mut handled_cursor_queries = 0usize;
+            loop {
+                match reader.read(&mut chunk) {
+                    Ok(0) => break,
+                    Ok(n) => {
+                        let mut data = reader_output.lock().unwrap_or_else(|e| e.into_inner());
+                        data.extend_from_slice(&chunk[..n]);
+                        let query_count = data.windows(4).filter(|w| *w == b"\x1b[6n").count();
+                        if query_count > handled_cursor_queries {
+                            for _ in handled_cursor_queries..query_count {
+                                let _ = reader_input.send(b"\x1b[1;1R".to_vec());
+                            }
+                            handled_cursor_queries = query_count;
+                        }
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+        std::thread::spawn(move || {
+            let mut writer = writer;
+            for data in input_rx {
+                if writer.write_all(&data).is_err() {
+                    break;
+                }
+                let _ = writer.flush();
+            }
+        });
+        let session_status = Arc::clone(&status);
+        let session_cancel = Arc::clone(&cancel);
+        let started = session.started;
+        let timeout =
+            Duration::from_millis(request.timeout_ms.unwrap_or(300_000).clamp(1_000, 600_000));
+        std::thread::spawn(move || {
+            let _master = master;
+            loop {
+                if session_cancel.load(Ordering::SeqCst) {
+                    if let Some(pid) = pid {
+                        kill_process_tree(pid);
+                    }
+                    let _ = killer.kill();
+                    let _ = child.wait();
+                    let mut current = session_status.lock().unwrap_or_else(|e| e.into_inner());
+                    current.running = false;
+                    current.cancelled = true;
+                    break;
+                }
+                match child.try_wait() {
+                    Ok(Some(exit)) => {
+                        let mut current = session_status.lock().unwrap_or_else(|e| e.into_inner());
+                        current.running = false;
+                        current.exit_code = Some(exit.exit_code() as i32);
+                        break;
+                    }
+                    Ok(None) => {}
+                    Err(_) => {
+                        let mut current = session_status.lock().unwrap_or_else(|e| e.into_inner());
+                        current.running = false;
+                        current.exit_code = Some(1);
+                        break;
+                    }
+                }
+                if started.elapsed() >= timeout {
+                    if let Some(pid) = pid {
+                        kill_process_tree(pid);
+                    }
+                    let _ = killer.kill();
+                    let _ = child.wait();
+                    let mut current = session_status.lock().unwrap_or_else(|e| e.into_inner());
+                    current.running = false;
+                    current.timed_out = true;
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(25));
+            }
+        });
+
+        let (initial_output, initial_status) =
+            Self::wait_session(&session, 0, yield_time_ms, on_output.as_ref());
+        let running = initial_status.running;
+        if running && let Ok(mut sessions) = self.sessions.lock() {
+            sessions.insert(id, Arc::clone(&session));
+        }
+        let (capped, truncated) = cap_session_output(initial_output, max_output_chars);
+        Ok(TerminalSessionOutcome {
+            session_id: if running { Some(id) } else { None },
+            command,
+            shell,
+            cwd: cwd_display,
+            output: capped,
+            output_truncated: truncated,
+            running,
+            exit_code: initial_status.exit_code,
+            timed_out: initial_status.timed_out,
+            cancelled: initial_status.cancelled,
+            duration_ms: session.started.elapsed().as_millis() as u64,
+        })
+    }
+
+    pub fn write_stdin(
+        &self,
+        session_id: i32,
+        chars: &str,
+        yield_time_ms: u64,
+        max_output_chars: usize,
+        on_output: Option<TerminalOutputCallback>,
+    ) -> Result<TerminalSessionOutcome, String> {
+        let session = {
+            let sessions = self
+                .sessions
+                .lock()
+                .map_err(|_| "终端会话状态已损坏".to_string())?;
+            sessions
+                .get(&session_id)
+                .cloned()
+                .ok_or_else(|| "终端会话不存在或已结束".to_string())?
+        };
+        let offset = session
+            .output
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .len();
+        if !chars.is_empty() {
+            let _ = session.write_input(chars.as_bytes());
+        }
+        let (output, status) =
+            Self::wait_session(&session, offset, yield_time_ms, on_output.as_ref());
+        let running = status.running;
+        if !running && let Ok(mut sessions) = self.sessions.lock() {
+            sessions.remove(&session_id);
+        }
+        let (capped, truncated) = cap_session_output(output, max_output_chars);
+        Ok(TerminalSessionOutcome {
+            session_id: Some(session_id),
+            command: session.command.clone(),
+            shell: session.shell.clone(),
+            cwd: session.cwd.clone(),
+            output: capped,
+            output_truncated: truncated,
+            running,
+            exit_code: status.exit_code,
+            timed_out: status.timed_out,
+            cancelled: status.cancelled,
+            duration_ms: session.started.elapsed().as_millis() as u64,
+        })
+    }
 }
 
 #[tauri::command]
@@ -988,6 +1400,64 @@ mod tests {
         assert!(
             collected.contains("stream-world"),
             "streamed: {collected:?}"
+        );
+    }
+
+    #[test]
+    fn persistent_session_returns_id_and_write_stdin_collects_final_output() {
+        let manager = TerminalSessionManager::default();
+        let outcome = manager
+            .exec_command(
+                TerminalRequest {
+                    command: "Start-Sleep -Milliseconds 700; Write-Output 'session-done'".into(),
+                    shell: Some("powershell".into()),
+                    cwd: None,
+                    timeout_ms: Some(20_000),
+                },
+                250,
+                10_000,
+                None,
+            )
+            .unwrap();
+        assert!(outcome.running, "session should still be running");
+        let session_id = outcome
+            .session_id
+            .expect("running command should have a session id");
+        let final_outcome = manager
+            .write_stdin(session_id, "", 10_000, 10_000, None)
+            .unwrap();
+        assert!(!final_outcome.running);
+        assert_eq!(final_outcome.exit_code, Some(0));
+        assert!(
+            final_outcome.output.contains("session-done"),
+            "output: {:?}",
+            final_outcome.output
+        );
+    }
+
+    #[test]
+    fn quick_exec_command_finishes_without_a_session_id() {
+        let manager = TerminalSessionManager::default();
+        let outcome = manager
+            .exec_command(
+                TerminalRequest {
+                    command: "Write-Output 'quick-done'".into(),
+                    shell: Some("powershell".into()),
+                    cwd: None,
+                    timeout_ms: Some(20_000),
+                },
+                10_000,
+                10_000,
+                None,
+            )
+            .unwrap();
+        assert!(!outcome.running);
+        assert_eq!(outcome.session_id, None);
+        assert_eq!(outcome.exit_code, Some(0));
+        assert!(
+            outcome.output.contains("quick-done"),
+            "output: {:?}",
+            outcome.output
         );
     }
 

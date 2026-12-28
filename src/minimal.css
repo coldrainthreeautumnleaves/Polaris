@@ -561,115 +561,128 @@ body {
 .app-shell .chat-panel .terminal-card {
   max-width: min(780px, calc(100% - 36px));
   margin-left: 36px;
-  overflow: hidden;
-  background: var(--ui-surface);
-  border: 1px solid var(--ui-border);
-  border-radius: 12px;
-  box-shadow: 0 1px 2px rgba(24, 24, 27, 0.03);
+  padding: 2px 0 4px;
+  color: var(--ui-muted);
+  font-size: 12px;
 }
 
 .app-shell .terminal-card-head {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 9px 12px;
-  border-bottom: 1px solid var(--ui-border-soft);
+  align-items: baseline;
+  gap: 7px;
+  min-width: 0;
+}
+
+.app-shell .terminal-status-dot {
+  flex: 0 0 auto;
+  width: 6px;
+  height: 6px;
+  background: var(--ui-muted);
+  border-radius: 50%;
+}
+
+.app-shell .terminal-status-running {
+  background: var(--accent-600);
+  box-shadow: 0 0 0 3px rgba(79, 70, 229, 0.12);
+}
+
+.app-shell .terminal-status-success {
+  background: var(--ui-ok-ink);
+}
+
+.app-shell .terminal-status-error,
+.app-shell .terminal-status-timeout {
+  background: var(--ui-danger-ink);
 }
 
 .app-shell .terminal-card-title {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  min-width: 0;
+  flex: 0 0 auto;
   color: var(--ui-ink-soft);
   font-size: 12px;
   font-weight: 600;
 }
 
-.app-shell .terminal-card-shell {
-  padding: 1px 6px;
+.app-shell .terminal-card-session {
+  flex: 0 0 auto;
+  padding: 0 5px;
   color: var(--ui-muted);
   font-family: var(--ui-mono);
   font-size: 10.5px;
-  font-weight: 500;
   background: var(--ui-subtle);
-  border-radius: 5px;
+  border-radius: 4px;
+}
+
+.app-shell .terminal-card-command {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ui-ink);
+  font-family: var(--ui-mono);
+  font-size: 12px;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .app-shell .terminal-card-meta {
   display: flex;
   flex: 0 0 auto;
-  align-items: center;
-  gap: 8px;
-  color: var(--ui-muted);
-  font-size: 11px;
-}
-
-.app-shell .terminal-card-cwd {
-  padding: 7px 12px 0;
-  color: var(--ui-muted);
-  font-family: var(--ui-mono);
+  gap: 7px;
+  margin-left: auto;
+  color: var(--ui-faint);
   font-size: 10.5px;
-  overflow-wrap: anywhere;
 }
 
-.app-shell .terminal-command {
-  display: flex;
-  gap: 8px;
-  margin: 0;
-  padding: 8px 12px;
-  color: var(--ui-ink);
+.app-shell .terminal-output-preview {
+  margin: 2px 0 0 13px;
+  padding: 0;
+  color: var(--ui-muted);
   font-family: var(--ui-mono);
-  font-size: 12px;
-  line-height: 1.65;
+  font-size: 11.5px;
+  line-height: 1.55;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 
-.app-shell .terminal-command code {
-  font-family: inherit;
+.app-shell .terminal-details {
+  margin: 2px 0 0 13px;
+  color: var(--ui-muted);
+  font-size: 11px;
 }
 
-.app-shell .terminal-prompt {
-  flex: 0 0 auto;
-  color: var(--accent-600);
-  font-weight: 700;
+.app-shell .terminal-details summary {
+  cursor: pointer;
   user-select: none;
 }
 
-.app-shell .terminal-output {
-  max-height: 260px;
-  margin: 0;
-  padding: 10px 12px;
-  overflow: auto;
-  color: #e5e7eb;
-  font-family: var(--ui-mono);
-  font-size: 11.5px;
-  line-height: 1.65;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  background: #18181b;
-  border-top: 1px solid var(--ui-border-soft);
+.app-shell .terminal-details[open] + .terminal-output-preview {
+  display: none;
 }
 
-.app-shell .terminal-output-error {
-  color: #fecaca;
+.app-shell .terminal-output-full {
+  max-height: 260px;
+  margin: 4px 0 0;
+  padding: 6px 8px;
+  overflow: auto;
+  color: var(--ui-ink-soft);
+  font-family: var(--ui-mono);
+  font-size: 11px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: var(--ui-subtle);
+  border-radius: 6px;
 }
 
 .app-shell .terminal-empty {
-  padding: 10px 12px;
-  color: var(--ui-muted);
-  font-size: 11.5px;
-  border-top: 1px solid var(--ui-border-soft);
+  margin: 2px 0 0 13px;
+  color: var(--ui-faint);
+  font-size: 11px;
 }
 
 .app-shell .terminal-card-note {
-  padding: 7px 12px;
+  margin: 3px 0 0 13px;
   color: var(--ui-muted);
   font-size: 11px;
-  background: var(--ui-subtle);
-  border-top: 1px solid var(--ui-border-soft);
 }
 
 .app-shell .chat-panel .references-panel {

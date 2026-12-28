@@ -785,7 +785,7 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
     timedOut: false,
     cancelled: false,
     durationMs: 42,
-    output: "\u001b[32mhello\u001b[0m\r\nworld\r\n",
+    output: "\u001b[32mhello\u001b[0m\r\nworld\r\nline3\r\nline4\r\nline5\r\nline6\r\nline7\r\nline8\r\n",
     outputTruncated: false,
     outputFile: null,
   };
@@ -809,14 +809,20 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
   await page.waitForTimeout(350);
   const card = page.locator(".terminal-card");
   const cardText = (await card.innerText()).replace(/\s+/g, " ");
-  const outputText = await card.locator(".terminal-output").innerText();
+  const outputText = await card.locator(".terminal-output-preview").innerText();
+  const details = card.locator(".terminal-details");
+  const detailsCount = await details.count();
+  await details.locator("summary").click();
+  const fullOutputText = await details.locator(".terminal-output-full").innerText();
   console.log(
     "terminal-card:",
     "cards:", await card.count(),
     "command:", cardText.includes("Get-ChildItem"),
     "output:", outputText.includes("hello") && outputText.includes("world"),
+    "previewLimited:", !outputText.includes("line6") && fullOutputText.includes("line8"),
+    "details:", detailsCount,
     "ansiStripped:", !outputText.includes("\u001b"),
-    "status:", cardText.includes("已完成") && cardText.includes("退出码 0") && cardText.includes("耗时 42 ms"),
+    "status:", cardText.includes("已运行") && cardText.includes("退出码 0") && cardText.includes("耗时 42 ms"),
     "genericToolResult:", await page.locator(".tool-result").count(),
     "errors:", errors,
   );
@@ -870,7 +876,7 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
   console.log(
     "terminal-live:",
     "running:", running,
-    "finished:", finishedText.includes("已完成") && finishedText.includes("退出码 0") && finishedText.includes("耗时 123 ms"),
+    "finished:", finishedText.includes("已运行") && finishedText.includes("退出码 0") && finishedText.includes("耗时 123 ms"),
     "outputKept:", finishedText.includes("line one"),
     "errors:", errors,
   );

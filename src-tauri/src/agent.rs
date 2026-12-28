@@ -155,6 +155,8 @@ struct AgentTerminalEvent {
     cancelled: bool,
     duration_ms: u64,
     error: Option<String>,
+    running: bool,
+    session_id: Option<i32>,
 }
 
 #[derive(Debug, Default)]
@@ -873,6 +875,8 @@ fn build_system_prompt_with(
         "你是 Polaris（北极星）的本地 Agent（v1.0 开发中），在用户的 Windows 电脑上工作。\n\
          可用工具：\n\
          - run_terminal：通过系统级 ConPTY 执行 PowerShell / cmd 命令（需用户批准）。\n\
+         - exec_command：通过系统级 ConPTY 启动 PowerShell / cmd 命令，返回输出；若命令仍在运行会返回 session_id（需用户批准）。\n\
+         - write_stdin：向仍在运行的终端会话写入 stdin，或留空等待新输出（自动执行，不需要再次批准）。\n\
          - remember_memory：用户明确要求长期记住某件事时，写入全局记忆（需用户批准）。\n\
          - search_memory：按关键词搜索长期记忆（只读，自动执行）。\n\
          - list_files / read_file / search_files：列出、读取、搜索任务工作区内的文件（只读，自动执行）。\n\
@@ -881,6 +885,7 @@ fn build_system_prompt_with(
          规则：\n\
          - 需要批准的工具必须等待用户明确批准；不得声称执行了未获批准或未成功执行的操作。\n\
          - 命令失败时说明错误，不要编造结果。\n\
+         - 简单的一次性命令可用 run_terminal；需要持续运行、后台等待或交互输入的命令用 exec_command，之后用 write_stdin 继续等待或发送输入，不要重复启动同一命令。\n\
          - 启用的全局记忆与用户自定义提示词会作为设定与背景常驻；由记忆派生的知识库文件内容只在相关时注入。使用这些材料时标明来源，但不要主动提起无关内容。\n\
          - 用户说“记住 / 别忘了”时调用 remember_memory；不要把密码、密钥、令牌等敏感信息写入记忆。\n\
          - 知识库是由记忆自动派生的本地文件，没有单独的知识库写入工具；用户要求把资料记到知识库时调用 remember_memory，不要把密码、密钥、令牌等敏感信息写入记忆。\n\
@@ -1406,6 +1411,43 @@ fn tools_json() -> Value {
         {
             "type": "function",
             "function": {
+                "name": "exec_command",
+                "description": "在系统级 ConPTY 中启动一条 PowerShell 或 cmd 命令，返回已产生的输出；如果命令在等待时间内没有结束，会返回 session_id，之后可用 write_stdin 继续等待或向 stdin 写入输入。每次启动都必须先得到用户批准。",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "cmd": {"type": "string", "description": "要执行的命令"},
+                        "shell": {"type": "string", "enum": ["powershell", "pwsh", "cmd"], "description": "可选终端类型，默认 powershell"},
+                        "workdir": {"type": "string", "description": "可选工作目录，必须在任务工作区内；默认使用任务工作区"},
+                        "yield_time_ms": {"type": "integer", "minimum": 250, "maximum": 30000, "description": "等待输出的时间（毫秒），默认 10000；命令提前结束会立即返回"},
+                        "timeout_ms": {"type": "integer", "minimum": 1000, "maximum": 600000, "description": "会话最长运行时间（毫秒），默认 300000"}
+                    },
+                    "required": ["cmd"],
+                    "additionalProperties": false
+                }
+            }
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "write_stdin",
+                "description": "向仍在运行的终端会话写入字符（可为空，表示只等待/轮询），返回最近产生的输出。会话结束后返回最终退出码；不需要再次批准。",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "session_id": {"type": "integer", "description": "exec_command 返回的终端会话 ID"},
+                        "chars": {"type": "string", "description": "写入 stdin 的内容；留空表示只等待新输出"},
+                        "yield_time_ms": {"type": "integer", "minimum": 250, "maximum": 30000, "description": "等待输出的时间（毫秒）；写入时默认 250，空等待默认 5000"},
+                        "max_output_chars": {"type": "integer", "minimum": 500, "maximum": 100000, "description": "本次最多返回的输出字符数，默认 12000"}
+                    },
+                    "required": ["session_id"],
+                    "additionalProperties": false
+                }
+            }
+        },
+        {
+            "type": "function",
+            "function": {
                 "name": "remember_memory",
                 "description": "把一条值得长期保留的事实或偏好写进用户的全局记忆。用户说「记住…」「以后都…」「我的习惯是…」，或透露以后还用得上的偏好、约定、背景时使用；不要记一次性任务细节、临时结论或闲聊。调用必须经过用户批准；不要保存密码、密钥、令牌等敏感信息。写一次就够，不要每轮重复写。",
                 "parameters": {
@@ -1620,7 +1662,7 @@ fn has_repeated_tool_loop(
 
 fn tool_capability(name: &str) -> Option<&'static str> {
     match name {
-        "run_terminal" => Some("terminal.exec"),
+        "run_terminal" | "exec_command" | "write_stdin" => Some("terminal.exec"),
         "remember_memory" | "search_memory" => Some("memory.manage"),
         "list_files" | "read_file" | "search_files" => Some("filesystem.read"),
         "write_file" => Some("filesystem.write"),
@@ -1631,7 +1673,7 @@ fn tool_capability(name: &str) -> Option<&'static str> {
 
 fn tool_permission(name: &str) -> Option<&'static str> {
     match name {
-        "run_terminal" => Some("shell.exec"),
+        "run_terminal" | "exec_command" | "write_stdin" => Some("shell.exec"),
         "remember_memory" => Some("memory.write"),
         "search_memory" => Some("memory.read"),
         "list_files" | "read_file" | "search_files" => Some("filesystem.read"),
@@ -1646,7 +1688,12 @@ fn tool_permission(name: &str) -> Option<&'static str> {
 fn tool_is_low_impact(name: &str) -> bool {
     matches!(
         name,
-        "list_files" | "read_file" | "search_files" | "search_memory" | "save_task_checkpoint"
+        "list_files"
+            | "read_file"
+            | "search_files"
+            | "search_memory"
+            | "write_stdin"
+            | "save_task_checkpoint"
     )
 }
 
@@ -1660,6 +1707,9 @@ fn tool_is_low_impact(name: &str) -> bool {
 /// A mutating tool mislabelled L0 still requires approval: lowering a risk
 /// label can never silently turn a write into an automatic action.
 fn tool_requires_approval(name: &str, risk: &str) -> bool {
+    if name == "write_stdin" {
+        return false;
+    }
     match risk {
         "L0" | "L1" => !tool_is_low_impact(name),
         "L2" | "L3" | "L4" => true,
@@ -2329,6 +2379,290 @@ fn terminal_tool_result(
         "outputFile": output_file
     })
     .to_string()
+}
+
+fn terminal_output_callback(
+    app: &tauri::AppHandle,
+    task_id: &str,
+    call_id: &str,
+    command: &str,
+    shell: &str,
+    cwd: &str,
+    session_id: Option<i32>,
+) -> crate::terminal::TerminalOutputCallback {
+    let app = app.clone();
+    let task_id = task_id.to_string();
+    let call_id = call_id.to_string();
+    let command = command.to_string();
+    let shell = shell.to_string();
+    let cwd = cwd.to_string();
+    Arc::new(move |chunk: &str| {
+        emit_agent_terminal(
+            &app,
+            AgentTerminalEvent {
+                task_id: task_id.clone(),
+                call_id: call_id.clone(),
+                kind: "output".into(),
+                command: command.clone(),
+                shell: shell.clone(),
+                cwd: cwd.clone(),
+                delta: chunk.to_string(),
+                exit_code: None,
+                timed_out: false,
+                cancelled: false,
+                duration_ms: 0,
+                error: None,
+                running: true,
+                session_id,
+            },
+        );
+    })
+}
+
+fn terminal_session_outcome_json(outcome: &crate::terminal::TerminalSessionOutcome) -> String {
+    json!({
+        "command": outcome.command,
+        "shell": outcome.shell,
+        "cwd": outcome.cwd,
+        "sessionId": outcome.session_id,
+        "output": outcome.output,
+        "outputTruncated": outcome.output_truncated,
+        "running": outcome.running,
+        "exitCode": outcome.exit_code,
+        "timedOut": outcome.timed_out,
+        "cancelled": outcome.cancelled,
+        "durationMs": outcome.duration_ms
+    })
+    .to_string()
+}
+
+fn emit_terminal_session_finish(
+    app: &tauri::AppHandle,
+    task_id: &str,
+    call_id: &str,
+    outcome: &crate::terminal::TerminalSessionOutcome,
+) {
+    emit_agent_terminal(
+        app,
+        AgentTerminalEvent {
+            task_id: task_id.to_string(),
+            call_id: call_id.to_string(),
+            kind: "finish".into(),
+            command: outcome.command.clone(),
+            shell: outcome.shell.clone(),
+            cwd: outcome.cwd.clone(),
+            delta: String::new(),
+            exit_code: outcome.exit_code,
+            timed_out: outcome.timed_out,
+            cancelled: outcome.cancelled,
+            duration_ms: outcome.duration_ms,
+            error: None,
+            running: outcome.running,
+            session_id: outcome.session_id,
+        },
+    );
+}
+
+fn execute_terminal_session_tool(
+    app: &tauri::AppHandle,
+    state: &tauri::State<'_, AppState>,
+    task_id: &str,
+    call_id: &str,
+    name: &str,
+    arguments: &Value,
+) -> String {
+    if name == "write_stdin" {
+        let Some(session_id) = arguments
+            .get("session_id")
+            .and_then(Value::as_i64)
+            .map(|value| value as i32)
+        else {
+            return json!({"error": "缺少 session_id 参数"}).to_string();
+        };
+        let Some((command, shell, cwd)) = state.terminal_sessions.session_meta(session_id) else {
+            return json!({"error": "终端会话不存在或已结束"}).to_string();
+        };
+        let chars = arguments
+            .get("chars")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let yield_time_ms = arguments
+            .get("yield_time_ms")
+            .and_then(Value::as_u64)
+            .unwrap_or(if chars.is_empty() { 5_000 } else { 250 })
+            .clamp(250, 30_000);
+        let max_output_chars = arguments
+            .get("max_output_chars")
+            .and_then(Value::as_u64)
+            .unwrap_or(12_000)
+            .clamp(500, 100_000) as usize;
+        emit_agent_terminal(
+            app,
+            AgentTerminalEvent {
+                task_id: task_id.to_string(),
+                call_id: call_id.to_string(),
+                kind: "start".into(),
+                command: command.clone(),
+                shell: shell.clone(),
+                cwd: cwd.clone(),
+                delta: String::new(),
+                exit_code: None,
+                timed_out: false,
+                cancelled: false,
+                duration_ms: 0,
+                error: None,
+                running: true,
+                session_id: Some(session_id),
+            },
+        );
+        let callback = terminal_output_callback(
+            app,
+            task_id,
+            call_id,
+            &command,
+            &shell,
+            &cwd,
+            Some(session_id),
+        );
+        return match state.terminal_sessions.write_stdin(
+            session_id,
+            chars,
+            yield_time_ms,
+            max_output_chars,
+            Some(callback),
+        ) {
+            Ok(outcome) => {
+                emit_terminal_session_finish(app, task_id, call_id, &outcome);
+                terminal_session_outcome_json(&outcome)
+            }
+            Err(error) => {
+                emit_agent_terminal(
+                    app,
+                    AgentTerminalEvent {
+                        task_id: task_id.to_string(),
+                        call_id: call_id.to_string(),
+                        kind: "error".into(),
+                        command,
+                        shell,
+                        cwd,
+                        delta: error.clone(),
+                        exit_code: None,
+                        timed_out: false,
+                        cancelled: false,
+                        duration_ms: 0,
+                        error: Some(error.clone()),
+                        running: false,
+                        session_id: Some(session_id),
+                    },
+                );
+                json!({"error": error}).to_string()
+            }
+        };
+    }
+
+    let cmd = arguments
+        .get("cmd")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .trim()
+        .to_string();
+    if cmd.is_empty() {
+        return json!({"error": "缺少 cmd 参数"}).to_string();
+    }
+    let shell = arguments
+        .get("shell")
+        .and_then(Value::as_str)
+        .unwrap_or("powershell")
+        .to_string();
+    let workspace = {
+        let Ok(conn) = state.db.lock() else {
+            return json!({"error": "数据库状态已损坏（锁被污染）"}).to_string();
+        };
+        match task_workspace_dir(&conn, task_id) {
+            Ok(workspace) => workspace,
+            Err(error) => return json!({"error": error}).to_string(),
+        }
+    };
+    let cwd =
+        match resolve_terminal_cwd(&workspace, arguments.get("workdir").and_then(Value::as_str)) {
+            Ok(cwd) => cwd,
+            Err(error) => return json!({"error": error}).to_string(),
+        };
+    let cwd_display = portable_path_display(&cwd);
+    let yield_time_ms = arguments
+        .get("yield_time_ms")
+        .and_then(Value::as_u64)
+        .unwrap_or(10_000)
+        .clamp(250, 30_000);
+    let timeout_ms = arguments
+        .get("timeout_ms")
+        .and_then(Value::as_u64)
+        .map(|value| value.clamp(1_000, 600_000));
+    let max_output_chars = arguments
+        .get("max_output_chars")
+        .and_then(Value::as_u64)
+        .unwrap_or(12_000)
+        .clamp(500, 100_000) as usize;
+    emit_agent_terminal(
+        app,
+        AgentTerminalEvent {
+            task_id: task_id.to_string(),
+            call_id: call_id.to_string(),
+            kind: "start".into(),
+            command: cmd.clone(),
+            shell: shell.clone(),
+            cwd: cwd_display.clone(),
+            delta: String::new(),
+            exit_code: None,
+            timed_out: false,
+            cancelled: false,
+            duration_ms: 0,
+            error: None,
+            running: true,
+            session_id: None,
+        },
+    );
+    let callback =
+        terminal_output_callback(app, task_id, call_id, &cmd, &shell, &cwd_display, None);
+    let request = TerminalRequest {
+        command: cmd.clone(),
+        shell: Some(shell.clone()),
+        cwd: Some(cwd_display.clone()),
+        timeout_ms: Some(timeout_ms.unwrap_or(300_000)),
+    };
+    match state.terminal_sessions.exec_command(
+        request,
+        yield_time_ms,
+        max_output_chars,
+        Some(callback),
+    ) {
+        Ok(outcome) => {
+            emit_terminal_session_finish(app, task_id, call_id, &outcome);
+            terminal_session_outcome_json(&outcome)
+        }
+        Err(error) => {
+            emit_agent_terminal(
+                app,
+                AgentTerminalEvent {
+                    task_id: task_id.to_string(),
+                    call_id: call_id.to_string(),
+                    kind: "error".into(),
+                    command: cmd,
+                    shell,
+                    cwd: cwd_display,
+                    delta: error.clone(),
+                    exit_code: None,
+                    timed_out: false,
+                    cancelled: false,
+                    duration_ms: 0,
+                    error: Some(error.clone()),
+                    running: false,
+                    session_id: None,
+                },
+            );
+            json!({"error": error}).to_string()
+        }
+    }
 }
 
 pub(crate) fn contains_sensitive_secret(text: &str) -> bool {
@@ -3885,9 +4219,13 @@ async fn run_model_step(
                 continue;
             }
 
-            if name == "run_terminal" {
+            if name == "run_terminal" || name == "exec_command" {
                 let command = arguments
-                    .get("command")
+                    .get(if name == "run_terminal" {
+                        "command"
+                    } else {
+                        "cmd"
+                    })
                     .and_then(Value::as_str)
                     .unwrap_or_default();
                 if !command.trim().is_empty()
@@ -3933,7 +4271,9 @@ async fn run_model_step(
             } else {
                 // Read-only local tools run automatically; their tool results
                 // are added to the history before the next model call.
-                let result = if name == "save_task_checkpoint" {
+                let result = if name == "write_stdin" {
+                    execute_terminal_session_tool(app, state, task_id, id, name, &arguments)
+                } else if name == "save_task_checkpoint" {
                     execute_task_checkpoint_tool(&conn, task_id, &arguments)
                 } else if is_file_tool(name) {
                     match task_workspace_dir(&conn, task_id) {
@@ -4246,6 +4586,8 @@ pub async fn agent_decide_tool(
                                             cancelled: false,
                                             duration_ms: 0,
                                             error: None,
+                                            running: true,
+                                            session_id: None,
                                         },
                                     );
                                     let output_app = app.clone();
@@ -4271,6 +4613,8 @@ pub async fn agent_decide_tool(
                                                     cancelled: false,
                                                     duration_ms: 0,
                                                     error: None,
+                                                    running: true,
+                                                    session_id: None,
                                                 },
                                             );
                                         });
@@ -4306,6 +4650,8 @@ pub async fn agent_decide_tool(
                                                     cancelled: result.cancelled,
                                                     duration_ms: result.duration_ms,
                                                     error: None,
+                                                    running: false,
+                                                    session_id: None,
                                                 },
                                             );
                                             terminal_tool_result(
@@ -4333,6 +4679,8 @@ pub async fn agent_decide_tool(
                                                     cancelled: false,
                                                     duration_ms: 0,
                                                     error: Some(error.clone()),
+                                                    running: false,
+                                                    session_id: None,
                                                 },
                                             );
                                             json!({
@@ -4350,6 +4698,17 @@ pub async fn agent_decide_tool(
                         }
                     }
                 }
+            }
+            "exec_command" | "write_stdin" => {
+                let arguments = parse_arguments(&pending.arguments);
+                execute_terminal_session_tool(
+                    &app,
+                    &state,
+                    &task_id,
+                    &call_id,
+                    &pending.name,
+                    &arguments,
+                )
             }
             "remember_memory" | "search_memory" => {
                 let conn = lock_db(&state)?;
@@ -5022,6 +5381,8 @@ mod tests {
     #[test]
     fn tool_approval_policy_classifies_tools() {
         assert!(tool_requires_approval("run_terminal", "L2"));
+        assert!(tool_requires_approval("exec_command", "L2"));
+        assert!(!tool_requires_approval("write_stdin", "L2"));
         assert!(tool_requires_approval("remember_memory", "L1"));
         assert!(tool_requires_approval("write_file", "L1"));
         assert!(!tool_requires_approval("search_memory", "L1"));
@@ -5033,6 +5394,8 @@ mod tests {
         assert!(tool_requires_approval("write_file", "L0"));
         assert!(tool_requires_approval("run_terminal", "unknown"));
         assert_eq!(tool_capability("run_terminal"), Some("terminal.exec"));
+        assert_eq!(tool_capability("exec_command"), Some("terminal.exec"));
+        assert_eq!(tool_capability("write_stdin"), Some("terminal.exec"));
         assert_eq!(tool_capability("search_memory"), Some("memory.manage"));
         assert_eq!(tool_capability("remember_knowledge"), None);
         assert_eq!(tool_capability("search_knowledge"), None);
@@ -5040,6 +5403,8 @@ mod tests {
         assert_eq!(tool_capability("write_file"), Some("filesystem.write"));
         assert_eq!(tool_capability("unknown"), None);
         assert_eq!(tool_permission("run_terminal"), Some("shell.exec"));
+        assert_eq!(tool_permission("exec_command"), Some("shell.exec"));
+        assert_eq!(tool_permission("write_stdin"), Some("shell.exec"));
         assert_eq!(tool_permission("search_memory"), Some("memory.read"));
         assert_eq!(tool_permission("remember_memory"), Some("memory.write"));
         assert_eq!(tool_permission("remember_knowledge"), None);

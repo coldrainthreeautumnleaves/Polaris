@@ -28,6 +28,7 @@ pub struct AppState {
     pub pauses: Mutex<HashMap<String, Arc<AtomicBool>>>,
     pub terminal_cancellations: Mutex<HashMap<String, Arc<AtomicBool>>>,
     pub background_terminals: Mutex<HashMap<String, Arc<terminal::BackgroundTerminalHandle>>>,
+    pub terminal_sessions: Arc<terminal::TerminalSessionManager>,
     pub interactive_terminal: Mutex<Option<terminal::InteractiveTerminalSession>>,
     pub auto_memory: Arc<auto_memory::AutoMemoryRuntime>,
 }
@@ -91,6 +92,7 @@ pub fn run() {
                 pauses: Mutex::new(HashMap::new()),
                 terminal_cancellations: Mutex::new(HashMap::new()),
                 background_terminals: Mutex::new(HashMap::new()),
+                terminal_sessions: Arc::new(terminal::TerminalSessionManager::default()),
                 interactive_terminal: Mutex::new(None),
                 auto_memory: Arc::new(auto_memory::AutoMemoryRuntime::default()),
             });

@@ -318,6 +318,8 @@ type AgentTerminalEvent = {
     cancelled: boolean;
     durationMs: number;
     error?: string | null;
+    running?: boolean;
+    sessionId?: number | null;
 };
 type TerminalStatus = "running" | "success" | "error" | "timeout" | "cancelled";
 type TerminalRun = {
@@ -333,6 +335,7 @@ type TerminalRun = {
     outputTruncated: boolean;
     outputFile: string | null;
     error: string | null;
+    sessionId: number | null;
 };
 type PendingCall = {
     callId: string;
@@ -471,23 +474,28 @@ function terminalStatusLabel(status: TerminalStatus): string {
 function TerminalCard({ run }: {
     run: TerminalRun;
 }) {
-    const tone = run.status === "running" ? "accent" : run.status === "success" ? "ok" : run.status === "cancelled" ? "neutral" : "warn";
+    const displayText = cleanTerminalOutput(run.output || run.error || "");
+    const lines = displayText ? displayText.split("\n") : [];
+    const preview = lines.slice(0, 5).join("\n");
+    const hasMore = lines.length > 5;
     return (<article className={`terminal-card terminal-card-${run.status}`}>
       <div className="terminal-card-head">
+        <span className={`terminal-status-dot terminal-status-${run.status}`} aria-hidden="true"/>
         <div className="terminal-card-title">
-          <SquareTerminal size={14} aria-hidden="true"/>
-          <span>{t("ui_624")}</span>
-          <span className="terminal-card-shell">{run.shell}</span>
+          <span>{terminalStatusLabel(run.status)}</span>
         </div>
+        {run.sessionId !== null && run.sessionId !== undefined ? (<span className="terminal-card-session">{t("ui_636", { p0: String(run.sessionId) })}</span>) : null}
+        <code className="terminal-card-command" title={`${run.shell}${run.cwd ? ` · ${run.cwd}` : ""}\n${run.command}`}>{run.command}</code>
         <div className="terminal-card-meta">
           {run.exitCode !== null ? <span>{t("ui_632", { p0: String(run.exitCode) })}</span> : null}
           {run.durationMs > 0 ? <span>{t("ui_633", { p0: String(run.durationMs) })}</span> : null}
-          <Tag tone={tone}>{terminalStatusLabel(run.status)}</Tag>
         </div>
       </div>
-      {run.cwd ? <div className="terminal-card-cwd">{run.cwd}</div> : null}
-      <pre className="terminal-command"><span className="terminal-prompt" aria-hidden="true">›</span><code>{run.command}</code></pre>
-      {run.output ? (<pre className="terminal-output">{cleanTerminalOutput(run.output)}</pre>) : run.error ? (<pre className="terminal-output terminal-output-error">{cleanTerminalOutput(run.error)}</pre>) : (<div className="terminal-empty">{run.status === "running" ? t("ui_630") : t("ui_634")}</div>)}
+      {hasMore ? (<details className="terminal-details">
+          <summary>{t("ui_635", { p0: String(lines.length) })}</summary>
+          <pre className="terminal-output-full">{displayText}</pre>
+        </details>) : null}
+      {preview ? (<pre className="terminal-output-preview">{preview}</pre>) : (<div className="terminal-empty">{run.status === "running" ? t("ui_630") : t("ui_634")}</div>)}
       {run.outputTruncated ? (<div className="terminal-card-note">{t("ui_631", { p0: run.outputFile ?? "" })}</div>) : null}
     </article>);
 }
@@ -506,12 +514,15 @@ function parseTerminalToolResult(message: AgentMessage, call?: AgentToolCall): T
         parsed = false;
     }
     if (!parsed) {
+        const command = typeof args.cmd === "string" ? args.cmd : typeof args.command === "string" ? args.command : "";
+        const shell = typeof args.shell === "string" ? args.shell : "powershell";
+        const cwd = typeof args.workdir === "string" ? args.workdir : typeof args.cwd === "string" ? args.cwd : "";
         return {
             taskId: "",
             callId: message.toolCallId ?? "",
-            command: typeof args.command === "string" ? args.command : "",
-            shell: typeof args.shell === "string" ? args.shell : "powershell",
-            cwd: typeof args.cwd === "string" ? args.cwd : "",
+            command,
+            shell,
+            cwd,
             output: "",
             status: "error",
             exitCode: null,
@@ -519,19 +530,24 @@ function parseTerminalToolResult(message: AgentMessage, call?: AgentToolCall): T
             outputTruncated: false,
             outputFile: null,
             error: message.content,
+            sessionId: null,
         };
     }
     const exitCode = typeof data.exitCode === "number" ? data.exitCode : null;
     const timedOut = data.timedOut === true;
     const cancelled = data.cancelled === true;
+    const running = data.running === true;
     const error = typeof data.error === "string" ? data.error : null;
-    const status: TerminalStatus = cancelled ? "cancelled" : timedOut ? "timeout" : error ? "error" : exitCode === 0 ? "success" : "error";
+    const status: TerminalStatus = running ? "running" : cancelled ? "cancelled" : timedOut ? "timeout" : error ? "error" : exitCode === 0 ? "success" : "error";
+    const command = typeof data.command === "string" ? data.command : typeof args.cmd === "string" ? args.cmd : typeof args.command === "string" ? args.command : "";
+    const shell = typeof data.shell === "string" ? data.shell : typeof args.shell === "string" ? args.shell : "powershell";
+    const cwd = typeof data.cwd === "string" ? data.cwd : typeof args.workdir === "string" ? args.workdir : typeof args.cwd === "string" ? args.cwd : "";
     return {
         taskId: "",
         callId: message.toolCallId ?? "",
-        command: typeof data.command === "string" ? data.command : typeof args.command === "string" ? args.command : "",
-        shell: typeof data.shell === "string" ? data.shell : typeof args.shell === "string" ? args.shell : "powershell",
-        cwd: typeof data.cwd === "string" ? data.cwd : typeof args.cwd === "string" ? args.cwd : "",
+        command,
+        shell,
+        cwd,
         output: typeof data.output === "string" ? data.output : "",
         status,
         exitCode,
@@ -539,6 +555,7 @@ function parseTerminalToolResult(message: AgentMessage, call?: AgentToolCall): T
         outputTruncated: data.outputTruncated === true,
         outputFile: typeof data.outputFile === "string" ? data.outputFile : null,
         error,
+        sessionId: typeof data.sessionId === "number" ? data.sessionId : null,
     };
 }
 function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch }: {
@@ -718,6 +735,7 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch }: {
                     outputTruncated: false,
                     outputFile: null,
                     error: null,
+                    sessionId: payload.sessionId ?? null,
                 });
                 return;
             }
@@ -729,8 +747,8 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch }: {
                 if (payload.kind === "error")
                     return { ...current, status: "error", error: payload.error ?? payload.delta };
                 if (payload.kind === "finish") {
-                    const status: TerminalStatus = payload.cancelled ? "cancelled" : payload.timedOut ? "timeout" : payload.exitCode === 0 ? "success" : "error";
-                    return { ...current, status, exitCode: payload.exitCode, durationMs: payload.durationMs };
+                    const status: TerminalStatus = payload.running ? "running" : payload.cancelled ? "cancelled" : payload.timedOut ? "timeout" : payload.exitCode === 0 ? "success" : "error";
+                    return { ...current, status, exitCode: payload.exitCode, durationMs: payload.durationMs, sessionId: payload.sessionId ?? current.sessionId };
                 }
                 return current;
             });
@@ -1395,7 +1413,7 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch }: {
                 <p className="chat-welcome-note">{t("ui_058")}</p>
               </div>) : (messages.map((message) => {
             if (message.role === "tool") {
-                if (message.name === "run_terminal") {
+                if (message.name === "run_terminal" || message.name === "exec_command" || message.name === "write_stdin") {
                     return (<TerminalCard key={message.id} run={parseTerminalToolResult(message, message.toolCallId ? toolCallsById.get(message.toolCallId) : undefined)}/>);
                 }
                 return (<details className="tool-result" key={message.id}>
@@ -1476,7 +1494,7 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch }: {
             const memoryContent = typeof args.content === "string" ? args.content : "";
             const filePath = typeof args.path === "string" ? args.path : "";
             const fileContent = memoryContent;
-            if (deciding === call.callId && call.name === "run_terminal" && liveTerminal?.callId === call.callId)
+            if (deciding === call.callId && (call.name === "run_terminal" || call.name === "exec_command") && liveTerminal?.callId === call.callId)
                 return null;
             const approvalSummary = isTerminal
                 ? t("ui_066") : isMemory
