@@ -406,22 +406,6 @@ body {
   line-height: 1.4;
 }
 
-.app-shell .chat-connection-chip {
-  gap: 7px;
-  padding: 0;
-  color: var(--ui-muted);
-  font-size: 11.5px;
-  background: transparent;
-  border: 0;
-  border-radius: 0;
-}
-
-.app-shell .chat-connection-dot {
-  width: 6px;
-  height: 6px;
-  box-shadow: 0 0 0 3px rgba(58, 159, 123, 0.12);
-}
-
 .app-shell .chat-main > .notice {
   width: min(840px, calc(100% - 64px));
   margin: 14px auto 0;

@@ -650,6 +650,10 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
   const { browser, page, errors } = await open(makeMocks());
   await page.screenshot({ path: path.join(outDir, "ui-01-chat-empty.png") });
   console.log("chat-empty:", (await page.locator("body").innerText()).slice(0, 500));
+  const connectionChipCount = await page.locator(".chat-connection-chip").count();
+  const voiceBeforeSend = await page.locator(".composer-actions .composer-voice").evaluate((element) => element.nextElementSibling?.matches('button[type="submit"]') ?? false);
+  const actionOrder = await page.locator(".composer-actions > *").evaluateAll((nodes) => nodes.map((node) => node.className));
+  console.log("chat-chrome:", "connectionChip", connectionChipCount, "voiceBeforeSend", voiceBeforeSend, "actions", JSON.stringify(actionOrder));
   console.log("errors:", errors);
 
   await page.locator(".sidebar-settings-button").click();

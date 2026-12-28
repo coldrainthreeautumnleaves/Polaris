@@ -1182,8 +1182,6 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch }: {
               </span>) : null}
             <h1>{optimisticTaskTitle ?? (activeTask ? activeTask.title : t("ui_050"))}</h1>
           </div>
-          {modelReady === true ? (<span className="chat-connection-chip">
-              <span className="chat-connection-dot" aria-hidden="true"/>{t("ui_051")}</span>) : null}
         </header>
 
         {modelReady === false ? (<Notice tone="info">{t("ui_052")}<button className="link-button" onClick={() => onOpenSettings("provider")}>{t("ui_053")}</button>{t("ui_054")}</Notice>) : null}
@@ -1371,10 +1369,6 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch }: {
                 <span className="small muted composer-hint">{t("ui_088")}</span>
               </div>
               <div className="composer-actions">
-                <button className={`button button-small composer-voice${voiceListening ? " is-listening" : ""}`} type="button" disabled={!voiceInputSupported || sending || pendingCount > 0 || deciding !== null} aria-label={voiceListening ? t("ui_413") : t("ui_412")} aria-pressed={voiceListening} onClick={toggleVoiceInput}>
-                  {voiceListening ? <Square size={11}/> : <Mic size={14}/>}
-                  {voiceListening ? t("ui_414") : t("ui_412")}
-                </button>
                 <div className="composer-preferences" ref={preferencesRef}>
                   <button className="composer-model-trigger" type="button" disabled={preferenceLocked} aria-haspopup="dialog" aria-expanded={preferencesOpen} aria-label={t("ui_516")} title={modelListError ? t("ui_526", { p0: modelListError }) : (modelConfig?.chatModel ?? t("ui_525"))} onClick={() => setPreferencesOpen((open) => !open)}>
                     <span className="composer-model-name">{currentModelLabel}</span>
@@ -1408,8 +1402,12 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch }: {
                         })}
                         </div>
                       </div>
-                    </div>) : null}
+                  </div>) : null}
                 </div>
+                <button className={`button button-small composer-voice${voiceListening ? " is-listening" : ""}`} type="button" disabled={!voiceInputSupported || sending || pendingCount > 0 || deciding !== null} aria-label={voiceListening ? t("ui_413") : t("ui_412")} aria-pressed={voiceListening} onClick={toggleVoiceInput}>
+                  {voiceListening ? <Square size={11}/> : <Mic size={14}/>}
+                  {voiceListening ? t("ui_414") : t("ui_412")}
+                </button>
                 {live !== null || decidingTerminal ? (<button className="button button-primary composer-stop" type="button" disabled={cancelling || !activeRunTaskId} onClick={() => void cancelRun()}>
                     {cancelling ? <RefreshCw size={15} className="spin"/> : <Square size={15}/>}
                     {cancelling ? t("ui_092") : t("ui_093")}
