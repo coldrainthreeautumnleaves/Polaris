@@ -172,22 +172,10 @@ type BackgroundTerminalTask = {
     finishedAt: string | null;
     durationMs: number | null;
 };
-type ShellInfo = {
-    id: string;
-    label: string;
-    available: boolean;
-};
-type InteractiveTerminalInfo = {
-    sessionId: string;
+type KernelTerminalInfo = {
+    conversationId: string;
     shell: string;
     cwd: string;
-    pid: number | null;
-};
-type InteractiveTerminalEvent = {
-    sessionId: string;
-    kind: "output" | "exit";
-    data?: number[];
-    exitCode?: number | null;
 };
 type ModelConfigView = {
     baseUrl: string;
@@ -586,10 +574,11 @@ function mergeTerminalSessionRun(messages: AgentMessage[], message: AgentMessage
     }
     return merged;
 }
-function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch }: {
+function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch, onActiveTaskChange }: {
     onOpenSettings: (tab?: SettingsTab) => void;
     refreshOverview: () => Promise<void>;
     settingsEpoch: number;
+    onActiveTaskChange?: (taskId: string | null) => void;
 }) {
     const [view, setView] = useState<AgentView | null>(null);
     const [draft, setDraft] = useState("");
@@ -1319,6 +1308,9 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch }: {
     }
     const hasConversation = messages.length > 0 || pendingCount > 0 || live !== null || pendingUserText !== null;
     const activeRunTaskId = live?.taskId ?? view?.taskId ?? null;
+    useEffect(() => {
+        onActiveTaskChange?.(activeRunTaskId);
+    }, [activeRunTaskId, onActiveTaskChange]);
     const decidingTerminal = deciding !== null &&
         (view?.pending.some((call) => call.callId === deciding && call.name === "run_terminal") ?? false);
     const availableModels: ChatModelOption[] = [];
@@ -2384,15 +2376,10 @@ function RemindersPage() {
       </section>
     </div>);
 }
-function TerminalPage({ defaultCwd }: {
+function TerminalPage({ defaultCwd, conversationId }: {
     defaultCwd: string;
+    conversationId: string;
 }) {
-    const [shell, setShell] = useState<"powershell" | "pwsh" | "cmd">("powershell");
-    const [shells, setShells] = useState<ShellInfo[]>([
-        { id: "powershell", label: "Windows PowerShell", available: true },
-        { id: "pwsh", label: "PowerShell 7", available: true },
-        { id: "cmd", label: "cmd", available: true },
-    ]);
     const [cwd, setCwd] = useState(defaultCwd);
     const [command, setCommand] = useState("");
     const [result, setResult] = useState<TerminalResult | null>(null);
@@ -2402,7 +2389,7 @@ function TerminalPage({ defaultCwd }: {
     const [backgroundStarting, setBackgroundStarting] = useState(false);
     const [backgroundBusy, setBackgroundBusy] = useState<string | null>(null);
     const [error, setError] = useState<string | null>(null);
-    const [interactiveSession, setInteractiveSession] = useState<InteractiveTerminalInfo | null>(null);
+    const [interactiveConnected, setInteractiveConnected] = useState(false);
     const [interactiveBusy, setInteractiveBusy] = useState(false);
     const [interactiveError, setInteractiveError] = useState<string | null>(null);
     const [terminalTab, setTerminalTab] = useState<"interactive" | "command">("interactive");
@@ -2411,7 +2398,10 @@ function TerminalPage({ defaultCwd }: {
     const interactiveHostRef = useRef<HTMLDivElement | null>(null);
     const interactiveTerminalRef = useRef<XTerm | null>(null);
     const interactiveFitRef = useRef<FitAddon | null>(null);
-    const interactiveSessionIdRef = useRef<string | null>(null);
+    const interactiveConnectedRef = useRef(false);
+    const terminalLineRef = useRef("");
+    const terminalCwdRef = useRef(cwd);
+    const terminalDataRef = useRef<(data: string) => void>(() => { });
     const refreshBackgroundTasks = useCallback(async () => {
         try {
             setBackgroundTasks(await invoke<BackgroundTerminalTask[]>("list_background_terminal_tasks"));
@@ -2430,26 +2420,30 @@ function TerminalPage({ defaultCwd }: {
         if (!cwd && defaultCwd)
             setCwd(defaultCwd);
     }, [defaultCwd, cwd]);
+    // The panel is a view of the active conversation's kernel terminal: when
+    // the conversation changes, the view switches to that conversation's
+    // session and shows its current directory.
     useEffect(() => {
+        interactiveConnectedRef.current = false;
+        setInteractiveConnected(false);
+        terminalLineRef.current = "";
+        const terminal = interactiveTerminalRef.current;
+        terminal?.reset();
+        terminal?.clear();
         let alive = true;
-        void invoke<ShellInfo[]>("list_shells")
-            .then((list) => {
+        void invoke<KernelTerminalInfo>("kernel_terminal_info", {
+            conversationId,
+            defaultCwd: defaultCwd || null,
+        }).then((info) => {
             if (!alive)
                 return;
-            setShells(list);
-            setShell((current) => {
-                const currentInfo = list.find((item) => item.id === current);
-                if (currentInfo?.available)
-                    return current;
-                const fallback = list.find((item) => item.available);
-                return (fallback?.id as typeof current) ?? current;
-            });
-        })
-            .catch(() => { });
+            terminalCwdRef.current = info.cwd;
+            setCwd(info.cwd);
+        }).catch(() => { });
         return () => {
             alive = false;
         };
-    }, []);
+    }, [conversationId]);
     useEffect(() => {
         const host = interactiveHostRef.current;
         if (!host)
@@ -2476,14 +2470,6 @@ function TerminalPage({ defaultCwd }: {
         const fit = () => {
             try {
                 fitAddon.fit();
-                const sessionId = interactiveSessionIdRef.current;
-                if (sessionId) {
-                    void invoke("resize_interactive_terminal", {
-                        sessionId,
-                        rows: terminal.rows,
-                        cols: terminal.cols,
-                    }).catch(() => { });
-                }
             }
             catch {
                 // The host is not laid out yet; ResizeObserver will retry.
@@ -2492,50 +2478,94 @@ function TerminalPage({ defaultCwd }: {
         fit();
         const observer = new ResizeObserver(() => fit());
         observer.observe(host);
-        const dataDisposable = terminal.onData((data) => {
-            const sessionId = interactiveSessionIdRef.current;
-            if (sessionId) {
-                void invoke("write_interactive_terminal", { sessionId, data }).catch(() => { });
-            }
-        });
-        let disposed = false;
-        let unlisten: (() => void) | undefined;
-        void listen<InteractiveTerminalEvent>("interactive-terminal-event", (event) => {
-            const payload = event.payload;
-            if (payload.sessionId !== interactiveSessionIdRef.current)
-                return;
-            if (payload.kind === "output" && payload.data) {
-                terminal.write(new Uint8Array(payload.data));
-                return;
-            }
-            if (payload.kind === "exit") {
-                interactiveSessionIdRef.current = null;
-                setInteractiveSession(null);
-                terminal.write(`\r\n\r\n${t("ui_377")}\r\n`);
-            }
-        }).then((dispose) => {
-            if (disposed)
-                dispose();
-            else
-                unlisten = dispose;
-        }).catch(() => { });
+        const dataDisposable = terminal.onData((data) => terminalDataRef.current(data));
         interactiveTerminalRef.current = terminal;
         interactiveFitRef.current = fitAddon;
         return () => {
-            disposed = true;
-            unlisten?.();
             observer.disconnect();
             dataDisposable.dispose();
             terminal.dispose();
             interactiveTerminalRef.current = null;
             interactiveFitRef.current = null;
-            const sessionId = interactiveSessionIdRef.current;
-            interactiveSessionIdRef.current = null;
-            if (sessionId) {
-                void invoke("close_interactive_terminal", { sessionId }).catch(() => { });
-            }
         };
     }, []);
+    const kernelPrompt = (dir: string) => `PS ${dir}> `;
+    const refreshKernelCwd = async () => {
+        try {
+            const info = await invoke<KernelTerminalInfo>("kernel_terminal_info", {
+                conversationId,
+                defaultCwd: defaultCwd || null,
+            });
+            terminalCwdRef.current = info.cwd;
+            setCwd(info.cwd);
+            return info.cwd;
+        }
+        catch {
+            return terminalCwdRef.current;
+        }
+    };
+    const runKernelLine = async (line: string) => {
+        const terminal = interactiveTerminalRef.current;
+        if (!terminal)
+            return;
+        setInteractiveBusy(true);
+        try {
+            const response = await invoke<TerminalResult>("kernel_terminal_exec", {
+                conversationId,
+                command: line,
+                cwd: terminalCwdRef.current || null,
+                timeoutMs: 120000,
+                runId: crypto.randomUUID(),
+            });
+            if (response.output)
+                terminal.write(stripAnsi(response.output).replace(/\r?\n/g, "\r\n") + "\r\n");
+            if (response.cancelled)
+                terminal.write(`[${t("ui_042")}]\r\n`);
+            else if (response.timedOut)
+                terminal.write(`[${t("ui_149")}]\r\n`);
+        }
+        catch (err) {
+            terminal.write(errorText(err).replace(/\r?\n/g, "\r\n") + "\r\n");
+        }
+        finally {
+            await refreshKernelCwd();
+            setInteractiveBusy(false);
+            if (interactiveConnectedRef.current) {
+                terminal.write(kernelPrompt(terminalCwdRef.current));
+                terminal.focus();
+            }
+        }
+    };
+    terminalDataRef.current = (data: string) => {
+        const terminal = interactiveTerminalRef.current;
+        if (!terminal || !interactiveConnectedRef.current)
+            return;
+        for (const ch of data) {
+            if (ch === "\r") {
+                terminal.write("\r\n");
+                const line = terminalLineRef.current;
+                terminalLineRef.current = "";
+                if (line.trim())
+                    void runKernelLine(line);
+                else
+                    terminal.write(kernelPrompt(terminalCwdRef.current));
+            }
+            else if (ch === "\x7f") {
+                if (terminalLineRef.current.length > 0) {
+                    terminalLineRef.current = terminalLineRef.current.slice(0, -1);
+                    terminal.write("\b \b");
+                }
+            }
+            else if (ch === "\x03") {
+                terminalLineRef.current = "";
+                terminal.write("^C\r\n" + kernelPrompt(terminalCwdRef.current));
+            }
+            else if (ch >= " ") {
+                terminalLineRef.current += ch;
+                terminal.write(ch);
+            }
+        }
+    };
     const run = async (event?: FormEvent) => {
         event?.preventDefault();
         if (!command.trim() || running)
@@ -2547,16 +2577,15 @@ function TerminalPage({ defaultCwd }: {
         const runId = crypto.randomUUID();
         runIdRef.current = runId;
         try {
-            const response = await invoke<TerminalResult>("run_terminal_command", {
-                request: {
-                    command: command.trim(),
-                    shell,
-                    cwd: cwd.trim() || null,
-                    timeoutMs: 120000,
-                },
+            const response = await invoke<TerminalResult>("kernel_terminal_exec", {
+                conversationId,
+                command: command.trim(),
+                cwd: cwd.trim() || null,
+                timeoutMs: 120000,
                 runId,
             });
             setResult(response);
+            await refreshKernelCwd();
         }
         catch (err) {
             setError(errorText(err));
@@ -2592,7 +2621,7 @@ function TerminalPage({ defaultCwd }: {
             await invoke<BackgroundTerminalTask>("run_terminal_command_background", {
                 request: {
                     command: command.trim(),
-                    shell,
+                    shell: "powershell",
                     cwd: cwd.trim() || null,
                     timeoutMs: 600000,
                 },
@@ -2644,20 +2673,22 @@ function TerminalPage({ defaultCwd }: {
         const terminal = interactiveTerminalRef.current;
         if (!terminal)
             return;
-        const sessionId = crypto.randomUUID();
-        interactiveSessionIdRef.current = sessionId;
         setInteractiveBusy(true);
         setInteractiveError(null);
-        terminal.reset();
-        terminal.clear();
-        terminal.focus();
         try {
-            const info = await invoke<InteractiveTerminalInfo>("start_interactive_terminal", {
-                sessionId,
-                shell,
-                cwd: cwd.trim() || null,
+            const info = await invoke<KernelTerminalInfo>("kernel_terminal_info", {
+                conversationId,
+                defaultCwd: defaultCwd || null,
             });
-            setInteractiveSession(info);
+            terminal.reset();
+            terminal.clear();
+            terminalCwdRef.current = info.cwd;
+            setCwd(info.cwd);
+            terminalLineRef.current = "";
+            interactiveConnectedRef.current = true;
+            setInteractiveConnected(true);
+            terminal.write(`Polaris kernel terminal · ${info.shell} · ${info.cwd}\r\n`);
+            terminal.write(kernelPrompt(info.cwd));
             requestAnimationFrame(() => {
                 try {
                     interactiveFitRef.current?.fit();
@@ -2665,51 +2696,32 @@ function TerminalPage({ defaultCwd }: {
                 catch {
                     // Ignore transient layout races while the panel is opening.
                 }
-                const current = interactiveTerminalRef.current;
-                if (current) {
-                    void invoke("resize_interactive_terminal", {
-                        sessionId,
-                        rows: current.rows,
-                        cols: current.cols,
-                    }).catch(() => { });
-                    current.focus();
-                }
+                terminal.focus();
             });
         }
         catch (err) {
-            interactiveSessionIdRef.current = null;
-            setInteractiveSession(null);
             setInteractiveError(errorText(err));
         }
         finally {
             setInteractiveBusy(false);
         }
     };
-    const closeInteractive = async () => {
-        const sessionId = interactiveSessionIdRef.current;
-        if (!sessionId || interactiveBusy)
+    const closeInteractive = () => {
+        if (interactiveBusy)
             return;
-        interactiveSessionIdRef.current = null;
-        setInteractiveSession(null);
-        setInteractiveBusy(true);
-        setInteractiveError(null);
-        try {
-            await invoke<boolean>("close_interactive_terminal", { sessionId });
-        }
-        catch (err) {
-            setInteractiveError(errorText(err));
-        }
-        finally {
-            setInteractiveBusy(false);
-        }
+        interactiveConnectedRef.current = false;
+        setInteractiveConnected(false);
+        terminalLineRef.current = "";
+        const terminal = interactiveTerminalRef.current;
+        terminal?.reset();
+        terminal?.clear();
     };
     const backgroundStatusLabel = (status: BackgroundTerminalTask["status"]) => status === "running"
         ? t("ui_148") : status === "completed"
         ? t("ui_041") : status === "cancelled"
         ? t("ui_042") : status === "timed_out"
         ? t("ui_149") : t("ui_150");
-    const example = shell === "cmd" ? "cd" : "Get-Location";
-    const interactiveShellAvailable = shells.find((item) => item.id === shell)?.available !== false;
+    const example = "Get-Location";
     return (<div className="page-stack">
       <section className="panel terminal-panel interactive-terminal-panel terminal-workspace">
         <div className="panel-header">
@@ -2730,22 +2742,16 @@ function TerminalPage({ defaultCwd }: {
         </div>
 
         <div className="interactive-terminal-controls terminal-shared-controls">
-          <label className="field interactive-terminal-shell-field">
-            <span>{t("ui_155")}</span>
-            <select aria-label={t("ui_376")} value={shell} disabled={terminalTab === "interactive" && (interactiveSession !== null || interactiveBusy)} onChange={(event) => setShell(event.target.value as typeof shell)}>
-              {shells.map((item) => (<option key={item.id} value={item.id} disabled={!item.available}>{item.label}{item.available ? "" : t("ui_157")}</option>))}
-            </select>
-          </label>
           <label className="field interactive-terminal-cwd-field">
             <span>{t("ui_158")}</span>
-            <input value={cwd} disabled={terminalTab === "interactive" && (interactiveSession !== null || interactiveBusy)} onChange={(event) => setCwd(event.target.value)} spellCheck={false}/>
+            <input value={cwd} disabled={terminalTab === "interactive" && (interactiveConnected || interactiveBusy)} onChange={(event) => setCwd(event.target.value)} spellCheck={false}/>
           </label>
           {terminalTab === "interactive" ? (<div className="interactive-terminal-buttons">
-              <button className="button button-primary" type="button" disabled={interactiveBusy || !interactiveShellAvailable} onClick={() => void startInteractive()}>
-                {interactiveBusy ? (interactiveSession ? t("ui_375") : t("ui_371")) : interactiveSession ? t("ui_374") : t("ui_370")}
+              <button className="button button-primary" type="button" disabled={interactiveBusy} onClick={() => void startInteractive()}>
+                {interactiveBusy ? t("ui_371") : interactiveConnected ? t("ui_374") : t("ui_370")}
               </button>
-              {interactiveSession ? (<button className="button button-small" type="button" disabled={interactiveBusy} onClick={() => void closeInteractive()}>
-                  {interactiveBusy ? t("ui_373") : t("ui_372")}
+              {interactiveConnected ? (<button className="button button-small" type="button" disabled={interactiveBusy} onClick={() => closeInteractive()}>
+                  {t("ui_372")}
                 </button>) : null}
             </div>) : null}
         </div>
@@ -2754,8 +2760,8 @@ function TerminalPage({ defaultCwd }: {
           {interactiveError ? <Notice tone="error">{interactiveError}</Notice> : null}
           <div className="interactive-terminal-host" ref={interactiveHostRef} aria-label={t("ui_368")}/>
           <p className="small muted interactive-terminal-meta">
-            {interactiveSession
-                ? t("ui_378", { p0: interactiveSession.shell, p1: interactiveSession.cwd })
+            {interactiveConnected
+                ? t("ui_378", { p0: "powershell", p1: cwd })
                 : t("ui_379")}
           </p>
         </div>
@@ -2764,7 +2770,7 @@ function TerminalPage({ defaultCwd }: {
           <form onSubmit={run}>
             <label className="field">
               <span>{t("ui_159")}</span>
-              <textarea ref={inputRef} rows={3} value={command} onChange={(event) => setCommand(event.target.value)} placeholder={shell === "cmd" ? t("ui_160") : t("ui_161")} spellCheck={false} onKeyDown={(event) => {
+              <textarea ref={inputRef} rows={3} value={command} onChange={(event) => setCommand(event.target.value)} placeholder={t("ui_161")} spellCheck={false} onKeyDown={(event) => {
                 if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
                     void run(event);
                 }
@@ -3921,7 +3927,7 @@ function AppearancePage({ theme, onThemeChange, }: {
 /* ------------------------------------------------------------------ */
 /* App shell                                                            */
 /* ------------------------------------------------------------------ */
-function SettingsHub({ tab, onTabChange, overview, refreshOverview, theme, onThemeChange, onClose, }: {
+function SettingsHub({ tab, onTabChange, overview, refreshOverview, theme, onThemeChange, onClose, activeTaskId, }: {
     tab: SettingsTab;
     onTabChange: (tab: SettingsTab) => void;
     overview: Overview | null;
@@ -3929,6 +3935,7 @@ function SettingsHub({ tab, onTabChange, overview, refreshOverview, theme, onThe
     theme: ThemeId;
     onThemeChange: (theme: ThemeId) => void;
     onClose: () => void;
+    activeTaskId: string | null;
 }) {
     const current = SETTINGS_TABS.find((item) => item.id === tab) ?? SETTINGS_TABS[0];
     const closeButtonRef = useRef<HTMLButtonElement>(null);
@@ -4018,7 +4025,7 @@ function SettingsHub({ tab, onTabChange, overview, refreshOverview, theme, onThe
               {tab === "provider" ? <ProviderSettingsPage /> : null}
               {tab === "data" ? <DataSettingsPage overview={overview} refreshOverview={refreshOverview}/> : null}
               {tab === "memory" ? <MemoryPage refreshOverview={refreshOverview}/> : null}
-              {tab === "terminal" ? <TerminalPage defaultCwd={overview?.defaultCwd ?? ""}/> : null}
+              {tab === "terminal" ? <TerminalPage defaultCwd={overview?.defaultCwd ?? ""} conversationId={activeTaskId ?? "default"}/> : null}
               {tab === "capabilities" ? <CapabilitiesPage /> : null}
               {tab === "appearance" ? <AppearancePage theme={theme} onThemeChange={onThemeChange}/> : null}
               {tab === "reminders" ? <RemindersPage /> : null}
@@ -4098,6 +4105,7 @@ export default function App() {
     const [settingsOpen, setSettingsOpen] = useState(false);
     const [settingsTab, setSettingsTab] = useState<SettingsTab>("provider");
     const [settingsEpoch, setSettingsEpoch] = useState(0);
+    const [activeTaskId, setActiveTaskId] = useState<string | null>(null);
     const [theme, setTheme] = useState<ThemeId>(loadStoredTheme);
     const [overview, setOverview] = useState<Overview | null>(null);
     const [bootError, setBootError] = useState<string | null>(null);
@@ -4216,9 +4224,9 @@ export default function App() {
         </div>) : null}
 
       <main className="app-main">
-        <ChatPage onOpenSettings={openSettings} refreshOverview={refreshOverview} settingsEpoch={settingsEpoch}/>
+        <ChatPage onOpenSettings={openSettings} refreshOverview={refreshOverview} settingsEpoch={settingsEpoch} onActiveTaskChange={setActiveTaskId}/>
       </main>
 
-      {settingsOpen ? (<SettingsHub tab={settingsTab} onTabChange={setSettingsTab} overview={overview} refreshOverview={refreshOverview} theme={theme} onThemeChange={setTheme} onClose={closeSettings}/>) : null}
+      {settingsOpen ? (<SettingsHub tab={settingsTab} onTabChange={setSettingsTab} overview={overview} refreshOverview={refreshOverview} theme={theme} onThemeChange={setTheme} onClose={closeSettings} activeTaskId={activeTaskId}/>) : null}
     </div>);
 }

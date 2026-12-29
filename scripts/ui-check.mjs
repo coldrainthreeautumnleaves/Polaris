@@ -125,11 +125,6 @@ function makeMocks(overrides = {}) {
     list_tasks: [],
     list_memories: memories,
     list_capabilities: capabilities,
-    list_shells: [
-      { id: "powershell", label: "Windows PowerShell", available: true },
-      { id: "cmd", label: "cmd", available: true },
-      { id: "pwsh", label: "PowerShell 7", available: false },
-    ],
     ...overrides,
   };
 }
@@ -320,9 +315,24 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
             exportedAt: new Date().toISOString(),
           };
         }
-        if (cmd === "run_terminal_command") {
+        if (cmd === "cancel_terminal_command") {
+          terminalCancelled = true;
+          return true;
+        }
+        if (cmd === "kernel_terminal_info") {
+          return {
+            conversationId: args.conversationId,
+            shell: "powershell",
+            cwd: "C:\\Users\\demo",
+          };
+        }
+        if (cmd === "kernel_terminal_exec") {
+          window.__kernelTerminalCalls = [
+            ...(window.__kernelTerminalCalls ?? []),
+            { conversationId: args.conversationId, command: args.command, cwd: args.cwd ?? null },
+          ];
           terminalCancelled = false;
-          const command = args.request?.command ?? "";
+          const command = args.command ?? "";
           if (command.includes("long task")) {
             for (let i = 0; i < 100; i += 1) {
               if (terminalCancelled) {
@@ -344,10 +354,6 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
             cancelled: false,
             durationMs: 10,
           };
-        }
-        if (cmd === "cancel_terminal_command") {
-          terminalCancelled = true;
-          return true;
         }
         if (cmd === "run_terminal_command_background") {
           const request = args.request ?? {};
@@ -412,31 +418,6 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
           mockData.list_background_terminal_tasks = remaining;
           return list.length - remaining.length;
         }
-        if (cmd === "start_interactive_terminal") {
-          window.__interactiveTerminalInputs = [];
-          emitTauri("interactive-terminal-event", {
-            sessionId: args.sessionId,
-            kind: "output",
-            data: Array.from(new TextEncoder().encode("Mock ConPTY ready\r\nPS> ")),
-          });
-          return {
-            sessionId: args.sessionId,
-            shell: args.shell ?? "powershell",
-            cwd: args.cwd ?? "C:\\Users\\demo",
-            pid: 4242,
-          };
-        }
-        if (cmd === "write_interactive_terminal") {
-          window.__interactiveTerminalInputs = [...(window.__interactiveTerminalInputs ?? []), args.data];
-          emitTauri("interactive-terminal-event", {
-            sessionId: args.sessionId,
-            kind: "output",
-            data: Array.from(new TextEncoder().encode(`\r\nmock-input:${JSON.stringify(args.data)}\r\nPS> `)),
-          });
-          return null;
-        }
-        if (cmd === "resize_interactive_terminal") return null;
-        if (cmd === "close_interactive_terminal") return true;
         if (cmd === "save_model_config") {
           const input = args.input ?? {};
           const current = mockData.get_model_config ?? {};
@@ -1723,7 +1704,7 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
   await browser.close();
 }
 
-// 23) Persistent interactive terminal renders xterm content and forwards keyboard input.
+// 23) The terminal panel is a view of the conversation's kernel terminal.
 {
   const { browser, page, errors } = await open(makeMocks());
   await page.waitForTimeout(300);
@@ -1733,14 +1714,14 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
   const xterm = page.locator(".interactive-terminal-host .xterm");
   await xterm.waitFor({ timeout: 3000 });
   await page.getByRole("button", { name: "启动终端" }).click();
-  await page.waitForTimeout(500);
+  await page.waitForTimeout(400);
   const panelText = (await page.locator(".interactive-terminal-panel").innerText()).replace(/\s+/g, " ");
   const hostText = await page.locator(".interactive-terminal-host").innerText();
   await page.locator(".xterm-helper-textarea").focus();
   await page.keyboard.type("dir");
   await page.keyboard.press("Enter");
-  await page.waitForTimeout(400);
-  const inputs = await page.evaluate(() => window.__interactiveTerminalInputs ?? []);
+  await page.waitForTimeout(500);
+  const calls = await page.evaluate(() => window.__kernelTerminalCalls ?? []);
   const echoed = await page.locator(".interactive-terminal-host").innerText();
   await page.screenshot({ path: path.join(outDir, "ui-27-interactive-terminal.png") });
   await page.getByRole("button", { name: "关闭终端" }).click();
@@ -1752,11 +1733,11 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
     "started:",
     panelText.includes("当前 Shell：powershell"),
     "banner:",
-    hostText.includes("Mock ConPTY ready"),
+    hostText.includes("Polaris kernel terminal"),
     "forwarded:",
-    inputs.join("").includes("dir"),
+    calls.some((call) => call.command === "dir" && call.conversationId === "default"),
     "echoed:",
-    echoed.includes("mock-input:"),
+    echoed.includes("mock output: dir"),
     "closed:",
     (await page.getByRole("button", { name: "启动终端" }).count()) === 1,
     "errors:",
