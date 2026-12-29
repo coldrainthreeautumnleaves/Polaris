@@ -2302,12 +2302,22 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
   const chromeStyle = await page.evaluate(() => {
     const chrome = document.querySelector(".window-chrome");
     const backdrop = document.querySelector(".settings-backdrop");
+    const chromeBox = chrome.getBoundingClientRect();
+    const style = getComputedStyle(chrome);
     return {
-      chromeBackground: getComputedStyle(chrome).backgroundImage,
+      chromeBackground: style.backgroundImage,
+      chromeColor: style.backgroundColor,
       backdropBackground: backdrop ? getComputedStyle(backdrop).backgroundColor : "",
+      backdropCoversChrome: backdrop
+        ? (() => {
+            const box = backdrop.getBoundingClientRect();
+            return box.top <= chromeBox.top && box.left <= chromeBox.left && box.right >= chromeBox.right && box.bottom >= chromeBox.bottom;
+          })()
+        : false,
     };
   });
-  const dimmed = chromeStyle.chromeBackground.includes("rgb(167, 167, 168)") && chromeStyle.chromeBackground.includes("rgb(164, 164, 165)");
+  const chromePaintsNothing = chromeStyle.chromeBackground === "none" && /rgba\(\d+, \d+, \d+, 0\)/.test(chromeStyle.chromeColor);
+  const dimmed = chromePaintsNothing && chromeStyle.backdropCoversChrome;
   await page.screenshot({ path: path.join(outDir, "ui-40-window-controls-visible.png") });
   console.log(
     "window-controls-visible:",
@@ -2316,7 +2326,9 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
     "hit", allHit,
     "aboveBackdrop", aboveBackdrop,
     "visibleColor", visibleColor,
-    "dimmedWithBackdrop", dimmed,
+    "chromePaintsNothing", chromePaintsNothing,
+    "backdropCoversChrome", chromeStyle.backdropCoversChrome,
+    "showsRealBackdrop", dimmed,
     "controls", JSON.stringify(controls),
     "errors:", errors,
   );

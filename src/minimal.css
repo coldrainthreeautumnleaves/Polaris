@@ -153,26 +153,18 @@ body {
   z-index: 300;
 }
 
-/* When a modal backdrop is open the window bar stays above it (so the
-   controls remain clickable) but takes the backdrop's dimmed colour, so
-   there is no bright strip above the greyed-out canvas. */
+/* When a modal backdrop is open the window bar stays above it so the controls
+   remain clickable, but it paints nothing of its own: the fixed backdrop
+   covers the whole window including this strip, so the bar shows the real
+   dimmed canvas underneath (same colour and left / right shading as the area
+   just below it) instead of a flat grey band. */
 .app-shell:has(.settings-backdrop) .window-chrome,
-.app-shell:has(.confirm-backdrop) .window-chrome {
-  background: linear-gradient(90deg, #a7a7a8 0 224px, #a4a4a5 224px 100%);
-}
-
-.app-shell:has(.provider-dialog-backdrop) .window-chrome {
-  background: linear-gradient(90deg, #a2a2a4 0 224px, #9f9fa1 224px 100%);
-}
-
-/* Accent themes keep the same dimmed chrome while a backdrop is open. */
+.app-shell:has(.confirm-backdrop) .window-chrome,
+.app-shell:has(.provider-dialog-backdrop) .window-chrome,
 .app-shell[data-theme]:has(.settings-backdrop) .window-chrome,
-.app-shell[data-theme]:has(.confirm-backdrop) .window-chrome {
-  background: linear-gradient(90deg, #a7a7a8 0 224px, #a4a4a5 224px 100%);
-}
-
+.app-shell[data-theme]:has(.confirm-backdrop) .window-chrome,
 .app-shell[data-theme]:has(.provider-dialog-backdrop) .window-chrome {
-  background: linear-gradient(90deg, #a2a2a4 0 224px, #9f9fa1 224px 100%);
+  background: transparent;
 }
 
 .app-shell .chat-layout {
