@@ -21,12 +21,12 @@
   --ui-shadow-card: 0 1px 2px rgba(24, 24, 27, 0.03);
   --ui-shadow-modal: 0 24px 72px rgba(24, 24, 27, 0.16), 0 2px 8px rgba(24, 24, 27, 0.05);
   --ui-sidebar-bg: linear-gradient(180deg, #fdfdfe 0%, #f7f7fa 100%);
-  --ui-chat-bg:
+  /* The two soft accent glows of the chat canvas (no base colour: the shell
+     paints the base underneath, so this layer can be sized per region). */
+  --ui-chat-glows:
     radial-gradient(1000px 520px at 82% -12%, rgb(var(--accent-rgb) / 0.10), transparent 62%),
-    radial-gradient(760px 420px at 6% 108%, rgb(var(--accent-rgb) / 0.055), transparent 64%),
-    var(--ui-canvas);
-  --ui-header-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.92), rgba(255, 255, 255, 0.74));
-  --ui-chrome-bg: linear-gradient(90deg, #fdfdfe 0 224px, var(--ui-canvas) 224px 100%);
+    radial-gradient(760px 420px at 6% 108%, rgb(var(--accent-rgb) / 0.055), transparent 64%);
+  --ui-chrome-bg: transparent;
   --ui-card-bg: linear-gradient(180deg, #ffffff, #fdfdff);
   --ui-panel-shadow: 0 6px 20px rgba(24, 24, 27, 0.035);
   --ui-button-bg: linear-gradient(135deg, var(--accent-600), var(--accent-800));
@@ -96,7 +96,15 @@ body {
 /* ------------------------------------------------------------------ */
 
 .app-shell[data-theme] {
-  background: var(--ui-canvas);
+  /* One continuous backdrop for the whole window: the sidebar gradient on the
+     left, the chat canvas gradient on the right. Both start under the 34px
+     window chrome so the chrome, the chat title row and the message stream
+     share a single unbroken surface (no grey / white / grey bands). */
+  --ui-sidebar-w: 224px;
+  background:
+    var(--ui-sidebar-bg) 0 34px / var(--ui-sidebar-w) calc(100% - 34px) no-repeat,
+    var(--ui-chat-glows) var(--ui-sidebar-w) 34px / calc(100% - var(--ui-sidebar-w)) calc(100% - 34px) no-repeat,
+    var(--ui-canvas);
 }
 
 .app-shell .window-chrome {
@@ -169,11 +177,11 @@ body {
 
 .app-shell .chat-layout {
   grid-template-columns: 224px minmax(0, 1fr);
-  background: var(--ui-canvas);
+  background: transparent;
 }
 
 .app-shell .chat-main {
-  background: var(--ui-chat-bg);
+  background: transparent;
   padding-bottom: var(--ui-space-4);
 }
 
@@ -184,17 +192,12 @@ body {
 }
 
 .app-shell[data-theme="clay"] .conversation-sidebar {
-  background: var(--ui-sidebar-bg);
+  background: transparent;
   border-right-color: var(--ui-border);
 }
 
 .app-shell[data-theme="clay"] .chat-main {
-  background: var(--ui-chat-bg);
-}
-
-.app-shell[data-theme="clay"] .chat-main > .chat-header {
-  background: var(--ui-header-bg);
-  border-bottom-color: var(--ui-border-soft);
+  background: transparent;
 }
 
 .app-shell[data-theme="clay"] .settings-modal-header {
@@ -229,7 +232,7 @@ body {
 .app-shell .conversation-sidebar {
   gap: var(--ui-space-1);
   padding: var(--ui-space-4) var(--ui-space-3) var(--ui-space-3);
-  background: var(--ui-sidebar-bg);
+  background: transparent;
   border-right: 1px solid var(--ui-border);
   box-shadow: inset -1px 0 0 rgba(255, 255, 255, 0.7);
 }
@@ -411,8 +414,16 @@ body {
 .app-shell .chat-main > .chat-header {
   min-height: 54px;
   padding: var(--ui-space-2) max(32px, calc((100% - 840px) / 2));
-  background: var(--ui-header-bg);
-  border-bottom: 1px solid var(--ui-border-soft);
+  background: transparent;
+  border-bottom: 0;
+}
+
+/* The title row sits on the chat canvas: no white band or divider between the
+   window chrome, the title and the message stream (any theme). */
+.app-shell[data-theme] .chat-main > .chat-header {
+  background: transparent;
+  border-bottom: 0;
+  backdrop-filter: none;
 }
 
 .app-shell .chat-main .chat-title {
@@ -3371,7 +3382,11 @@ body {
 
 @media (max-width: 1040px) {
   .app-shell {
-    --ui-chrome-bg: linear-gradient(90deg, #fdfdfe 0 196px, var(--ui-canvas) 196px 100%);
+    --ui-chrome-bg: transparent;
+  }
+
+  .app-shell[data-theme] {
+    --ui-sidebar-w: 196px;
   }
 
   .app-shell:has(.settings-backdrop) .window-chrome,
