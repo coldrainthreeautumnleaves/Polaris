@@ -25,7 +25,14 @@
     radial-gradient(1000px 520px at 82% -12%, rgb(var(--accent-rgb) / 0.10), transparent 62%),
     radial-gradient(760px 420px at 6% 108%, rgb(var(--accent-rgb) / 0.055), transparent 64%),
     var(--ui-canvas);
-  --ui-header-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.80), rgba(255, 255, 255, 0.36));
+  --ui-header-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.92), rgba(255, 255, 255, 0.74));
+  --ui-chrome-bg: linear-gradient(90deg, #fdfdfe 0 224px, var(--ui-canvas) 224px 100%);
+  --ui-card-bg: linear-gradient(180deg, #ffffff, #fdfdff);
+  --ui-panel-shadow: 0 6px 20px rgba(24, 24, 27, 0.035);
+  --ui-button-bg: linear-gradient(135deg, var(--accent-600), var(--accent-800));
+  --ui-button-bg-hover: linear-gradient(135deg, var(--accent-700), var(--accent-800));
+  --ui-button-shadow: 0 4px 12px rgb(var(--accent-rgb) / 0.22);
+  --ui-button-shadow-hover: 0 6px 16px rgb(var(--accent-rgb) / 0.28);
   --chrome-side-bg: #fbfbfc;
   --chrome-main-bg: #f6f6f7;
   --ui-ok-ink: #146c4b;
@@ -66,7 +73,7 @@ body {
 
 .app-shell .window-chrome {
   height: 34px;
-  background: linear-gradient(90deg, var(--ui-sidebar) 0 224px, var(--ui-canvas) 224px 100%);
+  background: var(--ui-chrome-bg);
   border-bottom: 1px solid transparent;
 }
 
@@ -144,7 +151,7 @@ body {
 
 /* Theme palettes only recolour the accent, never the surfaces. */
 .app-shell[data-theme="clay"] .window-chrome {
-  background: linear-gradient(90deg, var(--ui-sidebar) 0 224px, var(--ui-canvas) 224px 100%);
+  background: var(--ui-chrome-bg);
   border-bottom-color: transparent;
 }
 
@@ -208,7 +215,7 @@ body {
   width: 30px;
   height: 30px;
   color: #ffffff;
-  background: linear-gradient(135deg, var(--accent-600), var(--accent-800));
+  background: var(--ui-button-bg);
   border-radius: 9px;
   box-shadow: 0 6px 14px rgb(var(--accent-rgb) / 0.22);
 }
@@ -378,7 +385,6 @@ body {
   padding: 10px max(32px, calc((100% - 840px) / 2));
   background: var(--ui-header-bg);
   border-bottom: 1px solid var(--ui-border-soft);
-  backdrop-filter: blur(10px);
 }
 
 .app-shell .chat-main .chat-title {
@@ -462,7 +468,7 @@ body {
   color: #27272a;
   font-size: 14px;
   line-height: 1.8;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.97), rgba(255, 255, 255, 0.88));
+  background: var(--ui-surface);
   border: 1px solid var(--ui-border);
   border-radius: 14px;
   box-shadow: 0 4px 16px rgba(24, 24, 27, 0.04);
@@ -482,7 +488,7 @@ body {
 
 .app-shell .chat-panel .bubble-with-tool,
 .app-shell .chat-panel .bubble-streaming {
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.97), rgba(255, 255, 255, 0.88));
+  background: var(--ui-surface);
   border-color: var(--ui-border);
 }
 
@@ -568,9 +574,12 @@ body {
 .app-shell .chat-panel .terminal-card {
   max-width: min(780px, calc(100% - 36px));
   margin-left: 36px;
-  padding: 2px 0 4px;
+  padding: 8px 12px;
   color: var(--ui-muted);
   font-size: 12px;
+  background: var(--ui-subtle);
+  border: 1px solid var(--ui-border-soft);
+  border-radius: 10px;
 }
 
 .app-shell .terminal-card-head {
@@ -590,7 +599,7 @@ body {
 
 .app-shell .terminal-status-running {
   background: var(--accent-600);
-  box-shadow: 0 0 0 3px rgba(79, 70, 229, 0.12);
+  box-shadow: 0 0 0 3px rgb(var(--accent-rgb) / 0.12);
 }
 
 .app-shell .terminal-status-success {
@@ -703,7 +712,8 @@ body {
   line-height: 1.55;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  background: var(--ui-subtle);
+  background: var(--ui-surface);
+  border: 1px solid var(--ui-border-soft);
   border-radius: 6px;
 }
 
@@ -1012,14 +1022,14 @@ body {
   padding: 6px 16px;
   font-weight: 600;
   color: #ffffff;
-  background: linear-gradient(135deg, var(--accent-600), var(--accent-800));
+  background: var(--ui-button-bg);
   border-color: transparent;
-  box-shadow: 0 4px 12px rgb(var(--accent-rgb) / 0.22);
+  box-shadow: var(--ui-button-shadow);
 }
 
 .app-shell .chat-panel .composer-row .button-primary:hover:not(:disabled) {
-  background: linear-gradient(135deg, var(--accent-700), var(--accent-800));
-  box-shadow: 0 6px 16px rgb(var(--accent-rgb) / 0.28);
+  background: var(--ui-button-bg-hover);
+  box-shadow: var(--ui-button-shadow-hover);
 }
 
 .app-shell .chat-panel .composer-actions .composer-voice {
@@ -1379,16 +1389,16 @@ body {
 
 .app-shell .button-primary {
   color: #ffffff;
-  background: var(--accent-700);
+  background: var(--ui-button-bg);
   border-color: transparent;
-  box-shadow: none;
+  box-shadow: var(--ui-button-shadow);
 }
 
 .app-shell .button-primary:hover:not(:disabled) {
   color: #ffffff;
-  background: var(--accent-800);
+  background: var(--ui-button-bg-hover);
   border-color: transparent;
-  box-shadow: none;
+  box-shadow: var(--ui-button-shadow-hover);
 }
 
 .app-shell .button-ghost {
@@ -1417,10 +1427,10 @@ body {
 
 .app-shell .panel,
 .app-shell .hero-card {
-  background: linear-gradient(180deg, #ffffff, #fdfdff);
+  background: var(--ui-card-bg);
   border: 1px solid var(--ui-border);
   border-radius: 14px;
-  box-shadow: 0 6px 20px rgba(24, 24, 27, 0.035);
+  box-shadow: var(--ui-panel-shadow);
 }
 
 .app-shell .panel {
@@ -1988,10 +1998,10 @@ body {
 
 .app-shell .settings-modal .panel {
   padding: 18px 20px;
-  background: var(--ui-surface);
+  background: var(--ui-card-bg);
   border: 1px solid var(--ui-border);
   border-radius: 14px;
-  box-shadow: none;
+  box-shadow: var(--ui-panel-shadow);
 }
 
 .app-shell .settings-modal .panel-header {
@@ -2656,23 +2666,24 @@ body {
 
 .app-shell .theme-card {
   padding: 8px;
-  background: var(--ui-surface);
+  background: var(--ui-card-bg);
   border: 1px solid var(--ui-border);
   border-radius: 12px;
-  box-shadow: none;
+  box-shadow: 0 2px 8px rgba(24, 24, 27, 0.035);
   transition: border-color 120ms ease, box-shadow 120ms ease;
 }
 
 .app-shell .theme-card:hover {
-  border-color: var(--ui-border-strong);
-  box-shadow: none;
+  border-color: rgb(var(--accent-rgb) / 0.32);
+  box-shadow: 0 6px 16px rgb(var(--accent-rgb) / 0.10);
   transform: none;
 }
 
 .app-shell .theme-card.theme-card-active,
 .app-shell .theme-card.theme-card-active:hover {
   border-color: rgb(var(--accent-rgb) / 0.65);
-  box-shadow: 0 0 0 2px rgb(var(--accent-rgb) / 0.12);
+  background: linear-gradient(180deg, var(--ui-surface), rgb(var(--accent-rgb) / 0.05));
+  box-shadow: 0 0 0 2px rgb(var(--accent-rgb) / 0.12), 0 6px 16px rgb(var(--accent-rgb) / 0.10);
 }
 
 .app-shell .theme-preview {
@@ -3331,8 +3342,8 @@ body {
 }
 
 @media (max-width: 1040px) {
-  .app-shell .window-chrome {
-    background: linear-gradient(90deg, var(--ui-sidebar) 0 196px, var(--ui-canvas) 196px 100%);
+  .app-shell {
+    --ui-chrome-bg: linear-gradient(90deg, #fdfdfe 0 196px, var(--ui-canvas) 196px 100%);
   }
 
   .app-shell:has(.settings-backdrop) .window-chrome,
@@ -3351,10 +3362,6 @@ body {
 
   .app-shell[data-theme]:has(.provider-dialog-backdrop) .window-chrome {
     background: linear-gradient(90deg, #a2a2a4 0 196px, #9f9fa1 196px 100%);
-  }
-
-  .app-shell[data-theme="clay"] .window-chrome {
-    background: linear-gradient(90deg, var(--ui-sidebar) 0 196px, var(--ui-canvas) 196px 100%);
   }
 
   .app-shell .chat-layout {
@@ -3566,5 +3573,26 @@ body {
 
   .app-shell .suggestion {
     padding: 8px 12px;
+  }
+}
+
+/* Users who ask for less transparency get solid backdrops instead of blur. */
+@media (prefers-reduced-transparency: reduce) {
+  .app-shell .settings-backdrop,
+  .app-shell .provider-dialog-backdrop,
+  .app-shell .confirm-backdrop {
+    backdrop-filter: none;
+  }
+
+  .app-shell .settings-backdrop {
+    background: rgba(17, 17, 20, 0.55);
+  }
+
+  .app-shell .confirm-backdrop {
+    background: rgba(17, 17, 20, 0.55);
+  }
+
+  .app-shell .provider-dialog-backdrop {
+    background: rgba(17, 17, 20, 0.55);
   }
 }
