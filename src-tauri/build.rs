@@ -45,17 +45,13 @@ const APP_COMMANDS: &[&str] = &[
     "delete_task",
     "save_task_checkpoint",
     "list_task_checkpoints",
-    "list_shells",
-    "run_terminal_command",
     "cancel_terminal_command",
     "run_terminal_command_background",
     "list_background_terminal_tasks",
     "cancel_background_terminal_task",
     "clear_finished_background_terminal_tasks",
-    "start_interactive_terminal",
-    "write_interactive_terminal",
-    "resize_interactive_terminal",
-    "close_interactive_terminal",
+    "kernel_terminal_info",
+    "kernel_terminal_exec",
 ];
 
 fn main() {
