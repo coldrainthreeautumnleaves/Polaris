@@ -431,6 +431,18 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
           };
           return mockData.get_model_config;
         }
+        if (cmd === "delete_model_config") {
+          mockData.get_model_config = {
+            baseUrl: "",
+            chatModel: "",
+            hasApiKey: false,
+            keyringAvailable: true,
+            reasoningEffort: "high",
+            apiFormat: "openai",
+          };
+          window.__providerDeleteCalls = (window.__providerDeleteCalls ?? 0) + 1;
+          return mockData.get_model_config;
+        }
         if (cmd === "set_chat_preferences") {
           const current = mockData.get_model_config ?? {};
           mockData.get_model_config = {
@@ -2311,6 +2323,47 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
     "backdropCoversChrome", chromeStyle.backdropCoversChrome,
     "showsRealBackdrop", dimmed,
     "controls", JSON.stringify(controls),
+    "errors:", errors,
+  );
+  await browser.close();
+}
+
+// 41) A saved provider can be deleted from the provider list.
+{
+  const { browser, page, errors } = await open(makeMocks());
+  await page.waitForTimeout(300);
+  await page.locator(".sidebar-settings-button").click();
+  await page.locator(".settings-modal").waitFor();
+  await page.waitForTimeout(250);
+  const deleteButton = page.locator(".provider-list-delete");
+  const deleteVisible = await deleteButton.isVisible();
+  const deleteLabel = (await deleteButton.innerText()).trim();
+  await deleteButton.click();
+  await page.locator(".confirm-dialog").waitFor();
+  const confirmText = (await page.locator(".confirm-dialog").innerText()).replace(/\s+/g, " ");
+  const dialogOpen = await page.locator(".provider-dialog").count();
+  await page.locator(".confirm-dialog").getByRole("button", { name: "取消" }).click();
+  await page.waitForTimeout(150);
+  const stillThere = await page.locator(".provider-list-item").count();
+  await deleteButton.click();
+  await page.locator(".confirm-dialog").waitFor();
+  await page.locator(".confirm-dialog").getByRole("button", { name: "删除", exact: true }).click();
+  await page.waitForTimeout(300);
+  const calls = await page.evaluate(() => window.__providerDeleteCalls ?? 0);
+  const remaining = await page.locator(".provider-list-item").count();
+  const emptyText = await page.locator(".provider-list-empty").innerText();
+  const settingsStillOpen = await page.locator(".settings-modal").count();
+  await page.screenshot({ path: path.join(outDir, "ui-41-provider-deleted.png") });
+  console.log(
+    "provider-delete:",
+    "button:", deleteVisible, JSON.stringify(deleteLabel),
+    "confirm:", confirmText.includes("删除服务商") && confirmText.includes("API Key"),
+    "noEditDialog:", dialogOpen === 0,
+    "cancelKeeps:", stillThere === 1,
+    "called:", calls === 1,
+    "remaining:", remaining,
+    "empty:", emptyText.trim().length > 0,
+    "settingsOpen:", settingsStillOpen === 1,
     "errors:", errors,
   );
   await browser.close();

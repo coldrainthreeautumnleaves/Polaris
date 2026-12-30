@@ -137,6 +137,7 @@ pub fn run() {
             settings::set_chat_preferences,
             settings::list_chat_models,
             settings::clear_model_api_key,
+            settings::delete_model_config,
             settings::test_model_provider,
             tasks::list_tasks,
             tasks::create_task,

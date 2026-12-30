@@ -38,6 +38,7 @@ const APP_COMMANDS: &[&str] = &[
     "set_chat_preferences",
     "list_chat_models",
     "clear_model_api_key",
+    "delete_model_config",
     "test_model_provider",
     "list_tasks",
     "create_task",

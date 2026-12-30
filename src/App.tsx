@@ -3153,6 +3153,8 @@ function ProviderSettingsPage() {
     const [testReport, setTestReport] = useState<ProviderTestReport | null>(null);
     const [testError, setTestError] = useState<string | null>(null);
     const [dialogOpen, setDialogOpen] = useState(false);
+    const [deleteOpen, setDeleteOpen] = useState(false);
+    const [deleting, setDeleting] = useState(false);
     const providerDialogRef = useRef<HTMLDivElement>(null);
     const providerDialogReturnFocusRef = useRef<HTMLElement | null>(null);
     const loadSettings = useCallback(async () => {
@@ -3224,6 +3226,20 @@ function ProviderSettingsPage() {
             providerDialogReturnFocusRef.current?.focus();
         };
     }, [dialogOpen]);
+    useEffect(() => {
+        if (!deleteOpen)
+            return;
+        const onKeyDown = (event: KeyboardEvent) => {
+            if (event.key !== "Escape")
+                return;
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            if (!deleting)
+                setDeleteOpen(false);
+        };
+        window.addEventListener("keydown", onKeyDown, true);
+        return () => window.removeEventListener("keydown", onKeyDown, true);
+    }, [deleteOpen, deleting]);
     const saveModel = async (event: FormEvent) => {
         event.preventDefault();
         if (saving)
@@ -3280,6 +3296,31 @@ function ProviderSettingsPage() {
         }
         finally {
             setTesting(false);
+        }
+    };
+    const deleteProvider = async () => {
+        if (deleting)
+            return;
+        setDeleting(true);
+        setError(null);
+        try {
+            const next = await invoke<ModelConfigView>("delete_model_config");
+            setModel(next);
+            setBaseUrl(next.baseUrl);
+            setChatModel(next.chatModel);
+            setReasoningEffort(normalizeChatEffort(next.reasoningEffort ?? "high"));
+            setApiFormat(next.apiFormat || "openai");
+            setApiKey("");
+            setTestReport(null);
+            setTestError(null);
+            setDialogOpen(false);
+            setDeleteOpen(false);
+        }
+        catch (err) {
+            setError(errorText(err));
+        }
+        finally {
+            setDeleting(false);
         }
     };
     const chatReady = Boolean(model && model.hasApiKey && model.baseUrl.trim() && model.chatModel.trim());
@@ -3347,22 +3388,27 @@ function ProviderSettingsPage() {
           </Tag>
         </div>
         {savedProviders.length ? (<div className="provider-list" role="list" aria-label={t("ui_223")}>
-            {savedProviders.map((provider) => (<button key={provider.title} type="button" className={`provider-list-item${dialogOpen ? " selected" : ""}`} aria-pressed={dialogOpen} onClick={() => openProviderDialog()}>
-                <span className="provider-kind-badge provider-kind-chat">
-                  {provider.label}
-                </span>
-                <span className="provider-list-copy">
-                  <strong>{provider.title}</strong>
-                  <small>{provider.model || t("ui_227")}</small>
-                </span>
-                <span className="provider-list-url">{provider.baseUrl || t("ui_228")}</span>
-                <Tag tone={provider.ready ? "ok" : "warn"}>
-                  {provider.ready ? t("ui_229") : t("ui_230")}
-                </Tag>
-                <span className="provider-list-edit">
-                  {dialogOpen ? t("ui_231") : t("ui_209")}
-                </span>
-              </button>))}
+            {savedProviders.map((provider) => (<div key={provider.title} className="provider-list-row" role="listitem">
+                <button type="button" className={`provider-list-item${dialogOpen ? " selected" : ""}`} aria-pressed={dialogOpen} onClick={() => openProviderDialog()}>
+                  <span className="provider-kind-badge provider-kind-chat">
+                    {provider.label}
+                  </span>
+                  <span className="provider-list-copy">
+                    <strong>{provider.title}</strong>
+                    <small>{provider.model || t("ui_227")}</small>
+                  </span>
+                  <span className="provider-list-url">{provider.baseUrl || t("ui_228")}</span>
+                  <Tag tone={provider.ready ? "ok" : "warn"}>
+                    {provider.ready ? t("ui_229") : t("ui_230")}
+                  </Tag>
+                  <span className="provider-list-edit">
+                    {dialogOpen ? t("ui_231") : t("ui_209")}
+                  </span>
+                </button>
+                <button type="button" className="button button-small button-danger provider-list-delete" disabled={deleting} title={t("ui_639")} aria-label={t("ui_638", { p0: provider.title })} onClick={() => setDeleteOpen(true)}>
+                  <Trash2 size={13}/>{t("ui_210")}
+                </button>
+              </div>))}
           </div>) : (<p className="small muted provider-list-empty">{t("ui_232")}</p>)}
         <div className="provider-list-add">
           <span className="small muted">{t("ui_233")}</span>
@@ -3448,6 +3494,20 @@ function ProviderSettingsPage() {
                 </div>
               </div>
             </form>
+          </div>
+        </div>) : null}
+
+      {deleteOpen ? (<div className="confirm-backdrop" onClick={(event) => {
+                if (event.target === event.currentTarget && !deleting)
+                    setDeleteOpen(false);
+            }}>
+          <div className="confirm-dialog" role="alertdialog" aria-modal="true" aria-labelledby="delete-provider-title" aria-describedby="delete-provider-desc">
+            <h2 id="delete-provider-title">{t("ui_638", { p0: t("ui_213") })}</h2>
+            <p id="delete-provider-desc">{t("ui_639")}</p>
+            <div className="confirm-dialog-actions">
+              <button className="button button-ghost" type="button" disabled={deleting} onClick={() => setDeleteOpen(false)}>{t("ui_206")}</button>
+              <button className="button button-danger" type="button" disabled={deleting} onClick={() => void deleteProvider()}>{deleting ? t("ui_640") : t("ui_210")}</button>
+            </div>
           </div>
         </div>) : null}
     </div>);

@@ -517,6 +517,30 @@ pub fn clear_model_api_key() -> Result<bool, String> {
         .is_ok())
 }
 
+fn clear_config_row(conn: &Connection) -> Result<ModelConfig, String> {
+    conn.execute(
+        "DELETE FROM settings WHERE key = ?1",
+        params![MODEL_CONFIG_KEY],
+    )
+    .map_err(|e| e.to_string())?;
+    conn.execute(
+        "DELETE FROM settings WHERE key LIKE 'model.tools_unsupported.%'",
+        [],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(ModelConfig::default())
+}
+
+/// Remove the saved provider: its connection settings, the tool-support
+/// markers derived from it and the API key kept in the credential manager.
+#[tauri::command]
+pub fn delete_model_config(state: tauri::State<'_, AppState>) -> Result<ModelConfigView, String> {
+    let conn = lock_db(&state)?;
+    clear_config_row(&conn)?;
+    let _ = clear_model_api_key();
+    view(&conn)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -547,6 +571,40 @@ mod tests {
         .unwrap();
         assert_eq!(old.base_url, "https://chat.example.com/v1");
         assert_eq!(old.reasoning_effort, "high");
+    }
+
+    #[test]
+    fn deleting_model_config_clears_the_provider_and_markers() {
+        let conn = Connection::open_in_memory().unwrap();
+        init_schema(&conn).unwrap();
+        save_config_row(
+            &conn,
+            &ModelConfig {
+                base_url: "https://api.example.com/v1".into(),
+                chat_model: "chat-model".into(),
+                reasoning_effort: "high".into(),
+                api_format: "openai".into(),
+            },
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO settings(key, value) VALUES ('model.tools_unsupported.x', '1')",
+            [],
+        )
+        .unwrap();
+        let cleared = clear_config_row(&conn).unwrap();
+        assert!(cleared.base_url.is_empty());
+        assert!(cleared.chat_model.is_empty());
+        let loaded = get_config_row(&conn).unwrap();
+        assert!(loaded.base_url.is_empty());
+        let markers: i64 = conn
+            .query_row(
+                "SELECT count(*) FROM settings WHERE key LIKE 'model.tools_unsupported.%'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(markers, 0);
     }
 
     #[test]

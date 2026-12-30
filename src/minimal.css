@@ -2107,13 +2107,28 @@ body {
   gap: var(--ui-space-2);
 }
 
+.app-shell .provider-list-row {
+  display: flex;
+  align-items: stretch;
+  gap: var(--ui-space-2);
+}
+
 .app-shell .provider-list-item {
+  flex: 1 1 auto;
+  width: auto;
+  min-width: 0;
   gap: var(--ui-space-3);
   padding: var(--ui-space-2) var(--ui-space-3);
   background: var(--ui-surface);
   border: 1px solid var(--ui-border-soft);
   border-radius: var(--ui-radius-md);
   box-shadow: none;
+}
+
+.app-shell .provider-list-delete {
+  flex: 0 0 auto;
+  align-self: center;
+  white-space: nowrap;
 }
 
 .app-shell .provider-list-item:hover {

@@ -568,6 +568,9 @@ export const zhCN: Record<string, string> = {
   "ui_635": "… 前面还有 {p0} 行，点击展开",
   "ui_636": "终端会话 #{p0}",
   "ui_637": "收起输出",
+  "ui_638": "删除服务商「{p0}」？",
+  "ui_639": "服务商配置与已保存的 API Key 会一并清除，无法恢复。",
+  "ui_640": "删除中……",
 };
 
 export function t(key: string, params?: Record<string, unknown>): string {
