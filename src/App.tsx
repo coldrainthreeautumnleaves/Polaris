@@ -422,6 +422,41 @@ function Empty({ title, children }: {
       {children ? <p>{children}</p> : null}
     </div>);
 }
+function SmoothText({ text, className, caret = false }: {
+    text: string;
+    className?: string;
+    caret?: boolean;
+}) {
+    const [visible, setVisible] = useState(0);
+    const visibleRef = useRef(0);
+    const targetRef = useRef(text);
+    targetRef.current = text;
+    useEffect(() => {
+        let frame = 0;
+        let last = performance.now();
+        const tick = (now: number) => {
+            const target = targetRef.current.length;
+            const current = visibleRef.current;
+            if (current < target) {
+                const elapsed = Math.min(0.1, Math.max(0.001, (now - last) / 1000));
+                const backlog = target - current;
+                const speed = 48 + Math.min(backlog, 600) * 0.8;
+                const next = Math.min(target, current + Math.max(1, speed * elapsed));
+                visibleRef.current = next;
+                setVisible(Math.floor(next));
+            }
+            last = now;
+            frame = window.requestAnimationFrame(tick);
+        };
+        frame = window.requestAnimationFrame(tick);
+        return () => window.cancelAnimationFrame(frame);
+    }, []);
+    const shown = Math.min(text.length, visible);
+    return (<div className={className}>
+        {text.slice(0, shown)}
+        {caret ? <span className="stream-caret" aria-hidden="true"/> : null}
+    </div>);
+}
 function Tag({ children, tone = "neutral" }: {
     children: ReactNode;
     tone?: "neutral" | "accent" | "warn" | "ok";
@@ -1504,12 +1539,9 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch, onActiveTask
                 <div className="bubble bubble-streaming">
                   {live.reasoning ? (<details className="reasoning-block" open>
                       <summary>{t("ui_062")}</summary>
-                      <div className="reasoning-text">{live.reasoning}</div>
+                      <SmoothText className="reasoning-text" text={live.reasoning}/>
                     </details>) : null}
-                  {live.content ? (<div className="stream-content">
-                      {live.content}
-                      <span className="stream-caret" aria-hidden="true"/>
-                    </div>) : live.reasoning ? (<div className="stream-thinking-label">{t("ui_064")}</div>) : (<div className="stream-thinking-label">{t("ui_065")}</div>)}
+                  {live.content ? (<SmoothText className="stream-content" text={live.content} caret/>) : live.reasoning ? (<div className="stream-thinking-label">{t("ui_064")}</div>) : (<div className="stream-thinking-label">{t("ui_065")}</div>)}
                 </div>
               </div>) : null}
 
