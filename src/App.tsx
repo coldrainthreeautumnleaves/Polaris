@@ -6,7 +6,7 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { check as checkForUpdate } from "@tauri-apps/plugin-updater";
 import { register as registerGlobalShortcut, unregister as unregisterGlobalShortcut } from "@tauri-apps/plugin-global-shortcut";
-import { Bell, BrainCircuit, Check, ChevronDown, Copy, Database, Download, HardDriveDownload, Mic, Minus, Palette, Paperclip, Plus, RefreshCw, RotateCcw, Save, Send, Server, Settings, Shapes, Sparkles, Square, SquareTerminal, Trash2, Upload, X, } from "lucide-react";
+import { Bell, BrainCircuit, Check, ChevronDown, Copy, Database, Download, Eye, EyeOff, HardDriveDownload, Mic, Minus, Palette, Paperclip, Plus, RefreshCw, RotateCcw, Save, Send, Server, Settings, Shapes, Sparkles, Square, SquareTerminal, Trash2, Upload, X, } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { Terminal as XTerm } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
@@ -3155,8 +3155,12 @@ function ProviderSettingsPage() {
     const [dialogOpen, setDialogOpen] = useState(false);
     const [deleteOpen, setDeleteOpen] = useState(false);
     const [deleting, setDeleting] = useState(false);
+    const [showApiKey, setShowApiKey] = useState(false);
     const providerDialogRef = useRef<HTMLDivElement>(null);
     const providerDialogReturnFocusRef = useRef<HTMLElement | null>(null);
+    const deleteDialogRef = useRef<HTMLDivElement>(null);
+    const deleteCancelRef = useRef<HTMLButtonElement>(null);
+    const deletingRef = useRef(false);
     const loadSettings = useCallback(async () => {
         try {
             const config = await invoke<ModelConfigView>("get_model_config");
@@ -3229,17 +3233,45 @@ function ProviderSettingsPage() {
     useEffect(() => {
         if (!deleteOpen)
             return;
+        const previouslyFocused = document.activeElement instanceof HTMLElement
+            ? document.activeElement
+            : null;
+        deleteCancelRef.current?.focus();
         const onKeyDown = (event: KeyboardEvent) => {
-            if (event.key !== "Escape")
+            if (event.key === "Escape") {
+                event.preventDefault();
+                event.stopImmediatePropagation();
+                if (!deletingRef.current)
+                    setDeleteOpen(false);
                 return;
-            event.preventDefault();
-            event.stopImmediatePropagation();
-            if (!deleting)
-                setDeleteOpen(false);
+            }
+            if (event.key !== "Tab")
+                return;
+            const focusable = Array.from(deleteDialogRef.current?.querySelectorAll<HTMLElement>("button:not([disabled])") ?? []);
+            if (focusable.length === 0) {
+                event.preventDefault();
+                return;
+            }
+            const first = focusable[0];
+            const last = focusable[focusable.length - 1];
+            if (event.shiftKey && document.activeElement === first) {
+                event.preventDefault();
+                last.focus();
+            }
+            else if (!event.shiftKey && document.activeElement === last) {
+                event.preventDefault();
+                first.focus();
+            }
         };
         window.addEventListener("keydown", onKeyDown, true);
-        return () => window.removeEventListener("keydown", onKeyDown, true);
-    }, [deleteOpen, deleting]);
+        return () => {
+            window.removeEventListener("keydown", onKeyDown, true);
+            previouslyFocused?.focus();
+        };
+    }, [deleteOpen]);
+    useEffect(() => {
+        deletingRef.current = deleting;
+    }, [deleting]);
     const saveModel = async (event: FormEvent) => {
         event.preventDefault();
         if (saving)
@@ -3262,6 +3294,7 @@ function ProviderSettingsPage() {
             setReasoningEffort(normalizeChatEffort(next.reasoningEffort ?? "high"));
             setApiFormat(next.apiFormat || "openai");
             setApiKey("");
+            setShowApiKey(false);
             setDialogOpen(false);
             setError(null);
         }
@@ -3311,6 +3344,7 @@ function ProviderSettingsPage() {
             setReasoningEffort(normalizeChatEffort(next.reasoningEffort ?? "high"));
             setApiFormat(next.apiFormat || "openai");
             setApiKey("");
+            setShowApiKey(false);
             setTestReport(null);
             setTestError(null);
             setDialogOpen(false);
@@ -3355,16 +3389,18 @@ function ProviderSettingsPage() {
         providerDialogReturnFocusRef.current =
             document.activeElement instanceof HTMLElement ? document.activeElement : null;
         resetProviderDraft();
+        setShowApiKey(false);
         setDialogOpen(true);
     };
     const closeProviderDialog = () => {
         setDialogOpen(false);
+        setShowApiKey(false);
         setError(null);
     };
     return (<div className="page-stack provider-settings">
       <section className="provider-overview">
+        <span className="provider-overview-icon" aria-hidden="true"><Server size={18}/></span>
         <div className="provider-overview-copy">
-          <span className="eyebrow">{t("ui_216")}</span>
           <h2>{t("ui_217")}</h2>
           <p>{t("ui_218")}</p>
         </div>
@@ -3383,9 +3419,14 @@ function ProviderSettingsPage() {
             <h3>{t("ui_223")}</h3>
             <p className="muted">{t("ui_224")}</p>
           </div>
-          <Tag tone={savedProviders.length ? "ok" : "warn"}>
-            {savedProviders.length ? t("ui_225", { p0: String(savedProviders.length) }) : t("ui_226")}
-          </Tag>
+          <div className="provider-panel-header-actions">
+            <Tag tone={savedProviders.length ? "ok" : "warn"}>
+              {savedProviders.length ? t("ui_225", { p0: String(savedProviders.length) }) : t("ui_226")}
+            </Tag>
+            {savedProviders.length ? (<button type="button" className="button button-primary button-small" onClick={() => openProviderDialog()}>
+                <Plus size={14}/>{t("ui_234")}
+              </button>) : null}
+          </div>
         </div>
         {savedProviders.length ? (<div className="provider-list" role="list" aria-label={t("ui_223")}>
             {savedProviders.map((provider) => (<div key={provider.title} className="provider-list-row" role="listitem">
@@ -3409,12 +3450,14 @@ function ProviderSettingsPage() {
                   <Trash2 size={13}/>{t("ui_210")}
                 </button>
               </div>))}
-          </div>) : (<p className="small muted provider-list-empty">{t("ui_232")}</p>)}
-        <div className="provider-list-add">
-          <span className="small muted">{t("ui_233")}</span>
-          <button type="button" className="button button-ghost" onClick={() => openProviderDialog()}>
-            <Plus size={14}/>{t("ui_234")}</button>
-        </div>
+          </div>) : (<div className="provider-empty provider-list-empty">
+            <span className="provider-empty-icon" aria-hidden="true"><Server size={18}/></span>
+            <strong>{t("ui_641")}</strong>
+            <p>{t("ui_232")}</p>
+            <button type="button" className="button button-primary" onClick={() => openProviderDialog()}>
+              <Plus size={14}/>{t("ui_234")}
+            </button>
+          </div>)}
       </section>
 
 
@@ -3459,8 +3502,13 @@ function ProviderSettingsPage() {
                 </label>
                 <label className="field span-2">
                   <span>{t("ui_260")}</span>
-                  <input type="password" value={apiKey} onChange={(event) => setApiKey(event.target.value)} placeholder={model?.hasApiKey
+                  <span className="secret-input">
+                    <input type={showApiKey ? "text" : "password"} value={apiKey} onChange={(event) => setApiKey(event.target.value)} placeholder={model?.hasApiKey
                     ? t("ui_261") : t("ui_262")} autoComplete="off" spellCheck={false}/>
+                    <button type="button" className="secret-toggle" aria-label={showApiKey ? t("ui_643") : t("ui_642")} aria-pressed={showApiKey} title={showApiKey ? t("ui_643") : t("ui_642")} onClick={() => setShowApiKey((value) => !value)}>
+                      {showApiKey ? <EyeOff size={15}/> : <Eye size={15}/>}
+                    </button>
+                  </span>
                 </label>
                 <label className="field span-2">
                   <span>{t("ui_263")}</span>
@@ -3501,11 +3549,12 @@ function ProviderSettingsPage() {
                 if (event.target === event.currentTarget && !deleting)
                     setDeleteOpen(false);
             }}>
-          <div className="confirm-dialog" role="alertdialog" aria-modal="true" aria-labelledby="delete-provider-title" aria-describedby="delete-provider-desc">
+          <div ref={deleteDialogRef} className="confirm-dialog provider-delete-dialog" role="alertdialog" aria-modal="true" aria-labelledby="delete-provider-title" aria-describedby="delete-provider-desc">
+            <span className="provider-delete-icon" aria-hidden="true"><Trash2 size={18}/></span>
             <h2 id="delete-provider-title">{t("ui_638", { p0: t("ui_213") })}</h2>
             <p id="delete-provider-desc">{t("ui_639")}</p>
             <div className="confirm-dialog-actions">
-              <button className="button button-ghost" type="button" disabled={deleting} onClick={() => setDeleteOpen(false)}>{t("ui_206")}</button>
+              <button ref={deleteCancelRef} className="button button-ghost" type="button" disabled={deleting} onClick={() => setDeleteOpen(false)}>{t("ui_206")}</button>
               <button className="button button-danger" type="button" disabled={deleting} onClick={() => void deleteProvider()}>{deleting ? t("ui_640") : t("ui_210")}</button>
             </div>
           </div>

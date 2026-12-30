@@ -234,7 +234,7 @@ export const zhCN: Record<string, string> = {
   "ui_229": "已就绪",
   "ui_230": "未就绪",
   "ui_231": "正在编辑",
-  "ui_232": " 还没有添加服务商。请在下方点击“添加聊天”并填写接口信息。 ",
+  "ui_232": " 添加一个对话服务商，填写 Base URL、对话服务和 API Key 后即可开始聊天。 ",
   "ui_233": "添加类型：",
   "ui_234": " 添加对话 ",
   "ui_235": " 添加向量 ",
@@ -571,6 +571,9 @@ export const zhCN: Record<string, string> = {
   "ui_638": "删除服务商「{p0}」？",
   "ui_639": "服务商配置与已保存的 API Key 会一并清除，无法恢复。",
   "ui_640": "删除中……",
+  "ui_641": "还没有添加服务商",
+  "ui_642": "显示 API Key",
+  "ui_643": "隐藏 API Key",
 };
 
 export function t(key: string, params?: Record<string, unknown>): string {
