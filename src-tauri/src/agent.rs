@@ -3563,6 +3563,28 @@ where
     Ok(outcome)
 }
 
+fn openai_chat_request_body(config: &ModelConfig, messages: &[Value], tools: &Value) -> Value {
+    let mut body = json!({
+        "model": config.chat_model,
+        "messages": messages,
+        "stream": true
+    });
+    let has_tools = match tools {
+        Value::Array(items) => !items.is_empty(),
+        Value::Null => false,
+        _ => true,
+    };
+    if has_tools {
+        body["tools"] = tools.clone();
+        body["tool_choice"] = json!("auto");
+    }
+    let effort = config.reasoning_effort.trim();
+    if !effort.is_empty() {
+        body["reasoning_effort"] = json!(effort);
+    }
+    body
+}
+
 pub(crate) async fn call_chat_completion_stream<F>(
     config: &ModelConfig,
     api_key: &str,
@@ -3604,17 +3626,7 @@ where
         .timeout(Duration::from_secs(300))
         .build()
         .map_err(|e| format!("创建 HTTP 客户端失败：{e}"))?;
-    let mut body = json!({
-        "model": config.chat_model,
-        "messages": messages,
-        "tools": tools,
-        "tool_choice": "auto",
-        "stream": true
-    });
-    let effort = config.reasoning_effort.trim();
-    if !effort.is_empty() {
-        body["reasoning_effort"] = json!(effort);
-    }
+    let body = openai_chat_request_body(config, messages, tools);
     let mut response = client
         .post(&url)
         .bearer_auth(api_key)
@@ -4938,6 +4950,27 @@ mod tests {
         assert_eq!(calls.len(), 1);
         assert_eq!(calls[0].name, "run_terminal");
         assert_eq!(calls[0].arguments["command"], "echo hi");
+    }
+
+    #[test]
+    fn openai_chat_body_omits_empty_tools() {
+        let config = ModelConfig {
+            base_url: "http://example.invalid/v1".into(),
+            chat_model: "test-model".into(),
+            reasoning_effort: String::new(),
+            api_format: "openai".into(),
+        };
+        let messages = vec![json!({"role": "user", "content": "hi"})];
+        let body = openai_chat_request_body(&config, &messages, &json!([]));
+        assert!(body.get("tools").is_none());
+        assert!(body.get("tool_choice").is_none());
+        let body = openai_chat_request_body(
+            &config,
+            &messages,
+            &json!([{"type": "function", "function": {"name": "t"}}]),
+        );
+        assert_eq!(body["tool_choice"], json!("auto"));
+        assert_eq!(body["tools"].as_array().map(Vec::len), Some(1));
     }
 
     #[test]
