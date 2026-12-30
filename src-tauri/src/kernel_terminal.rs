@@ -383,6 +383,38 @@ fn split_cwd_report(cleaned: &str) -> (String, String) {
     }
 }
 
+const CWD_MARKER: &str = "__POLARIS_CWD__";
+
+/// Remove the internal directory report from command output. Async commands
+/// return their output in pieces, so the report can arrive in any piece; it is
+/// never part of what the model or the user should see.
+fn strip_cwd_report(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(index) = rest.find(CWD_MARKER) {
+        out.push_str(&rest[..index]);
+        let after = &rest[index + CWD_MARKER.len()..];
+        rest = match after.find('\n') {
+            Some(newline) => &after[newline + 1..],
+            None => "",
+        };
+    }
+    out.push_str(rest);
+    out.trim_end().to_string()
+}
+
+/// A chunk can end in the middle of the directory marker. Hold those bytes
+/// back so the next poll reads the marker whole instead of leaking a fragment.
+fn hold_back_partial_marker(data: &[u8], end: usize) -> usize {
+    let marker = CWD_MARKER.as_bytes();
+    for keep in (1..marker.len()).rev() {
+        if end >= keep && data[end - keep..end] == marker[..keep] {
+            return end - keep;
+        }
+    }
+    end
+}
+
 impl KernelTerminal {
     /// Run a command inside the conversation's session and return its output.
     pub fn exec(
@@ -666,21 +698,18 @@ impl KernelTerminal {
         let supervisor_sessions = Arc::clone(&self.sessions);
         let mut child = child;
         std::thread::spawn(move || {
+            let mut exit_code: Option<i32> = None;
+            let mut cancelled = false;
+            let mut timed_out = false;
             loop {
                 match child.try_wait() {
                     Ok(Some(exit)) => {
-                        let mut current =
-                            supervisor_status.lock().unwrap_or_else(|e| e.into_inner());
-                        current.running = false;
-                        current.exit_code = Some(exit.exit_code() as i32);
+                        exit_code = Some(exit.exit_code() as i32);
                         break;
                     }
                     Ok(None) => {}
                     Err(_) => {
-                        let mut current =
-                            supervisor_status.lock().unwrap_or_else(|e| e.into_inner());
-                        current.running = false;
-                        current.exit_code = Some(1);
+                        exit_code = Some(1);
                         break;
                     }
                 }
@@ -691,9 +720,7 @@ impl KernelTerminal {
                     if let Ok(mut killer) = supervisor_killer.lock() {
                         let _ = killer.kill();
                     }
-                    let mut current = supervisor_status.lock().unwrap_or_else(|e| e.into_inner());
-                    current.running = false;
-                    current.cancelled = true;
+                    cancelled = true;
                     break;
                 }
                 if started.elapsed() >= timeout {
@@ -703,15 +730,15 @@ impl KernelTerminal {
                     if let Ok(mut killer) = supervisor_killer.lock() {
                         let _ = killer.kill();
                     }
-                    let mut current = supervisor_status.lock().unwrap_or_else(|e| e.into_inner());
-                    current.running = false;
-                    current.timed_out = true;
+                    timed_out = true;
                     break;
                 }
                 std::thread::sleep(POLL_INTERVAL);
             }
             // Give the reader a moment to flush the last output, then keep the
-            // directory the command ended in for the next command.
+            // directory the command ended in for the next command. Only then is
+            // the command marked finished, so callers never observe a finished
+            // command whose final output or directory has not landed yet.
             std::thread::sleep(Duration::from_millis(40));
             let text = {
                 let data = supervisor_output.lock().unwrap_or_else(|e| e.into_inner());
@@ -726,6 +753,11 @@ impl KernelTerminal {
             {
                 *current = ended_in;
             }
+            let mut current = supervisor_status.lock().unwrap_or_else(|e| e.into_inner());
+            current.running = false;
+            current.exit_code = exit_code;
+            current.cancelled = cancelled;
+            current.timed_out = timed_out;
         });
 
         let (text, state) =
@@ -735,7 +767,7 @@ impl KernelTerminal {
             self.apply_command_cwd(&session);
             self.remove_command(id);
         }
-        let (capped, truncated) = cap_output(text, request.max_output_chars);
+        let (capped, truncated) = cap_output(strip_cwd_report(&text), request.max_output_chars);
         Ok(crate::terminal::TerminalSessionOutcome {
             session_id: if running { Some(id) } else { None },
             command,
@@ -765,13 +797,20 @@ impl KernelTerminal {
         loop {
             let (text, next_offset, state) = {
                 let data = session.output.lock().unwrap_or_else(|e| e.into_inner());
-                let next_offset = data.len();
+                let state = *session.status.lock().unwrap_or_else(|e| e.into_inner());
+                // While the command is still running a chunk can end in the
+                // middle of the directory marker: keep those bytes for the
+                // next poll instead of emitting a fragment.
+                let next_offset = if state.running {
+                    hold_back_partial_marker(&data, data.len()).max(emitted)
+                } else {
+                    data.len()
+                };
                 let text = if next_offset > emitted {
                     String::from_utf8_lossy(&data[emitted..next_offset]).into_owned()
                 } else {
                     String::new()
                 };
-                let state = *session.status.lock().unwrap_or_else(|e| e.into_inner());
                 (text, next_offset, state)
             };
             if !text.is_empty() {
@@ -846,7 +885,7 @@ impl KernelTerminal {
             self.apply_command_cwd(&session);
             self.remove_command(session_id);
         }
-        let (capped, truncated) = cap_output(text, max_output_chars);
+        let (capped, truncated) = cap_output(strip_cwd_report(&text), max_output_chars);
         Ok(crate::terminal::TerminalSessionOutcome {
             session_id: Some(session_id),
             command: session.command.clone(),
@@ -1240,6 +1279,11 @@ mod tests {
             "output: {:?}",
             finished.output
         );
+        assert!(
+            !finished.output.contains(CWD_MARKER),
+            "the internal directory report must never reach the output: {:?}",
+            finished.output
+        );
 
         // The directory the async command changed to is where the next
         // command of the same conversation starts.
@@ -1264,5 +1308,24 @@ mod tests {
             temp
         );
         terminal.close_all();
+    }
+
+    #[test]
+    fn cwd_report_is_stripped_from_async_output() {
+        let text = "kernel-async-ok\n\n__POLARIS_CWD__C:\\Users\\demo\n";
+        assert_eq!(strip_cwd_report(text), "kernel-async-ok");
+        let plain = "just output\n";
+        assert_eq!(strip_cwd_report(plain), "just output");
+        // A chunk ending in the middle of the marker is held back.
+        let chunk = b"hello __POLARIS_C";
+        assert_eq!(
+            hold_back_partial_marker(chunk, chunk.len()),
+            chunk.len() - "__POLARIS_C".len()
+        );
+        let complete = b"hello __POLARIS_CWD__C:\\x\n";
+        assert_eq!(
+            hold_back_partial_marker(complete, complete.len()),
+            complete.len()
+        );
     }
 }
