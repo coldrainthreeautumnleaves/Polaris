@@ -113,13 +113,6 @@ body {
   border-bottom: 1px solid transparent;
 }
 
-.app-shell .window-chrome-title {
-  color: var(--ui-muted);
-  font-size: var(--ui-fs-2xs);
-  font-weight: 500;
-  letter-spacing: 0.06em;
-}
-
 .app-shell .window-controls {
   height: 26px;
   margin-right: var(--ui-space-2);
@@ -1644,9 +1637,7 @@ body {
 
 .app-shell .field input,
 .app-shell .field textarea,
-.app-shell .field select,
-.app-shell .search-row input,
-.app-shell .chat-task-select select {
+.app-shell .field select {
   color: var(--ui-ink);
   font-size: var(--ui-fs-sm);
   background-color: var(--ui-surface);
@@ -1657,8 +1648,7 @@ body {
 }
 
 .app-shell .field input,
-.app-shell .field select,
-.app-shell .search-row input {
+.app-shell .field select {
   min-height: 36px;
   padding: var(--ui-space-2) var(--ui-space-2);
 }
@@ -1693,24 +1683,20 @@ body {
 }
 
 .app-shell .field input::placeholder,
-.app-shell .field textarea::placeholder,
-.app-shell .search-row input::placeholder {
+.app-shell .field textarea::placeholder {
   color: var(--ui-faint);
   opacity: 1;
 }
 
 .app-shell .field input:hover,
 .app-shell .field textarea:hover,
-.app-shell .field select:hover,
-.app-shell .search-row input:hover {
+.app-shell .field select:hover {
   border-color: #c6c6ce;
 }
 
 .app-shell .field input:focus,
 .app-shell .field textarea:focus,
-.app-shell .field select:focus,
-.app-shell .search-row input:focus,
-.app-shell .chat-task-select select:focus {
+.app-shell .field select:focus {
   outline: none;
   background-color: var(--ui-surface);
   border-color: rgb(var(--accent-rgb) / 0.55);
@@ -1740,20 +1726,6 @@ body {
 
 .app-shell .form-actions > .small.muted {
   line-height: 1.55;
-}
-
-.app-shell .search-row {
-  gap: var(--ui-space-2);
-  margin-bottom: var(--ui-space-3);
-}
-
-.app-shell .search-row input {
-  flex: 1;
-  padding: var(--ui-space-2) var(--ui-space-3);
-}
-
-.app-shell .file-import-button {
-  cursor: pointer;
 }
 
 .app-shell .card-list {
@@ -1819,50 +1791,6 @@ body {
   outline: none;
   border-color: rgb(var(--accent-rgb) / 0.55);
   box-shadow: 0 0 0 3px rgb(var(--accent-rgb) / 0.08);
-}
-
-.app-shell .hit-list {
-  gap: var(--ui-space-2);
-}
-
-.app-shell .hit-card {
-  padding: var(--ui-space-3) var(--ui-space-3);
-  background: var(--ui-subtle);
-  border: 1px solid var(--ui-border-soft);
-  border-left: 2px solid var(--accent-500);
-  border-radius: var(--ui-radius-md);
-}
-
-.app-shell .hit-source {
-  margin-bottom: 5px;
-  color: var(--accent-700);
-  font-size: var(--ui-fs-xs);
-  font-weight: 600;
-}
-
-.app-shell .hit-card p {
-  color: var(--ui-ink-soft);
-  font-size: var(--ui-fs-sm);
-  line-height: 1.7;
-}
-
-.app-shell .doc-icon {
-  width: 34px;
-  height: 34px;
-  color: var(--accent-700);
-  font-size: var(--ui-fs-lg);
-  background: var(--accent-50);
-  border-radius: var(--ui-radius-md);
-}
-
-.app-shell .doc-main {
-  gap: var(--ui-space-0);
-}
-
-.app-shell .doc-main strong {
-  color: var(--ui-ink);
-  font-size: var(--ui-fs-sm);
-  font-weight: 600;
 }
 
 /* ------------------------------------------------------------------ */
@@ -2040,10 +1968,6 @@ body {
   margin-bottom: var(--ui-space-3);
 }
 
-.app-shell .embedding-report {
-  margin-top: 10px;
-}
-
 .app-shell .embedding-box {
   gap: var(--ui-space-3);
   margin-top: 14px;
@@ -2216,11 +2140,6 @@ body {
 .app-shell .provider-kind-chat {
   color: var(--accent-700);
   background: var(--accent-50);
-}
-
-.app-shell .provider-kind-embedding {
-  color: var(--ui-ok-ink);
-  background: var(--ui-ok-bg);
 }
 
 .app-shell .provider-list-copy {
@@ -2403,42 +2322,6 @@ body {
 
 .app-shell .provider-dialog-form {
   gap: var(--ui-space-3);
-}
-
-.app-shell .provider-dialog .provider-kind-switch {
-  gap: var(--ui-space-2);
-  margin: 0 0 var(--ui-space-1);
-}
-
-.app-shell .provider-kind-option {
-  gap: var(--ui-space-2);
-  padding: var(--ui-space-2) var(--ui-space-3);
-  background: var(--ui-subtle);
-  border: 1px solid var(--ui-border-soft);
-  border-radius: var(--ui-radius-md);
-  box-shadow: none;
-}
-
-.app-shell .provider-kind-option:hover {
-  background: var(--ui-surface);
-  border-color: var(--ui-border-strong);
-}
-
-.app-shell .provider-kind-option.active {
-  background: var(--accent-25);
-  border-color: rgb(var(--accent-rgb) / 0.5);
-  box-shadow: none;
-}
-
-.app-shell .provider-kind-option strong {
-  color: var(--ui-ink);
-  font-size: var(--ui-fs-sm);
-  font-weight: 600;
-}
-
-.app-shell .provider-kind-option small {
-  color: var(--ui-muted);
-  font-size: var(--ui-fs-xs);
 }
 
 .app-shell .provider-dialog-actions {
@@ -2943,10 +2826,6 @@ body {
   margin-top: 0;
 }
 
-.app-shell .interactive-terminal-shell-field {
-  width: 190px;
-}
-
 .app-shell .interactive-terminal-cwd-field {
   flex: 1;
   min-width: 220px;
@@ -3379,158 +3258,7 @@ body {
   overflow-wrap: anywhere;
 }
 
-.app-shell .index-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--ui-space-2);
-}
-
-.app-shell .index-updated {
-  margin: var(--ui-space-2) 0 0;
-}
-
-.app-shell .search-summary {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--ui-space-2);
-  margin-bottom: var(--ui-space-2);
-}
-
-.app-shell .search-note {
-  margin-bottom: 10px;
-}
-
-.app-shell .hit-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px 10px;
-  margin-bottom: 5px;
-}
-
-.app-shell .hit-head .hit-source {
-  min-width: 0;
-  margin-bottom: 0;
-  overflow-wrap: anywhere;
-}
-
-.app-shell .doc-card-item {
-  display: block;
-}
-
-.app-shell .doc-card-item .doc-card {
-  align-items: flex-start;
-  min-width: 0;
-}
-
-.app-shell .doc-actions {
-  display: flex;
-  flex: 0 0 auto;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: var(--ui-space-1);
-}
-
-.app-shell .doc-main .tag-row {
-  flex-wrap: wrap;
-}
-
-.app-shell .doc-keywords {
-  align-items: center;
-}
-
-.app-shell .doc-keywords .tag {
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.app-shell .doc-editor {
-  display: flex;
-  flex-direction: column;
-  gap: var(--ui-space-2);
-  margin-top: var(--ui-space-3);
-  padding-top: var(--ui-space-3);
-  border-top: 1px solid var(--ui-border-soft);
-}
-
-.app-shell .doc-editor .form-grid {
-  gap: var(--ui-space-2);
-}
-
-.app-shell .doc-editor-meta {
-  line-height: 1.55;
-}
-
-.app-shell .chunk-preview {
-  display: flex;
-  flex-direction: column;
-  gap: var(--ui-space-1);
-  min-width: 0;
-}
-
-.app-shell .chunk-preview-title {
-  font-weight: 600;
-}
-
-.app-shell .chunk-list {
-  display: flex;
-  flex-direction: column;
-  gap: var(--ui-space-1);
-  max-height: 260px;
-  overflow: auto;
-  padding-right: var(--ui-space-0);
-}
-
-.app-shell .chunk-card {
-  padding: var(--ui-space-2) var(--ui-space-3);
-  background: var(--ui-surface);
-  border: 1px solid var(--ui-border-soft);
-  border-radius: var(--ui-radius-md);
-}
-
-.app-shell .chunk-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--ui-space-1);
-  margin-bottom: var(--ui-space-1);
-}
-
-.app-shell .chunk-head strong {
-  color: var(--ui-ink-soft);
-  font-size: var(--ui-fs-xs);
-  font-weight: 600;
-}
-
-.app-shell .chunk-card p {
-  margin: 0;
-  color: var(--ui-ink-soft);
-  font-size: var(--ui-fs-xs);
-  line-height: 1.65;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-.app-shell .doc-editor-actions {
-  justify-content: flex-end;
-}
-
 @media (max-width: 760px) {
-  .app-shell .doc-card-item .doc-card {
-    flex-wrap: wrap;
-  }
-
-  .app-shell .doc-actions {
-    width: 100%;
-    justify-content: flex-start;
-    padding-left: 46px;
-  }
-
   .app-shell .auto-memory-actions .card-actions {
     justify-content: flex-start;
   }
@@ -3538,6 +3266,505 @@ body {
   .app-shell .embedding-counts {
     gap: 12px 18px;
   }
+}
+
+/* ==================================================================
+   Unified layout pass — one rhythm across chat, settings and dialogs
+   ================================================================== */
+
+/* Page header inside settings: every tab starts with the same title/hint. */
+.app-shell .settings-modal .settings-content-head {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 12px;
+  max-width: 860px;
+  margin: 0 auto var(--ui-space-4);
+  padding: 0 2px;
+}
+
+.app-shell .settings-modal .settings-page-icon {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  color: var(--accent-700);
+  background: var(--accent-50);
+  border: 1px solid rgb(var(--accent-rgb) / 0.16);
+  border-radius: var(--ui-radius-md);
+}
+
+.app-shell .settings-modal .settings-content-head-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.app-shell .settings-modal .settings-content-head .eyebrow {
+  display: none;
+}
+
+.app-shell .settings-modal .settings-content-head h1 {
+  margin: 0;
+  color: var(--ui-ink);
+  font-size: 22px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  line-height: 1.35;
+}
+
+.app-shell .settings-modal .settings-content-head p {
+  max-width: 68ch;
+  margin: 0;
+  color: var(--ui-muted);
+  font-size: var(--ui-fs-sm);
+  line-height: 1.65;
+  text-wrap: pretty;
+}
+
+/* Settings shell */
+.app-shell .settings-modal {
+  width: min(1140px, 94vw);
+  height: min(840px, 90vh);
+}
+
+.app-shell .settings-modal-header {
+  padding: var(--ui-space-4) var(--ui-space-6);
+}
+
+.app-shell .settings-modal-header h2 {
+  font-size: 17px;
+}
+
+.app-shell .settings-modal-body {
+  grid-template-columns: 216px minmax(0, 1fr);
+}
+
+.app-shell .settings-modal .settings-nav {
+  gap: 14px;
+  padding: 14px 10px;
+}
+
+.app-shell .settings-modal .settings-tabs {
+  gap: 2px;
+}
+
+.app-shell .settings-modal .settings-tab {
+  min-height: 40px;
+  height: 40px;
+  padding: 0 10px;
+  gap: 10px;
+  border-radius: 10px;
+}
+
+.app-shell .settings-modal .settings-tab-icon {
+  width: 26px;
+  height: 26px;
+}
+
+.app-shell .settings-modal .settings-tab-copy strong {
+  font-size: 13px;
+}
+
+.app-shell .settings-modal .settings-content {
+  padding: 24px 32px 40px;
+}
+
+.app-shell .settings-modal .page-stack {
+  max-width: 860px;
+  gap: 16px;
+}
+
+/* Panels */
+.app-shell .panel {
+  padding: 20px 22px;
+  border-radius: 14px;
+  background: var(--ui-card-bg);
+  border: 1px solid var(--ui-border);
+  box-shadow: var(--ui-panel-shadow);
+}
+
+.app-shell .panel-header {
+  align-items: flex-start;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.app-shell .panel-header h2,
+.app-shell .panel-header h3 {
+  font-size: 16px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+
+.app-shell .panel-header p {
+  margin-top: 4px;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.app-shell .header-actions {
+  gap: 6px;
+}
+
+.app-shell .settings-modal .panel-header {
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--ui-border-soft);
+}
+
+.app-shell .settings-modal .settings-tab {
+  position: relative;
+}
+
+.app-shell .settings-modal .settings-tab-active::before {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: -10px;
+  width: 3px;
+  height: 18px;
+  margin-top: -9px;
+  background: var(--accent-600);
+  border-radius: 0 3px 3px 0;
+}
+
+.app-shell .session-item {
+  min-height: 48px;
+}
+
+.app-shell .session-item-active {
+  box-shadow: inset 3px 0 0 var(--accent-600), 0 4px 12px rgba(24, 24, 27, 0.045);
+}
+
+.app-shell .settings-modal .settings-tab {
+  font-size: 13px;
+}
+
+.app-shell .theme-card {
+  font-size: 13px;
+}
+
+.app-shell .settings-close-button,
+.app-shell .provider-dialog-close {
+  font-size: 13px;
+}
+
+/* Buttons: one height ladder for every screen */
+.app-shell .button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 36px;
+  min-height: 36px;
+  padding: 0 14px;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  border-radius: 10px;
+  transition: background 120ms ease, border-color 120ms ease, color 120ms ease, box-shadow 120ms ease;
+}
+
+.app-shell .button > svg {
+  flex: 0 0 auto;
+}
+
+.app-shell .button-small {
+  height: 30px;
+  min-height: 30px;
+  padding: 0 10px;
+  font-size: 12px;
+  border-radius: 8px;
+}
+
+.app-shell .button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.app-shell .chat-panel .composer-row .button {
+  height: 34px;
+  min-height: 34px;
+  padding: 0 14px;
+  font-size: 13px;
+}
+
+.app-shell .chat-panel .composer-row .button-primary {
+  padding: 0 16px;
+}
+
+.app-shell .provider-dialog-buttons .button {
+  height: 36px;
+  min-height: 36px;
+}
+
+.app-shell .hero-actions .button {
+  height: 32px;
+  min-height: 32px;
+  padding: 0 10px;
+  font-size: 12px;
+}
+
+.app-shell .provider-list-delete {
+  height: auto;
+  min-height: 0;
+}
+
+.app-shell .session-delete {
+  width: 26px;
+  height: 26px;
+}
+
+.app-shell .new-chat-button {
+  height: 38px;
+  min-height: 38px;
+}
+
+.app-shell .sidebar-settings-button {
+  height: 36px;
+  min-height: 36px;
+}
+
+.app-shell .settings-close-button,
+.app-shell .provider-dialog-close {
+  width: 32px;
+  height: 32px;
+}
+
+.app-shell .composer-icon-button {
+  width: 34px;
+  height: 34px;
+}
+
+.app-shell .composer-model-trigger {
+  height: 34px;
+}
+
+.app-shell .suggestion {
+  min-height: 46px;
+  padding: 12px 14px;
+}
+
+.app-shell .memory-section-tab {
+  height: 34px;
+  padding: 0 14px;
+  font-size: 13px;
+  border-radius: 9px;
+}
+
+.app-shell .terminal-tab {
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 9px;
+}
+
+/* Inputs */
+.app-shell .field input,
+.app-shell .field select {
+  height: 38px;
+  min-height: 38px;
+  padding: 0 12px;
+  font-size: 13px;
+  border-radius: 10px;
+}
+
+.app-shell .field select {
+  padding-right: 34px;
+  background-position: right 12px center;
+}
+
+.app-shell .field textarea {
+  min-height: 96px;
+  padding: 10px 12px;
+  font-size: 13px;
+  line-height: 1.65;
+  border-radius: 10px;
+}
+
+.app-shell .field > span,
+.app-shell .provider-dialog .field > span {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.app-shell .field small {
+  font-size: 11px;
+  line-height: 1.55;
+}
+
+.app-shell .check-field {
+  gap: 8px;
+  padding-bottom: 4px;
+  font-size: 13px;
+}
+
+.app-shell .partner-panel .partner-editor {
+  min-height: 220px;
+  padding: 14px 16px;
+  font-size: 14px;
+  line-height: 1.7;
+  border-radius: 12px;
+}
+
+.app-shell .edit-block textarea {
+  padding: 10px 12px;
+  font-size: 13px;
+  line-height: 1.65;
+  border-radius: 10px;
+}
+
+/* Cards and rows */
+.app-shell .data-card {
+  padding: 14px 16px;
+  background: var(--ui-surface);
+  border: 1px solid var(--ui-border);
+  border-radius: 12px;
+  transition: border-color 120ms ease, box-shadow 120ms ease;
+}
+
+.app-shell .data-card:hover {
+  border-color: var(--ui-border-strong);
+  box-shadow: 0 2px 8px rgba(24, 24, 27, 0.04);
+}
+
+.app-shell .data-card-head {
+  margin-bottom: 10px;
+}
+
+.app-shell .memory-content {
+  font-size: 13px;
+  line-height: 1.75;
+}
+
+.app-shell .card-footer {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--ui-border-soft);
+}
+
+.app-shell .capability-card {
+  gap: 10px;
+  padding: 16px 18px;
+  border-radius: 14px;
+}
+
+.app-shell .capability-card:hover {
+  border-color: rgb(var(--accent-rgb) / 0.28);
+  box-shadow: 0 4px 14px rgba(24, 24, 27, 0.05);
+}
+
+.app-shell .theme-card {
+  padding: 8px;
+  border-radius: 12px;
+}
+
+.app-shell .background-task,
+.app-shell .backup-row,
+.app-shell .audit-row,
+.app-shell .update-card {
+  border-radius: 10px;
+}
+
+.app-shell .notice {
+  padding: 10px 12px;
+  border-radius: 10px;
+  font-size: 13px;
+}
+
+.app-shell .empty-state {
+  padding: 28px 16px;
+  border-radius: 12px;
+}
+
+/* Chat refinements */
+.app-shell .chat-main > .chat-header {
+  min-height: 56px;
+  padding: var(--ui-space-2) max(32px, calc((100% - 860px) / 2));
+}
+
+.app-shell .chat-main .chat-panel .chat-stream {
+  gap: 24px;
+  padding: 32px max(32px, calc((100% - 860px) / 2)) 24px;
+}
+
+.app-shell .chat-panel .bubble-avatar {
+  width: 28px;
+  height: 28px;
+}
+
+.app-shell .chat-panel .bubble-assistant .bubble {
+  max-width: min(780px, 100%);
+  padding: 14px 18px;
+  line-height: 1.8;
+  border-radius: 16px;
+  box-shadow: 0 2px 10px rgba(24, 24, 27, 0.035);
+}
+
+.app-shell .chat-panel .bubble-user .bubble {
+  max-width: min(620px, 78%);
+  padding: 10px 14px;
+  border-radius: 18px 18px 6px 18px;
+}
+
+.app-shell .chat-panel .tool-call-note,
+.app-shell .chat-panel .tool-result,
+.app-shell .chat-panel .references-panel,
+.app-shell .chat-panel .approval-card,
+.app-shell .chat-panel .terminal-card {
+  margin-left: 38px;
+}
+
+.app-shell .chat-panel .approval-card {
+  padding: 16px;
+  border-radius: 14px;
+}
+
+.app-shell .chat-panel .composer {
+  width: min(860px, calc(100% - 64px));
+  margin: var(--ui-space-1) auto 24px;
+  padding: 10px 14px 10px 18px;
+  border-radius: 20px;
+}
+
+.app-shell .chat-panel .composer textarea {
+  height: 56px;
+}
+
+.app-shell .chat-welcome {
+  width: min(100%, 580px);
+}
+
+.app-shell .chat-welcome h2 {
+  font-size: 30px;
+}
+
+.app-shell .chat-suggestions {
+  width: min(100%, 540px);
+}
+
+.app-shell .suggestion {
+  gap: 16px;
+}
+
+/* Dialogs */
+.app-shell .provider-dialog {
+  width: min(620px, calc(100vw - 40px));
+  padding: 24px 28px;
+  border-radius: 20px;
+}
+
+.app-shell .confirm-dialog {
+  width: min(440px, 100%);
+  padding: 24px;
+  border-radius: 18px;
+}
+
+.app-shell .confirm-dialog-actions {
+  margin-top: 20px;
 }
 
 @media (max-width: 1040px) {

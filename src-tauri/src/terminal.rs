@@ -1,4 +1,4 @@
-use chrono::Utc;
+﻿use chrono::Utc;
 use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 use serde::{Deserialize, Serialize};
 use std::io::{Read, Write};
@@ -80,7 +80,13 @@ fn cap_background_output(text: &str) -> (String, bool) {
     }
     let omitted = total - MAX_BACKGROUND_OUTPUT_CHARS;
     let tail: String = text.chars().skip(omitted).collect();
-    (format!("……前 {omitted} 个字符已省略\n{tail}"), true)
+    (
+        format!(
+            "{}\n{tail}",
+            crate::messages::terminal::omitted_prefix(omitted)
+        ),
+        true,
+    )
 }
 
 fn default_cwd() -> PathBuf {
@@ -149,7 +155,7 @@ pub fn run_command_cancellable_with_output(
 ) -> Result<TerminalResult, String> {
     let command = request.command.trim();
     if command.is_empty() {
-        return Err("命令不能为空".into());
+        return Err(crate::messages::terminal::COMMAND_EMPTY.into());
     }
 
     let shell = request
@@ -157,13 +163,13 @@ pub fn run_command_cancellable_with_output(
         .unwrap_or_else(|| "powershell".into())
         .to_lowercase();
     if shell == "wsl" || shell == "bash" {
-        return Err("WSL 终端在 v1.x 小版本中加入，当前版本未启用".into());
+        return Err(crate::messages::terminal::WSL_NOT_ENABLED.into());
     }
     if !matches!(shell.as_str(), "powershell" | "pwsh" | "cmd") {
-        return Err(format!("不支持的终端类型：{shell}"));
+        return Err(crate::messages::terminal::unsupported_shell(&shell));
     }
     let program = resolve_shell_program(&shell)
-        .ok_or_else(|| format!("找不到终端程序：{shell}（当前系统未安装或不在 PATH）"))?;
+        .ok_or_else(|| crate::messages::terminal::shell_program_not_found(&shell))?;
 
     let cwd = request
         .cwd
@@ -171,7 +177,7 @@ pub fn run_command_cancellable_with_output(
         .map(PathBuf::from)
         .unwrap_or_else(default_cwd);
     if !cwd.is_dir() {
-        return Err(format!("工作目录不存在：{}", cwd.display()));
+        return Err(crate::messages::terminal::cwd_missing(cwd.display()));
     }
 
     let pty_system = native_pty_system();
@@ -182,7 +188,7 @@ pub fn run_command_cancellable_with_output(
             pixel_width: 0,
             pixel_height: 0,
         })
-        .map_err(|e| format!("打开 ConPTY 失败：{e}"))?;
+        .map_err(crate::messages::terminal::open_conpty_failed)?;
 
     let mut builder = match shell.as_str() {
         "cmd" => {
@@ -220,7 +226,7 @@ pub fn run_command_cancellable_with_output(
     let mut child = pair
         .slave
         .spawn_command(builder)
-        .map_err(|e| format!("启动终端进程失败：{e}"))?;
+        .map_err(crate::messages::terminal::start_process_failed)?;
     drop(pair.slave);
 
     let mut killer = child.clone_killer();
@@ -228,11 +234,11 @@ pub fn run_command_cancellable_with_output(
     let mut reader = pair
         .master
         .try_clone_reader()
-        .map_err(|e| format!("连接终端输出失败：{e}"))?;
+        .map_err(crate::messages::terminal::connect_output_failed)?;
     let writer = pair
         .master
         .take_writer()
-        .map_err(|e| format!("连接终端输入失败：{e}"))?;
+        .map_err(crate::messages::terminal::connect_input_failed)?;
 
     let buffer = Arc::new(Mutex::new(Vec::<u8>::new()));
     let reader_buffer = Arc::clone(&buffer);
@@ -313,7 +319,7 @@ pub fn run_command_cancellable_with_output(
             Ok(None) => {}
             Err(e) => {
                 let _ = killer.kill();
-                return Err(format!("等待终端进程失败：{e}"));
+                return Err(crate::messages::terminal::wait_process_failed(e));
             }
         }
         if started.elapsed() >= timeout {
@@ -355,7 +361,7 @@ pub fn cancel_terminal_command(
     let flag = state
         .terminal_cancellations
         .lock()
-        .map_err(|_| "终端取消状态已损坏".to_string())?
+        .map_err(|_| crate::messages::terminal::CANCEL_STATE_CORRUPTED.to_string())?
         .get(&run_id)
         .cloned();
     let Some(flag) = flag else {
@@ -449,14 +455,14 @@ pub fn run_terminal_command_background(
         let conn = state
             .db
             .lock()
-            .map_err(|_| "数据库状态已损坏（锁被污染）".to_string())?;
+            .map_err(|_| crate::messages::DB_LOCK_POISONED.to_string())?;
         crate::capabilities::capability_enabled(&conn, "terminal.exec")?
     };
     if !enabled {
-        return Err("终端执行能力已在能力中心停用".into());
+        return Err(crate::messages::terminal::CAPABILITY_DISABLED.into());
     }
     if request.command.trim().is_empty() {
-        return Err("命令不能为空".into());
+        return Err(crate::messages::terminal::COMMAND_EMPTY.into());
     }
     let id = uuid::Uuid::new_v4().to_string();
     let handle = spawn_background_command(request, id.clone());
@@ -464,19 +470,19 @@ pub fn run_terminal_command_background(
         let mut tasks = state
             .background_terminals
             .lock()
-            .map_err(|_| "后台任务状态已损坏".to_string())?;
+            .map_err(|_| crate::messages::terminal::BACKGROUND_STATE_CORRUPTED.to_string())?;
         tasks.insert(id.clone(), Arc::clone(&handle));
     }
     let snapshot = handle
         .snapshot
         .lock()
-        .map_err(|_| "后台任务状态已损坏".to_string())?
+        .map_err(|_| crate::messages::terminal::BACKGROUND_STATE_CORRUPTED.to_string())?
         .clone();
     {
         let conn = state
             .db
             .lock()
-            .map_err(|_| "数据库状态已损坏（锁被污染）".to_string())?;
+            .map_err(|_| crate::messages::DB_LOCK_POISONED.to_string())?;
         crate::audit::append_audit(
             &conn,
             None,
@@ -503,7 +509,7 @@ pub fn list_background_terminal_tasks(
         let tasks = state
             .background_terminals
             .lock()
-            .map_err(|_| "后台任务状态已损坏".to_string())?;
+            .map_err(|_| crate::messages::terminal::BACKGROUND_STATE_CORRUPTED.to_string())?;
         tasks.values().cloned().collect()
     };
     let mut snapshots = Vec::with_capacity(handles.len());
@@ -511,7 +517,7 @@ pub fn list_background_terminal_tasks(
         let snapshot = handle
             .snapshot
             .lock()
-            .map_err(|_| "后台任务状态已损坏".to_string())?
+            .map_err(|_| crate::messages::terminal::BACKGROUND_STATE_CORRUPTED.to_string())?
             .clone();
         snapshots.push(snapshot);
     }
@@ -527,7 +533,7 @@ pub fn cancel_background_terminal_task(
     let handle = state
         .background_terminals
         .lock()
-        .map_err(|_| "后台任务状态已损坏".to_string())?
+        .map_err(|_| crate::messages::terminal::BACKGROUND_STATE_CORRUPTED.to_string())?
         .get(&id)
         .cloned();
     let Some(handle) = handle else {
@@ -537,7 +543,7 @@ pub fn cancel_background_terminal_task(
         let snapshot = handle
             .snapshot
             .lock()
-            .map_err(|_| "后台任务状态已损坏".to_string())?;
+            .map_err(|_| crate::messages::terminal::BACKGROUND_STATE_CORRUPTED.to_string())?;
         if snapshot.status != "running" {
             return Ok(false);
         }
@@ -564,7 +570,7 @@ pub fn clear_finished_background_terminal_tasks(
     let mut tasks = state
         .background_terminals
         .lock()
-        .map_err(|_| "后台任务状态已损坏".to_string())?;
+        .map_err(|_| crate::messages::terminal::BACKGROUND_STATE_CORRUPTED.to_string())?;
     let before = tasks.len();
     tasks.retain(|_, handle| {
         handle

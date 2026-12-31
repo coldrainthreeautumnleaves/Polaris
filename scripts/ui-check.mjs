@@ -2369,4 +2369,44 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
   await browser.close();
 }
 
+// 42) Accessibility: every visible control has a name and a >=24px target.
+{
+  const { browser, page, errors } = await open(makeMocks());
+  await page.waitForTimeout(300);
+  const auditTargets = async () => page.evaluate(() => {
+    const visible = (el) => {
+      const rect = el.getBoundingClientRect();
+      const style = getComputedStyle(el);
+      return rect.width > 0 && rect.height > 0 && style.visibility !== "hidden" && style.display !== "none";
+    };
+    const controls = Array.from(document.querySelectorAll("button, [role=button], a[href], input:not([type=hidden]), select, textarea"))
+      .filter(visible)
+      .filter((el) => !(el.closest("label") && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT")))
+      .filter((el) => !(el.tagName === "INPUT" && (el.classList.contains("visually-hidden") || el.type === "file")));
+    const unnamed = controls
+      .filter((el) => !((el.innerText || "").trim() || el.getAttribute("aria-label") || el.getAttribute("title") || el.getAttribute("placeholder")))
+      .map((el) => `${el.tagName}.${String(el.className || "").slice(0, 40)}`);
+    const small = controls
+      .map((el) => {
+        const rect = el.getBoundingClientRect();
+        return { name: (el.innerText || el.getAttribute("aria-label") || el.tagName).trim().slice(0, 24), w: Math.round(rect.width), h: Math.round(rect.height) };
+      })
+      .filter((item) => item.w < 24 || item.h < 24);
+    return { unnamed, small };
+  });
+  const targets = [];
+  targets.push(["chat", await auditTargets()]);
+  await page.locator(".sidebar-settings-button").click();
+  await page.waitForTimeout(250);
+  for (const [tab, name] of [["provider", "服务商"], ["data", "数据与审计"], ["memory", "记忆"], ["terminal", "终端"], ["capabilities", "能力"], ["appearance", "外观"], ["reminders", "提醒"]]) {
+    await page.locator(".settings-tab").filter({ hasText: name }).click();
+    await page.waitForTimeout(200);
+    targets.push([tab, await auditTargets()]);
+  }
+  const unnamedTotal = targets.reduce((sum, [, item]) => sum + item.unnamed.length, 0);
+  const smallTotal = targets.reduce((sum, [, item]) => sum + item.small.length, 0);
+  console.log("a11y-targets:", "unnamed:", unnamedTotal, "small:", smallTotal, JSON.stringify(targets.filter(([, item]) => item.unnamed.length || item.small.length)), "errors:", errors);
+  await browser.close();
+}
+
 console.log("done");

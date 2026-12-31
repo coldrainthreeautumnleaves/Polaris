@@ -28,7 +28,7 @@ pub fn backup_dir(db_path: &Path) -> PathBuf {
 }
 
 fn info_from_path(path: &Path) -> Result<BackupInfo, String> {
-    let metadata = std::fs::metadata(path).map_err(|e| format!("读取备份信息失败：{e}"))?;
+    let metadata = std::fs::metadata(path).map_err(crate::messages::backup::read_info_failed)?;
     let created: DateTime<Utc> = metadata
         .modified()
         .map(DateTime::from)
@@ -48,7 +48,7 @@ pub fn create_backup_to(
     directory: &Path,
     prefix: &str,
 ) -> Result<BackupInfo, String> {
-    std::fs::create_dir_all(directory).map_err(|e| format!("创建备份目录失败：{e}"))?;
+    std::fs::create_dir_all(directory).map_err(crate::messages::backup::create_dir_failed)?;
     let file_name = format!("{prefix}-{}.db", Utc::now().format("%Y%m%d-%H%M%S-%3f"));
     let path = directory.join(file_name);
     conn.backup(
@@ -56,7 +56,7 @@ pub fn create_backup_to(
         &path,
         None::<fn(rusqlite::backup::Progress)>,
     )
-    .map_err(|e| format!("创建数据库备份失败：{e}"))?;
+    .map_err(crate::messages::backup::create_db_backup_failed)?;
     info_from_path(&path)
 }
 
@@ -79,12 +79,12 @@ pub fn list_backup_files(db_path: &Path) -> Result<Vec<BackupInfo>, String> {
 
 fn validate_backup_file(path: &Path) -> Result<(), String> {
     let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
-        .map_err(|e| format!("打开备份文件失败：{e}"))?;
+        .map_err(crate::messages::backup::open_file_failed)?;
     let integrity: String = conn
         .query_row("PRAGMA integrity_check", [], |row| row.get(0))
-        .map_err(|e| format!("无法检查备份完整性：{e}"))?;
+        .map_err(crate::messages::backup::check_integrity_failed)?;
     if integrity != "ok" {
-        return Err(format!("备份完整性检查失败：{integrity}"));
+        return Err(crate::messages::backup::integrity_check_failed(&integrity));
     }
     let table_count: i64 = conn
         .query_row(
@@ -94,7 +94,7 @@ fn validate_backup_file(path: &Path) -> Result<(), String> {
         )
         .map_err(|e| e.to_string())?;
     if table_count < 3 {
-        return Err("该文件不是本应用的数据库备份（缺少核心表）".into());
+        return Err(crate::messages::backup::NOT_APP_BACKUP.into());
     }
     Ok(())
 }
@@ -105,12 +105,12 @@ pub fn restore_backup_conn(
     file_name: &str,
 ) -> Result<RestoreReport, String> {
     if file_name.is_empty() || file_name.contains(['/', '\\']) || !file_name.ends_with(".db") {
-        return Err("无效的备份文件名".into());
+        return Err(crate::messages::backup::INVALID_FILE_NAME.into());
     }
     let directory = backup_dir(db_path);
     let target = directory.join(file_name);
     if !target.is_file() {
-        return Err("备份文件不存在".into());
+        return Err(crate::messages::backup::FILE_MISSING.into());
     }
     validate_backup_file(&target)?;
     // Keep a safety copy of the current data before replacing it.
@@ -120,8 +120,8 @@ pub fn restore_backup_conn(
         &target,
         None::<fn(rusqlite::backup::Progress)>,
     )
-    .map_err(|e| format!("恢复备份失败：{e}"))?;
-    crate::db::init_schema(conn).map_err(|e| format!("恢复后初始化 schema 失败：{e}"))?;
+    .map_err(crate::messages::backup::restore_failed)?;
+    crate::db::init_schema(conn).map_err(crate::messages::backup::reinit_schema_failed)?;
     crate::capabilities::ensure_registry(conn)?;
     Ok(RestoreReport {
         restored_from: file_name.to_string(),
@@ -134,7 +134,7 @@ pub fn create_backup(state: tauri::State<'_, AppState>) -> Result<BackupInfo, St
     let conn = state
         .db
         .lock()
-        .map_err(|_| "数据库状态已损坏（锁被污染）".to_string())?;
+        .map_err(|_| crate::messages::DB_LOCK_POISONED.to_string())?;
     let info = create_backup_to(&conn, &backup_dir(&state.db_path), "agent")?;
     let _ = crate::audit::append_audit(
         &conn,
@@ -161,7 +161,7 @@ pub fn restore_backup(
     let mut conn = state
         .db
         .lock()
-        .map_err(|_| "数据库状态已损坏（锁被污染）".to_string())?;
+        .map_err(|_| crate::messages::DB_LOCK_POISONED.to_string())?;
     let report = restore_backup_conn(&mut conn, &state.db_path, &file_name)?;
     let _ = crate::audit::append_audit(
         &conn,

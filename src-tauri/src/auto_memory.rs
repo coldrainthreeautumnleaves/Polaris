@@ -453,10 +453,10 @@ impl DistillOutcome {
 pub(crate) fn parse_distill_output(content: &str) -> Result<DistillOutcome, String> {
     let text = content.trim();
     if text.is_empty() {
-        return Err("蒸馏返回空内容".into());
+        return Err(crate::messages::auto_memory::DISTILL_EMPTY.into());
     }
     let Some(parsed) = extract_json_object(text) else {
-        return Err("蒸馏返回里没有可解析的 JSON".into());
+        return Err(crate::messages::auto_memory::DISTILL_NO_JSON.into());
     };
     if parsed.get("worth").and_then(|value| value.as_bool()) != Some(true) {
         return Ok(DistillOutcome::not_worth());
@@ -518,9 +518,9 @@ pub(crate) async fn distill_transcript(
         ),
     )
     .await
-    .map_err(|_| "蒸馏请求超时（120 秒）".to_string())??;
+    .map_err(|_| crate::messages::auto_memory::DISTILL_TIMEOUT.to_string())??;
     if outcome.content.trim().is_empty() {
-        return Err("蒸馏返回空内容".into());
+        return Err(crate::messages::auto_memory::DISTILL_EMPTY.into());
     }
     parse_distill_output(&outcome.content)
 }
@@ -528,8 +528,12 @@ pub(crate) async fn distill_transcript(
 pub(crate) fn digest_memory_text(outcome: &DistillOutcome) -> String {
     let mut text = outcome.summary.trim().to_string();
     if !outcome.keywords.is_empty() {
-        text.push_str("\n\n关键词：");
-        text.push_str(&outcome.keywords.join("、"));
+        text.push_str(crate::messages::auto_memory::KEYWORDS_PREFIX);
+        text.push_str(
+            &outcome
+                .keywords
+                .join(crate::messages::auto_memory::KEYWORD_SEPARATOR),
+        );
     }
     text
 }
@@ -554,7 +558,7 @@ pub(crate) fn apply_distill_success(
         )
         .map_err(|e| e.to_string())?;
     if duplicate {
-        let message = "这段内容已经记住，没有重复保存".to_string();
+        let message = crate::messages::auto_memory::ALREADY_REMEMBERED.to_string();
         record_status(conn, Some((task_id, next_cursor)), &message)?;
         return Ok(IngestResult {
             title: outcome.title.clone(),
@@ -569,7 +573,7 @@ pub(crate) fn apply_distill_success(
         },
         "auto",
     )?;
-    let message = format!("已记住：{}", memory.name);
+    let message = crate::messages::auto_memory::remembered(&memory.name);
     record_status(conn, Some((task_id, next_cursor)), &message)?;
     Ok(IngestResult {
         title: memory.name,
@@ -606,7 +610,7 @@ impl DigestResult {
 }
 
 fn db_lock_error(error: String) -> DigestResult {
-    DigestResult::failed(format!("失败：数据库不可用：{error}"))
+    DigestResult::failed(crate::messages::auto_memory::db_unavailable(&error))
 }
 
 async fn digest_task(app: &AppHandle, task_id: &str) -> DigestResult {
@@ -617,7 +621,7 @@ async fn digest_task(app: &AppHandle, task_id: &str) -> DigestResult {
         .map(|mut state| state.running.insert(task_id.to_string()))
         .unwrap_or(false);
     if !inserted {
-        return DigestResult::skipped("这个会话正在整理中");
+        return DigestResult::skipped(crate::messages::auto_memory::SESSION_BUSY);
     }
     let result = digest_task_inner(app, task_id).await;
     if let Ok(mut state) = runtime.inner.lock() {
@@ -630,36 +634,52 @@ async fn digest_task_inner(app: &AppHandle, task_id: &str) -> DigestResult {
     let state = app.state::<AppState>();
     let config = {
         let Ok(conn) = state.db.lock() else {
-            return db_lock_error("锁被污染".into());
+            return db_lock_error(crate::messages::auto_memory::LOCK_POISONED.into());
         };
         match read_config(&conn) {
             Ok(config) => config,
-            Err(error) => return DigestResult::failed(format!("失败：读取配置失败：{error}")),
+            Err(error) => {
+                return DigestResult::failed(crate::messages::auto_memory::read_config_failed(
+                    error,
+                ));
+            }
         }
     };
     if !config.enabled {
-        return DigestResult::skipped("自动记忆是关的");
+        return DigestResult::skipped(crate::messages::auto_memory::DISABLED);
     }
     let (turns, cursor) = {
         let Ok(conn) = state.db.lock() else {
-            return db_lock_error("锁被污染".into());
+            return db_lock_error(crate::messages::auto_memory::LOCK_POISONED.into());
         };
         let mut stmt = match conn.prepare(
             "SELECT role, content FROM agent_messages
              WHERE task_id = ?1 AND role IN ('user', 'assistant') ORDER BY id ASC",
         ) {
             Ok(stmt) => stmt,
-            Err(error) => return DigestResult::failed(format!("失败：读取对话失败：{error}")),
+            Err(error) => {
+                return DigestResult::failed(
+                    crate::messages::auto_memory::read_conversation_failed(error),
+                );
+            }
         };
         let rows = match stmt.query_map(params![task_id], |row| {
             Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
         }) {
             Ok(rows) => rows,
-            Err(error) => return DigestResult::failed(format!("失败：读取对话失败：{error}")),
+            Err(error) => {
+                return DigestResult::failed(
+                    crate::messages::auto_memory::read_conversation_failed(error),
+                );
+            }
         };
         let messages: Vec<(String, String)> = match rows.collect::<rusqlite::Result<Vec<_>>>() {
             Ok(messages) => messages,
-            Err(error) => return DigestResult::failed(format!("失败：读取对话失败：{error}")),
+            Err(error) => {
+                return DigestResult::failed(
+                    crate::messages::auto_memory::read_conversation_failed(error),
+                );
+            }
         };
         let cursor: i64 = conn
             .query_row(
@@ -674,11 +694,11 @@ async fn digest_task_inner(app: &AppHandle, task_id: &str) -> DigestResult {
         (turns_from_messages(&messages), cursor.max(0) as usize)
     };
     if turns.is_empty() {
-        return DigestResult::skipped("这段对话还没有可整理的内容");
+        return DigestResult::skipped(crate::messages::auto_memory::NOTHING_TO_DIGEST);
     }
     let cursor = cursor.min(turns.len());
     if cursor >= turns.len() {
-        return DigestResult::skipped("没有新增对话");
+        return DigestResult::skipped(crate::messages::auto_memory::NO_NEW_TURNS);
     }
     let end = turns
         .len()
@@ -686,20 +706,20 @@ async fn digest_task_inner(app: &AppHandle, task_id: &str) -> DigestResult {
     let slice = &turns[cursor..end];
     let (transcript, rendered_count) = render_turns(slice);
     if transcript.trim().is_empty() || rendered_count == 0 {
-        return DigestResult::skipped("没有新增对话");
+        return DigestResult::skipped(crate::messages::auto_memory::NO_NEW_TURNS);
     }
     let next_cursor = cursor + rendered_count;
 
     {
         let Ok(conn) = state.db.lock() else {
-            return db_lock_error("锁被污染".into());
+            return db_lock_error(crate::messages::auto_memory::LOCK_POISONED.into());
         };
         let ts = Utc::now().to_rfc3339();
         if let Err(error) = conn.execute(
             "INSERT INTO memory_archive(task_id, turns, transcript, archived_at) VALUES (?1, ?2, ?3, ?4)",
             params![task_id, rendered_count as i64, transcript, ts],
         ) {
-            let message = format!("失败：原文归档写入失败：{error}");
+            let message = crate::messages::auto_memory::archive_write_failed(error);
             let _ = record_status(&conn, None, &message);
             return DigestResult::failed(message);
         }
@@ -707,12 +727,12 @@ async fn digest_task_inner(app: &AppHandle, task_id: &str) -> DigestResult {
 
     let (chat_config, key) = {
         let Ok(conn) = state.db.lock() else {
-            return db_lock_error("锁被污染".into());
+            return db_lock_error(crate::messages::auto_memory::LOCK_POISONED.into());
         };
         let chat = match get_config_row(&conn) {
             Ok(config) => config,
             Err(error) => {
-                let message = format!("失败：读取模型配置失败：{error}");
+                let message = crate::messages::auto_memory::read_model_config_failed(error);
                 let _ = record_status(&conn, None, &message);
                 return DigestResult::failed(message);
             }
@@ -720,7 +740,7 @@ async fn digest_task_inner(app: &AppHandle, task_id: &str) -> DigestResult {
         (chat, get_api_key())
     };
     let Some(key) = key else {
-        let message = "失败：尚未配置对话 API Key，无法调用蒸馏模型".to_string();
+        let message = crate::messages::auto_memory::MISSING_API_KEY.to_string();
         if let Ok(conn) = state.db.lock() {
             let _ = record_status(&conn, None, &message);
         }
@@ -732,7 +752,7 @@ async fn digest_task_inner(app: &AppHandle, task_id: &str) -> DigestResult {
         config.distill_model.trim().to_string()
     };
     if chat_config.base_url.trim().is_empty() || model.is_empty() {
-        let message = "失败：还没有可用的蒸馏模型，请先配置对话模型或选择蒸馏模型".to_string();
+        let message = crate::messages::auto_memory::NO_DISTILL_MODEL.to_string();
         if let Ok(conn) = state.db.lock() {
             let _ = record_status(&conn, None, &message);
         }
@@ -743,7 +763,7 @@ async fn digest_task_inner(app: &AppHandle, task_id: &str) -> DigestResult {
     let outcome = match distill_transcript(&distill_config, &key, &transcript).await {
         Ok(outcome) => outcome,
         Err(error) => {
-            let message = format!("失败：{error}");
+            let message = crate::messages::auto_memory::failed(error);
             if let Ok(conn) = state.db.lock() {
                 let _ = record_status(&conn, None, &message);
             }
@@ -751,13 +771,15 @@ async fn digest_task_inner(app: &AppHandle, task_id: &str) -> DigestResult {
         }
     };
     if !outcome.worth {
-        let message = "这段对话没有值得长期保留的内容".to_string();
+        let message = crate::messages::auto_memory::NO_WORTHY_CONTENT.to_string();
         if let Ok(conn) = state.db.lock() {
             if let Err(error) = record_status(&conn, Some((task_id, next_cursor)), &message) {
-                return DigestResult::failed(format!("失败：保存进度失败：{error}"));
+                return DigestResult::failed(crate::messages::auto_memory::save_progress_failed(
+                    error,
+                ));
             }
         } else {
-            return db_lock_error("锁被污染".into());
+            return db_lock_error(crate::messages::auto_memory::LOCK_POISONED.into());
         }
         return DigestResult {
             ok: true,
@@ -768,12 +790,12 @@ async fn digest_task_inner(app: &AppHandle, task_id: &str) -> DigestResult {
     }
     let ingest = {
         let Ok(conn) = state.db.lock() else {
-            return db_lock_error("锁被污染".into());
+            return db_lock_error(crate::messages::auto_memory::LOCK_POISONED.into());
         };
         match apply_distill_success(&conn, task_id, next_cursor, &outcome) {
             Ok(result) => result,
             Err(error) => {
-                let message = format!("失败：写入记忆失败：{error}");
+                let message = crate::messages::auto_memory::write_memory_failed(error);
                 let _ = record_status(&conn, None, &message);
                 return DigestResult::failed(message);
             }
@@ -856,7 +878,7 @@ pub fn get_auto_memory_status(
     let conn = state
         .db
         .lock()
-        .map_err(|_| "数据库状态已损坏（锁被污染）".to_string())?;
+        .map_err(|_| crate::messages::DB_LOCK_POISONED.to_string())?;
     status_for(&state, &conn)
 }
 
@@ -869,7 +891,7 @@ pub fn save_auto_memory_config(
         let conn = state
             .db
             .lock()
-            .map_err(|_| "数据库状态已损坏（锁被污染）".to_string())?;
+            .map_err(|_| crate::messages::DB_LOCK_POISONED.to_string())?;
         let current = read_config(&conn)?;
         let next = AutoMemoryConfig {
             enabled: input.enabled,
@@ -887,7 +909,7 @@ pub fn save_auto_memory_config(
     let conn = state
         .db
         .lock()
-        .map_err(|_| "数据库状态已损坏（锁被污染）".to_string())?;
+        .map_err(|_| crate::messages::DB_LOCK_POISONED.to_string())?;
     status_for(&state, &conn)
 }
 
@@ -898,11 +920,11 @@ pub async fn run_auto_memory_now(app: AppHandle) -> Result<AutoMemoryRunReport, 
         let conn = state
             .db
             .lock()
-            .map_err(|_| "数据库状态已损坏（锁被污染）".to_string())?;
+            .map_err(|_| crate::messages::DB_LOCK_POISONED.to_string())?;
         read_config(&conn)?
     };
     if !config.enabled {
-        return Err("自动记忆是关的，先在页面上打开".into());
+        return Err(crate::messages::auto_memory::DISABLED_RUN.into());
     }
     let runtime = app.state::<AppState>().auto_memory.clone();
     let targets = runtime.take_pending(5);
@@ -910,7 +932,7 @@ pub async fn run_auto_memory_now(app: AppHandle) -> Result<AutoMemoryRunReport, 
         return Ok(AutoMemoryRunReport {
             ran: 0,
             failed: 0,
-            message: Some("当前没有正在计时的会话，聊几句之后再来。".into()),
+            message: Some(crate::messages::auto_memory::NO_PENDING_SESSION.into()),
             results: Vec::new(),
         });
     }

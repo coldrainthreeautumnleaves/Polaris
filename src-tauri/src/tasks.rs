@@ -63,7 +63,7 @@ fn get_task_row(conn: &Connection, id: &str) -> Result<Option<Task>, String> {
 pub fn insert_task(conn: &Connection, input: CreateTaskInput) -> Result<Task, String> {
     let title = input.title.trim();
     if title.is_empty() {
-        return Err("任务标题不能为空".into());
+        return Err(crate::messages::tasks::TITLE_EMPTY.into());
     }
     let id = Uuid::new_v4().to_string();
     let ts = now();
@@ -72,7 +72,7 @@ pub fn insert_task(conn: &Connection, input: CreateTaskInput) -> Result<Task, St
         params![id, title, input.working_dir, ts],
     )
     .map_err(|e| e.to_string())?;
-    get_task_row(conn, &id)?.ok_or_else(|| "写入任务后未能读回".into())
+    get_task_row(conn, &id)?.ok_or_else(|| crate::messages::tasks::READBACK_MISSING.into())
 }
 
 pub fn list_task_rows(conn: &Connection, limit: i64) -> Result<Vec<Task>, String> {
@@ -89,7 +89,7 @@ pub fn list_task_rows(conn: &Connection, limit: i64) -> Result<Vec<Task>, String
 pub fn set_task_status(conn: &Connection, id: &str, status: &str) -> Result<Task, String> {
     let status = status.trim();
     if !matches!(status, "active" | "paused" | "done" | "cancelled") {
-        return Err("任务状态必须是 active / paused / done / cancelled".into());
+        return Err(crate::messages::tasks::INVALID_STATUS.into());
     }
     let changed = conn
         .execute(
@@ -98,9 +98,9 @@ pub fn set_task_status(conn: &Connection, id: &str, status: &str) -> Result<Task
         )
         .map_err(|e| e.to_string())?;
     if changed == 0 {
-        return Err("任务不存在".into());
+        return Err(crate::messages::tasks::NOT_FOUND.into());
     }
-    get_task_row(conn, id)?.ok_or_else(|| "更新任务后未能读回".into())
+    get_task_row(conn, id)?.ok_or_else(|| crate::messages::tasks::UPDATE_READBACK_MISSING.into())
 }
 
 pub fn delete_task_row(conn: &Connection, id: &str) -> Result<(), String> {
@@ -108,7 +108,7 @@ pub fn delete_task_row(conn: &Connection, id: &str) -> Result<(), String> {
         .execute("DELETE FROM tasks WHERE id = ?1", params![id])
         .map_err(|e| e.to_string())?;
     if changed == 0 {
-        return Err("任务不存在".into());
+        return Err(crate::messages::tasks::NOT_FOUND.into());
     }
     Ok(())
 }
@@ -119,7 +119,7 @@ pub fn append_checkpoint(
     state: &serde_json::Value,
 ) -> Result<Checkpoint, String> {
     if get_task_row(conn, task_id)?.is_none() {
-        return Err("任务不存在".into());
+        return Err(crate::messages::tasks::NOT_FOUND.into());
     }
     let state_json = serde_json::to_string(state).map_err(|e| e.to_string())?;
     let next_seq: i64 = conn
@@ -171,7 +171,7 @@ fn lock_db<'a>(
     state
         .db
         .lock()
-        .map_err(|_| "数据库状态已损坏（锁被污染）".to_string())
+        .map_err(|_| crate::messages::DB_LOCK_POISONED.to_string())
 }
 
 #[tauri::command]

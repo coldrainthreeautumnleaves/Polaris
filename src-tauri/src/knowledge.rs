@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 pub const INJECT_K: usize = 5;
 pub const INJECT_MAX_CHARS: usize = 4000;
 const KNOWLEDGE_PATH_KEY: &str = "knowledge_file_path";
-const FILE_HEADER: &str = "# 知识库\n\n> 本文件由 Polaris 的记忆自动生成；请通过「记忆」页面增删改，不要手动编辑本文件。\n";
+const FILE_HEADER: &str = crate::messages::knowledge::FILE_HEADER;
 const ENTRY_START: &str = "<!-- polaris-memory";
 const ENTRY_END: &str = "<!-- /polaris-memory -->";
 const KB_KEYWORD_MIN_RATIO: f64 = 0.2;
@@ -90,10 +90,10 @@ pub fn render_knowledge_markdown(memories: &[Memory]) -> String {
 
 fn write_atomic(path: &Path, content: &str) -> Result<(), String> {
     if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| format!("创建知识库目录失败：{e}"))?;
+        std::fs::create_dir_all(parent).map_err(crate::messages::knowledge::create_dir_failed)?;
     }
     let tmp = path.with_extension("md.tmp");
-    std::fs::write(&tmp, content).map_err(|e| format!("写入知识库临时文件失败：{e}"))?;
+    std::fs::write(&tmp, content).map_err(crate::messages::knowledge::write_temp_failed)?;
     match std::fs::rename(&tmp, path) {
         Ok(()) => Ok(()),
         Err(first_error) => {
@@ -106,7 +106,7 @@ fn write_atomic(path: &Path, content: &str) -> Result<(), String> {
                 }
             }
             let _ = std::fs::remove_file(&tmp);
-            Err(format!("更新知识库文件失败：{first_error}"))
+            Err(crate::messages::knowledge::update_failed(first_error))
         }
     }
 }

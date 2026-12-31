@@ -574,6 +574,8 @@ export const zhCN: Record<string, string> = {
   "ui_641": "还没有添加服务商",
   "ui_642": "显示 API Key",
   "ui_643": "隐藏 API Key",
+  "ui_644": " · 实际",
+  "ui_645": " tokens（入 {p0} / 出 {p1}）",
 };
 
 export function t(key: string, params?: Record<string, unknown>): string {

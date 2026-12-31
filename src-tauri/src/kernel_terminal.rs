@@ -1,4 +1,4 @@
-//! Kernel terminal: the execution core of the application.
+﻿//! Kernel terminal: the execution core of the application.
 //!
 //! Every conversation owns one terminal session. Commands the model or the
 //! user run are executed inside that session, so the working directory carries
@@ -114,12 +114,12 @@ impl CommandSession {
         let sender = self
             .input_tx
             .lock()
-            .map_err(|_| "终端会话输入状态已损坏".to_string())?
+            .map_err(|_| crate::messages::kernel_terminal::INPUT_STATE_CORRUPTED.to_string())?
             .clone()
-            .ok_or_else(|| "终端会话已结束".to_string())?;
+            .ok_or_else(|| crate::messages::kernel_terminal::SESSION_ENDED.to_string())?;
         sender
             .send(data.to_vec())
-            .map_err(|_| "终端会话已结束".to_string())
+            .map_err(|_| crate::messages::kernel_terminal::SESSION_ENDED.to_string())
     }
 }
 
@@ -280,7 +280,7 @@ fn spawn_pty_process(
             pixel_width: 0,
             pixel_height: 0,
         })
-        .map_err(|e| format!("打开内核终端失败：{e}"))?;
+        .map_err(crate::messages::kernel_terminal::open_failed)?;
     // No profile and no interactive prompt: a profile may print a banner or
     // redefine built-in cmdlets, and a prompt would echo the command into the
     // output.
@@ -297,18 +297,18 @@ fn spawn_pty_process(
     let child = pair
         .slave
         .spawn_command(builder)
-        .map_err(|e| format!("启动内核终端进程失败：{e}"))?;
+        .map_err(crate::messages::kernel_terminal::start_process_failed)?;
     drop(pair.slave);
     let killer = child.clone_killer();
     let pid = child.process_id();
     let reader = pair
         .master
         .try_clone_reader()
-        .map_err(|e| format!("连接内核终端输出失败：{e}"))?;
+        .map_err(crate::messages::kernel_terminal::connect_output_failed)?;
     let writer = pair
         .master
         .take_writer()
-        .map_err(|e| format!("连接内核终端输入失败：{e}"))?;
+        .map_err(crate::messages::kernel_terminal::connect_input_failed)?;
     let master = pair.master;
     Ok(SpawnedProcess {
         child,
@@ -425,10 +425,10 @@ impl KernelTerminal {
     ) -> Result<KernelExecResult, String> {
         let command = request.command.trim().to_string();
         if command.is_empty() {
-            return Err("命令不能为空".into());
+            return Err(crate::messages::kernel_terminal::COMMAND_EMPTY.into());
         }
         if request.conversation_id.trim().is_empty() {
-            return Err("对话 ID 不能为空".into());
+            return Err(crate::messages::kernel_terminal::CONVERSATION_ID_EMPTY.into());
         }
         self.reclaim_idle();
         let session = self.session_for(&request.conversation_id, request.cwd.as_deref())?;
@@ -441,7 +441,7 @@ impl KernelTerminal {
         let cwd = session
             .cwd
             .lock()
-            .map_err(|_| "内核终端会话状态已损坏".to_string())?
+            .map_err(|_| crate::messages::kernel_terminal::SESSION_STATE_CORRUPTED.to_string())?
             .clone();
         let result = self.run_command(&command, &cwd, request.timeout_ms, cancel, on_output)?;
         // Carry the directory the command ended in over to the next command.
@@ -473,7 +473,7 @@ impl KernelTerminal {
         on_output: Option<&(dyn Fn(&str) + Send + Sync)>,
     ) -> Result<KernelExecResult, String> {
         let program = crate::terminal::resolve_shell_program("powershell")
-            .ok_or_else(|| "找不到 PowerShell（当前系统未安装或不在 PATH）".to_string())?;
+            .ok_or_else(|| crate::messages::kernel_terminal::POWERSHELL_NOT_FOUND.to_string())?;
         let cwd_path = PathBuf::from(cwd);
         let cwd_path = if cwd_path.is_dir() {
             cwd_path
@@ -597,10 +597,10 @@ impl KernelTerminal {
     ) -> Result<crate::terminal::TerminalSessionOutcome, String> {
         let command = request.command.trim().to_string();
         if command.is_empty() {
-            return Err("命令不能为空".into());
+            return Err(crate::messages::kernel_terminal::COMMAND_EMPTY.into());
         }
         if request.conversation_id.trim().is_empty() {
-            return Err("对话 ID 不能为空".into());
+            return Err(crate::messages::kernel_terminal::CONVERSATION_ID_EMPTY.into());
         }
         self.reclaim_idle();
         let session = self.session_for(&request.conversation_id, request.cwd.as_deref())?;
@@ -613,12 +613,12 @@ impl KernelTerminal {
         let cwd = session
             .cwd
             .lock()
-            .map_err(|_| "内核终端会话状态已损坏".to_string())?
+            .map_err(|_| crate::messages::kernel_terminal::SESSION_STATE_CORRUPTED.to_string())?
             .clone();
         session.touch();
 
         let program = crate::terminal::resolve_shell_program("powershell")
-            .ok_or_else(|| "找不到 PowerShell（当前系统未安装或不在 PATH）".to_string())?;
+            .ok_or_else(|| crate::messages::kernel_terminal::POWERSHELL_NOT_FOUND.to_string())?;
         let cwd_path = PathBuf::from(&cwd);
         let cwd_path = if cwd_path.is_dir() {
             cwd_path
@@ -862,14 +862,12 @@ impl KernelTerminal {
         on_output: Option<KernelOutputCallback>,
     ) -> Result<crate::terminal::TerminalSessionOutcome, String> {
         let session = {
-            let commands = self
-                .commands
-                .lock()
-                .map_err(|_| "终端会话状态已损坏".to_string())?;
-            commands
-                .get(&session_id)
-                .cloned()
-                .ok_or_else(|| "终端会话不存在或已结束".to_string())?
+            let commands = self.commands.lock().map_err(|_| {
+                crate::messages::kernel_terminal::COMMAND_SESSION_STATE_CORRUPTED.to_string()
+            })?;
+            commands.get(&session_id).cloned().ok_or_else(|| {
+                crate::messages::kernel_terminal::SESSION_NOT_FOUND_OR_ENDED.to_string()
+            })?
         };
         let offset = session
             .output
@@ -1082,18 +1080,18 @@ pub async fn kernel_terminal_exec(
         let conn = state
             .db
             .lock()
-            .map_err(|_| "数据库状态已损坏（锁被污染）".to_string())?;
+            .map_err(|_| crate::messages::DB_LOCK_POISONED.to_string())?;
         crate::capabilities::capability_enabled(&conn, "terminal.exec")?
     };
     if !enabled {
-        return Err("终端执行能力已在能力中心停用".into());
+        return Err(crate::messages::kernel_terminal::CAPABILITY_DISABLED.into());
     }
     let run_id = run_id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
     let cancel = Arc::new(AtomicBool::new(false));
     state
         .terminal_cancellations
         .lock()
-        .map_err(|_| "终端取消状态已损坏".to_string())?
+        .map_err(|_| crate::messages::kernel_terminal::CANCEL_STATE_CORRUPTED.to_string())?
         .insert(run_id.clone(), Arc::clone(&cancel));
     let kernel = Arc::clone(&state.kernel_terminal);
     let cancel_for_task = Arc::clone(&cancel);
@@ -1113,7 +1111,7 @@ pub async fn kernel_terminal_exec(
         )
     })
     .await
-    .map_err(|error| format!("终端任务执行失败：{error}"))?;
+    .map_err(crate::messages::terminal_task_failed)?;
     if let Ok(mut map) = state.terminal_cancellations.lock()
         && map
             .get(&run_id)
@@ -1126,7 +1124,7 @@ pub async fn kernel_terminal_exec(
         let conn = state
             .db
             .lock()
-            .map_err(|_| "数据库状态已损坏（锁被污染）".to_string())?;
+            .map_err(|_| crate::messages::DB_LOCK_POISONED.to_string())?;
         crate::audit::append_audit(
             &conn,
             None,

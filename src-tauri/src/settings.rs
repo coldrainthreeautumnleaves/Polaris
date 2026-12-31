@@ -95,7 +95,7 @@ fn ensure_keyring_store() -> Result<(), String> {
     static INIT: OnceLock<Result<(), String>> = OnceLock::new();
     INIT.get_or_init(|| {
         let store = windows_native_keyring_store::Store::new()
-            .map_err(|e| format!("Windows 凭据管理器不可用：{e}"))?;
+            .map_err(crate::messages::settings::credential_manager_unavailable)?;
         keyring_core::set_default_store(store);
         Ok(())
     })
@@ -104,7 +104,7 @@ fn ensure_keyring_store() -> Result<(), String> {
 
 fn keyring_entry_for_service(service: &str, username: &str) -> Result<Entry, String> {
     ensure_keyring_store()?;
-    Entry::new(service, username).map_err(|e| format!("Windows 凭据管理器不可用：{e}"))
+    Entry::new(service, username).map_err(crate::messages::settings::credential_manager_unavailable)
 }
 
 fn keyring_entry_for(username: &str) -> Result<Entry, String> {
@@ -125,7 +125,7 @@ fn set_api_key(value: &str) -> Result<(), String> {
     let entry = keyring_entry_for(CHAT_KEY_USER)?;
     entry
         .set_password(value)
-        .map_err(|e| format!("保存 API Key 失败：{e}"))
+        .map_err(crate::messages::settings::save_api_key_failed)
 }
 
 pub fn get_config_row(conn: &Connection) -> Result<ModelConfig, String> {
@@ -138,7 +138,8 @@ pub fn get_config_row(conn: &Connection) -> Result<ModelConfig, String> {
         .optional()
         .map_err(|e| e.to_string())?;
     match raw {
-        Some(value) => serde_json::from_str(&value).map_err(|e| format!("服务商配置损坏：{e}")),
+        Some(value) => serde_json::from_str(&value)
+            .map_err(crate::messages::settings::provider_config_corrupted),
         None => Ok(ModelConfig::default()),
     }
 }
@@ -179,7 +180,7 @@ fn normalize_api_format(value: Option<&str>) -> Result<String, String> {
         normalized
     };
     if !matches!(normalized.as_str(), "openai" | "anthropic" | "gemini") {
-        return Err("对话接口类型只支持 openai / anthropic / gemini".into());
+        return Err(crate::messages::settings::API_FORMAT_INVALID.into());
     }
     Ok(normalized)
 }
@@ -190,7 +191,7 @@ fn normalize_reasoning_effort(value: &str) -> Result<String, String> {
         normalized.as_str(),
         "" | "minimal" | "low" | "medium" | "high" | "max"
     ) {
-        return Err("思考强度必须是 minimal / low / medium / high / max，或留空关闭".into());
+        return Err(crate::messages::settings::REASONING_EFFORT_INVALID.into());
     }
     Ok(normalized)
 }
@@ -201,7 +202,7 @@ fn lock_db<'a>(
     state
         .db
         .lock()
-        .map_err(|_| "数据库状态已损坏（锁被污染）".to_string())
+        .map_err(|_| crate::messages::DB_LOCK_POISONED.to_string())
 }
 
 #[tauri::command]
@@ -219,7 +220,7 @@ pub fn save_model_config(
     if !base_url.is_empty()
         && !(base_url.starts_with("http://") || base_url.starts_with("https://"))
     {
-        return Err("对话接口 Base URL 必须以 http:// 或 https:// 开头".into());
+        return Err(crate::messages::settings::BASE_URL_SCHEME_INVALID.into());
     }
     let chat_model = input.chat_model.trim().to_string();
     let reasoning_effort = normalize_reasoning_effort(
@@ -229,10 +230,10 @@ pub fn save_model_config(
     )?;
     let api_format = normalize_api_format(input.api_format.as_deref())?;
     if chat_model.is_empty() {
-        return Err("请填写对话服务标识".into());
+        return Err(crate::messages::settings::CHAT_MODEL_REQUIRED.into());
     }
     if base_url.is_empty() {
-        return Err("请填写对话接口 Base URL".into());
+        return Err(crate::messages::settings::BASE_URL_REQUIRED.into());
     }
     let config = ModelConfig {
         base_url,
@@ -262,10 +263,10 @@ pub fn set_chat_preferences(
     if let Some(model) = model {
         let model = model.trim();
         if model.is_empty() {
-            return Err("模型标识不能为空".into());
+            return Err(crate::messages::settings::MODEL_ID_REQUIRED.into());
         }
         if config.base_url.trim().is_empty() {
-            return Err("尚未配置服务商 Base URL，请到「设置」配置。".into());
+            return Err(crate::messages::BASE_URL_NOT_CONFIGURED.into());
         }
         config.chat_model = model.to_string();
     }
@@ -389,15 +390,15 @@ pub async fn list_chat_models(
     };
     let base_url = config.base_url.trim().trim_end_matches('/');
     if base_url.is_empty() {
-        return Err("尚未配置服务商 Base URL，请到「设置」配置。".into());
+        return Err(crate::messages::BASE_URL_NOT_CONFIGURED.into());
     }
     let api_key =
-        get_api_key().ok_or_else(|| "尚未配置 API Key，请到「设置」保存。".to_string())?;
+        get_api_key().ok_or_else(|| crate::messages::API_KEY_NOT_CONFIGURED.to_string())?;
     let url = chat_models_url(base_url, &config.api_format);
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(12))
         .build()
-        .map_err(|e| format!("创建 HTTP 客户端失败：{e}"))?;
+        .map_err(crate::messages::http_client_create_failed)?;
     let request = client.get(&url);
     let request = match config.api_format.as_str() {
         "anthropic" => request
@@ -409,22 +410,22 @@ pub async fn list_chat_models(
     let response = request
         .send()
         .await
-        .map_err(|e| format!("请求模型列表失败：{e}"))?;
+        .map_err(crate::messages::settings::list_models_request_failed)?;
     let status = response.status();
     if !status.is_success() {
         let text = response.text().await.unwrap_or_default();
-        return Err(format!(
-            "服务商接口返回 {status}：{}",
-            text.chars().take(300).collect::<String>()
+        return Err(crate::messages::provider_returned(
+            status,
+            &text.chars().take(300).collect::<String>(),
         ));
     }
     let payload: Value = response
         .json()
         .await
-        .map_err(|e| format!("解析模型列表失败：{e}"))?;
+        .map_err(crate::messages::settings::parse_model_list_failed)?;
     let models = parse_chat_models(&config.api_format, &payload);
     if models.is_empty() {
-        return Err("服务商没有返回可用模型".into());
+        return Err(crate::messages::settings::NO_MODELS_RETURNED.into());
     }
     Ok(models)
 }
@@ -435,16 +436,16 @@ pub async fn test_model_provider(input: ProviderTestInput) -> Result<ProviderTes
     let base_url = input.base_url.trim().trim_end_matches('/').to_string();
     let model = input.model.trim().to_string();
     if base_url.is_empty() {
-        return Err("请先填写 Base URL".into());
+        return Err(crate::messages::settings::BASE_URL_REQUIRED_FIRST.into());
     }
     if !(base_url.starts_with("http://") || base_url.starts_with("https://")) {
-        return Err("Base URL 必须以 http:// 或 https:// 开头".into());
+        return Err(crate::messages::settings::BASE_URL_SCHEME_INVALID_FIRST.into());
     }
     if model.is_empty() {
-        return Err("请先填写模型名".into());
+        return Err(crate::messages::settings::MODEL_NAME_REQUIRED_FIRST.into());
     }
     if kind != "chat" {
-        return Err("未知的测试类型".into());
+        return Err(crate::messages::settings::UNKNOWN_TEST_TYPE.into());
     }
     let api_format = normalize_api_format(input.api_format.as_deref())?;
     let api_key = input
@@ -452,7 +453,7 @@ pub async fn test_model_provider(input: ProviderTestInput) -> Result<ProviderTes
         .map(|key| key.trim().to_string())
         .filter(|key| !key.is_empty())
         .or_else(get_api_key)
-        .ok_or_else(|| "还没有填写 API Key，也没有保存过 Key".to_string())?;
+        .ok_or_else(|| crate::messages::settings::NO_API_KEY_PROVIDED_OR_SAVED.to_string())?;
     let started = Instant::now();
     let detail = {
         let reasoning_effort = input
@@ -485,20 +486,16 @@ pub async fn test_model_provider(input: ProviderTestInput) -> Result<ProviderTes
             ),
         )
         .await
-        .map_err(|_| "连接测试超时（45 秒）".to_string())??;
+        .map_err(|_| crate::messages::settings::CONNECTION_TEST_TIMEOUT.to_string())??;
         if outcome.content.trim().is_empty() && outcome.reasoning_content.trim().is_empty() {
-            return Err("接口返回成功，但没有文本内容".into());
+            return Err(crate::messages::settings::EMPTY_PROVIDER_RESPONSE.into());
         }
         if outcome.content.trim().is_empty() {
-            format!(
-                "连接成功：模型只返回了思考内容（{} 字符）",
-                outcome.reasoning_content.chars().count()
+            crate::messages::settings::connection_success_thinking_only(
+                outcome.reasoning_content.chars().count(),
             )
         } else {
-            format!(
-                "连接成功：模型返回了 {} 个字符",
-                outcome.content.chars().count()
-            )
+            crate::messages::settings::connection_success_chars(outcome.content.chars().count())
         }
     };
     Ok(ProviderTestReport {

@@ -8,7 +8,7 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
 > · Current version plan: [04-版本开发路线](../桌面Agent平台-计划书/04-版本开发路线.md)
 > · [v1.0 验收核对](./docs/v1.0-acceptance.md)
 > · [v1.0 回归评测矩阵](./docs/v1.0-evaluation.md)
-> · Status: **v1.0 in progress — not released**
+> · Status: **v1.0 feature-complete — release pending**
 
 ## Current slice (what actually works)
 
@@ -205,6 +205,23 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
   clearly-labelled reference data. A 12-step tool limit, a 300-second per-run time budget, an
   estimated per-run token budget and repeated-identical-tool-call detection
   (3 by default) stop runaway loops.
+- **Model request retry/backoff (0.2.21)**: transient failures (HTTP 408/409/425/429/5xx,
+  connection/timeout errors, interrupted streams before any output) retry up to 3
+  times with exponential backoff (500 ms → 1 s → 2 s, honoring `Retry-After` up to
+  30 s). Cancel/pause are respected during backoff; ordinary 4xx and the
+  tool-unsupported downgrade are not retried; retries append a `model.retry` audit
+  entry without credentials or response bodies.
+- **Real token usage (0.2.21)**: OpenAI `stream_options.include_usage`, Anthropic
+  usage and Gemini `usageMetadata` are parsed and persisted per run as
+  `prompt_tokens` / `completion_tokens` / `total_tokens` (schema v10, old databases
+  migrate with the existing pre-migration backup). Settings → 数据与审计 → 运行诊断
+  shows real usage when available and falls back to the estimate otherwise.
+- **Rust-side user-facing text (0.2.21)**: user-visible errors, prompts, tool
+  messages and diagnostics text are centralized in `src-tauri/src/messages.rs`.
+- **Unified layout pass (0.2.21)**: settings pages share one page header with an
+  icon and hint; button heights are standardized (36 px default, 30 px small,
+  34 px composer, 40 px settings nav), inputs are 38 px, and panels/cards/dialogs
+  share one radius, spacing and border rhythm. Removed-feature CSS was pruned.
 - **Model tool-support fallback**: when an OpenAI-compatible endpoint rejects
   `tools` / function calling as unsupported, the request is retried once
   without tool definitions, and that provider+model pair is remembered as
@@ -317,7 +334,7 @@ The 服务商 tab exposes `reasoning_effort` (off / low / high / max); the
   horizontal page overflow in chat or any settings tab.
 - **zh-CN string catalog (v1.0)**: all user-facing frontend strings in
   `src/App.tsx` are externalized to the `zhCN` message catalog in
-  `src/i18n.ts` (365 messages; `t(key, params)` with `{p0}` placeholders).
+  `src/i18n.ts` (573 messages; `t(key, params)` with `{p0}` placeholders).
   `pnpm i18n:check` parses `App.tsx` with the TypeScript AST and fails if any
   string literal, template literal or JSX text still contains CJK outside
   comments. Only the zh-CN catalog is shipped for now; Rust-side provider
@@ -332,8 +349,8 @@ The 服务商 tab exposes `reasoning_effort` (off / low / high / max); the
 
 ## Not connected yet
 
-- Auto-update and code signing (the NSIS installer can already be built; see
-  “Build installer” below)
+- Code signing (the NSIS installer can be built and the signed auto-update feed
+  is configured; Authenticode signing is still pending)
 - MCP, Skill packs, image/video generation, small games (v2.0 / v3.0)
 - WSL terminal (later v1.x small version)
 - USB / wireless (later)
@@ -351,10 +368,10 @@ The 服务商 tab exposes `reasoning_effort` (off / low / high / max); the
 pnpm tauri build --bundles nsis
 ```
 
-Produces `src-tauri/target/release/bundle/nsis/Polaris_0.1.0_x64-setup.exe`
+Produces `src-tauri/target/release/bundle/nsis/Polaris_0.2.21_x64-setup.exe`
 (Tauri's NSIS 3.13 toolset and `nsis_tauri_utils` 0.6.1 are downloaded on the
-first build). The current installer is unsigned; code signing and the
-auto-update source are not configured yet. Locally verified: silent install to
+first build). The current installer is unsigned (Authenticode pending); the
+signed auto-update feed is configured against GitHub Releases. Locally verified: silent install to
 a temporary folder, launching the installed app showed a window titled
 “Polaris” and closed gracefully, and the silent uninstaller removed the
 installed application files (a leftover temporary uninstaller copy was cleaned

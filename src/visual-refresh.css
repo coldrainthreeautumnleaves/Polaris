@@ -53,13 +53,6 @@ select:focus-visible {
   border-bottom: 0;
 }
 
-.window-chrome-title {
-  color: #666b78;
-  font-size: 10px;
-  font-weight: 500;
-  letter-spacing: 0.08em;
-}
-
 .window-controls {
   height: 26px;
   margin-right: 8px;
@@ -285,22 +278,6 @@ select:focus-visible {
   font-size: 16px;
   font-weight: 650;
   letter-spacing: -0.015em;
-}
-
-.chat-connection-chip {
-  gap: 7px;
-  padding: 0;
-  color: #666b78;
-  font-size: 11.5px;
-  background: transparent;
-  border: 0;
-  border-radius: 0;
-}
-
-.chat-connection-dot {
-  width: 6px;
-  height: 6px;
-  box-shadow: 0 0 0 3px rgba(67, 168, 132, 0.11);
 }
 
 .chat-main > .notice {
@@ -616,24 +593,14 @@ select:focus-visible {
   font-size: 11.5px;
   font-weight: 600;
   letter-spacing: 0.015em;
-}
-
-.field input,
-.field textarea,
-.field select,
-.search-row input,
-.chat-task-select select {
+}.field input, .field textarea, .field select {
   color: var(--ui-ink);
   font-size: 13px;
   background: #fcfcfa;
   border-color: var(--ui-border);
   border-radius: 11px;
   transition: border-color 120ms ease, box-shadow 120ms ease, background 120ms ease;
-}
-
-.field input,
-.field select,
-.search-row input {
+}.field input, .field select {
   min-height: 37px;
 }
 
@@ -655,31 +622,11 @@ select:focus-visible {
   background: #fcfcfa;
   border-color: var(--ui-border);
   border-radius: 11px;
-}
-
-.field input:focus,
-.field textarea:focus,
-.field select:focus,
-.search-row input:focus,
-.chat-task-select select:focus {
+}.field input:focus, .field textarea:focus, .field select:focus {
   background: #ffffff;
   border-color: rgb(var(--accent-rgb) / 0.45);
   box-shadow: 0 0 0 4px rgb(var(--accent-rgb) / 0.065);
-}
-
-.search-row {
-  margin-bottom: 10px;
-}
-
-.search-row input {
-  padding: 9px 12px;
-}
-
-.data-card,
-.backup-row,
-.theme-card,
-.capability-card,
-.hit-card {
+}.data-card, .backup-row, .theme-card, .capability-card {
   background: #fcfcfa;
   border-color: var(--ui-border);
   border-radius: 13px;
@@ -1018,53 +965,6 @@ select:focus-visible {
   padding: 5px 0;
 }
 
-.provider-list-add {
-  gap: 4px;
-  margin-top: 10px;
-  padding-top: 9px;
-  border-top: 1px solid var(--ui-border-soft);
-}
-
-.provider-list-add .button {
-  min-height: 30px;
-  padding: 5px 10px;
-  font-size: 12px;
-}
-
-.provider-kind-switch {
-  gap: 8px;
-  margin: 0 0 12px;
-}
-
-.provider-kind-option {
-  gap: 10px;
-  padding: 10px 12px;
-  background: #fbfbf8;
-  border: 1px solid var(--ui-border);
-  border-radius: 12px;
-}
-
-.provider-kind-option:hover {
-  background: #ffffff;
-  border-color: rgb(var(--accent-rgb) / 0.3);
-}
-
-.provider-kind-option.active {
-  background: #ffffff;
-  border-color: var(--accent-600);
-  box-shadow: 0 0 0 3px rgb(var(--accent-rgb) / 0.06);
-}
-
-.provider-kind-option strong {
-  color: #282c36;
-  font-size: 12.5px;
-}
-
-.provider-kind-option small {
-  color: #666b78;
-  font-size: 11px;
-}
-
 .provider-dialog-backdrop {
   background: rgba(18, 20, 26, 0.4);
   backdrop-filter: blur(10px);
@@ -1259,12 +1159,7 @@ select:focus-visible {
 /* WCAG 2.2 AA contrast pass for remaining legacy small text/icons */
 .session-list-head span:last-child {
   color: #565b67;
-}
-
-.theme-card-copy small,
-.shell-tab:not(.shell-tab-active),
-.terminal-placeholder,
-.empty-mark {
+}.theme-card-copy small, .terminal-placeholder, .empty-mark {
   color: #666b78;
 }
 
@@ -1342,10 +1237,6 @@ select:focus-visible {
 
 .interactive-terminal-controls .field {
   margin: 0;
-}
-
-.interactive-terminal-shell-field {
-  width: 190px;
 }
 
 .interactive-terminal-cwd-field {

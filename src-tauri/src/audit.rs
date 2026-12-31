@@ -93,7 +93,10 @@ fn redact_value(value: &Value) -> (Value, bool) {
     match value {
         Value::String(text) => {
             if crate::agent::contains_sensitive_secret(text) {
-                (Value::String("（已脱敏：原内容包含疑似凭据）".into()), true)
+                (
+                    Value::String(crate::messages::REDACTED_SECRET_MARKER.into()),
+                    true,
+                )
             } else {
                 (value.clone(), false)
             }
@@ -167,11 +170,11 @@ fn export_audit_to(conn: &Connection, directory: &Path) -> Result<AuditExportRep
         "redactedEntries": redacted_entries,
         "entries": entries
     });
-    fs::create_dir_all(directory).map_err(|e| format!("创建审计导出目录失败：{e}"))?;
+    fs::create_dir_all(directory).map_err(crate::messages::audit::create_export_dir_failed)?;
     let file_name = format!("audit-{}.json", Utc::now().format("%Y%m%d-%H%M%S-%3f"));
     let path = directory.join(&file_name);
     let text = serde_json::to_string_pretty(&payload).map_err(|e| e.to_string())?;
-    fs::write(&path, text).map_err(|e| format!("写入审计导出失败：{e}"))?;
+    fs::write(&path, text).map_err(crate::messages::audit::write_export_failed)?;
     Ok(AuditExportReport {
         file_name,
         path: path.to_string_lossy().into_owned(),
@@ -186,7 +189,7 @@ pub fn export_audit_log(state: tauri::State<'_, AppState>) -> Result<AuditExport
     let conn = state
         .db
         .lock()
-        .map_err(|_| "数据库状态已损坏（锁被污染）".to_string())?;
+        .map_err(|_| crate::messages::DB_LOCK_POISONED.to_string())?;
     let directory = state
         .db_path
         .parent()
@@ -217,7 +220,7 @@ pub fn list_audit_log(
     let conn = state
         .db
         .lock()
-        .map_err(|_| "数据库状态已损坏（锁被污染）".to_string())?;
+        .map_err(|_| crate::messages::DB_LOCK_POISONED.to_string())?;
     list_audit_rows(&conn, limit.unwrap_or(100))
 }
 

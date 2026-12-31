@@ -54,7 +54,8 @@ fn save_reminders(conn: &Connection, reminders: &[Reminder]) -> Result<(), Strin
 }
 
 fn normalize_iso(raw: &str) -> Result<String, String> {
-    let parsed = DateTime::parse_from_rfc3339(raw).map_err(|_| "提醒时间格式无效".to_string())?;
+    let parsed = DateTime::parse_from_rfc3339(raw)
+        .map_err(|_| crate::messages::reminders::INVALID_TIME.to_string())?;
     Ok(parsed
         .with_timezone(&Utc)
         .to_rfc3339_opts(SecondsFormat::Secs, true))
@@ -68,13 +69,15 @@ fn create_reminder_record(
 ) -> Result<Reminder, String> {
     let text = text.trim().to_string();
     if text.is_empty() {
-        return Err("提醒内容不能为空".to_string());
+        return Err(crate::messages::reminders::TEXT_EMPTY.to_string());
     }
     if text.chars().count() > MAX_REMINDER_TEXT_CHARS {
-        return Err(format!("提醒内容最多 {MAX_REMINDER_TEXT_CHARS} 个字符"));
+        return Err(crate::messages::reminders::text_too_long(
+            MAX_REMINDER_TEXT_CHARS,
+        ));
     }
     if repeat_kind != "once" && repeat_kind != "daily" {
-        return Err("提醒重复类型无效".to_string());
+        return Err(crate::messages::reminders::INVALID_REPEAT.to_string());
     }
     let reminder = Reminder {
         id: Uuid::new_v4().to_string(),
@@ -98,11 +101,11 @@ fn acknowledge_record(
         return Ok(None);
     };
     let now_dt = DateTime::parse_from_rfc3339(now)
-        .map_err(|_| "当前时间格式无效".to_string())?
+        .map_err(|_| crate::messages::reminders::INVALID_CURRENT_TIME.to_string())?
         .with_timezone(&Utc);
     if reminder.repeat_kind == "daily" {
         let mut due = DateTime::parse_from_rfc3339(&reminder.due_at)
-            .map_err(|_| "提醒时间格式无效".to_string())?
+            .map_err(|_| crate::messages::reminders::INVALID_TIME.to_string())?
             .with_timezone(&Utc);
         if due <= now_dt {
             due += Duration::days((now_dt - due).num_days() + 1);
@@ -122,7 +125,7 @@ fn lock_db<'a>(
     state
         .db
         .lock()
-        .map_err(|_| "数据库状态已损坏（锁被污染）".to_string())
+        .map_err(|_| crate::messages::DB_LOCK_POISONED.to_string())
 }
 
 #[tauri::command]

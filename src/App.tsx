@@ -261,6 +261,9 @@ type AgentRunView = {
     finishedAt: string | null;
     status: string;
     estimatedTokens: number;
+    promptTokens: number | null;
+    completionTokens: number | null;
+    totalTokens: number | null;
     messageCount: number;
     tools: string[];
     error: string | null;
@@ -3857,8 +3860,11 @@ function DataSettingsPage({ overview, refreshOverview, }: {
                   <strong className="mono">{run.traceId}</strong>
                   <span className="small muted">
                     {run.taskTitle || t("ui_032")} · {formatDate(run.startedAt)}
-                    {run.finishedAt ? ` → ${formatDate(run.finishedAt)}` : ""}{t("ui_302")}{" "}
-                    {run.estimatedTokens} tokens · {run.messageCount}{t("ui_303")}{run.tools.length > 0 ? t("ui_304", { p0: run.tools.join("、") }) : ""}
+                    {run.finishedAt ? ` → ${formatDate(run.finishedAt)}` : ""}
+                    {run.totalTokens !== null && run.totalTokens !== undefined
+                    ? <>{t("ui_644")} {run.totalTokens}{t("ui_645", { p0: String(run.promptTokens ?? 0), p1: String(run.completionTokens ?? 0) })}</>
+                    : <>{t("ui_302")} {run.estimatedTokens} tokens</>}
+                    {" · "}{run.messageCount}{t("ui_303")}{run.tools.length > 0 ? t("ui_304", { p0: run.tools.join("、") }) : ""}
                   </span>
                   {run.error ? <span className="small muted">{t("ui_305")}{run.error}</span> : null}
                 </div>
@@ -4079,6 +4085,7 @@ function SettingsHub({ tab, onTabChange, overview, refreshOverview, theme, onThe
     activeTaskId: string | null;
 }) {
     const current = SETTINGS_TABS.find((item) => item.id === tab) ?? SETTINGS_TABS[0];
+    const CurrentIcon = current.icon;
     const closeButtonRef = useRef<HTMLButtonElement>(null);
     const modalRef = useRef<HTMLElement>(null);
     useEffect(() => {
@@ -4158,9 +4165,11 @@ function SettingsHub({ tab, onTabChange, overview, refreshOverview, theme, onThe
           </aside>
           <section className="settings-content">
             <header className="settings-content-head">
-              <span className="eyebrow">{t("ui_358")}{current.label}</span>
-              <h1>{current.label}</h1>
-              <p>{current.hint}</p>
+              <span className="settings-page-icon" aria-hidden="true"><CurrentIcon size={18} strokeWidth={1.9}/></span>
+              <div className="settings-content-head-copy">
+                <h1>{current.label}</h1>
+                <p>{current.hint}</p>
+              </div>
             </header>
             <div className="settings-body">
               {tab === "provider" ? <ProviderSettingsPage /> : null}

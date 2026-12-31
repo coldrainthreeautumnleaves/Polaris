@@ -1,5 +1,6 @@
 use crate::AppState;
 use crate::audit::append_audit;
+use crate::messages::capabilities as caps;
 use crate::settings::{get_api_key, get_config_row};
 use crate::terminal::resolve_shell_program;
 use chrono::Utc;
@@ -83,8 +84,8 @@ fn seeds() -> Vec<Seed> {
     vec![
         Seed {
             id: "terminal.exec",
-            name: "终端执行",
-            description: "通过系统级 ConPTY 运行 PowerShell / PowerShell 7 / cmd 命令",
+            name: caps::TERMINAL_NAME,
+            description: caps::TERMINAL_DESCRIPTION,
             risk: "L2",
             permissions: &["shell.exec"],
             input_schema: json!({
@@ -100,8 +101,8 @@ fn seeds() -> Vec<Seed> {
         },
         Seed {
             id: "memory.manage",
-            name: "长期记忆",
-            description: "查看、添加、修改、删除和搜索本地长期记忆",
+            name: caps::MEMORY_NAME,
+            description: caps::MEMORY_DESCRIPTION,
             risk: "L1",
             permissions: &["memory.read", "memory.write"],
             input_schema: json!({"type": "object"}),
@@ -109,8 +110,8 @@ fn seeds() -> Vec<Seed> {
         },
         Seed {
             id: "filesystem.read",
-            name: "文件读取",
-            description: "列出、读取和搜索任务工作区内的文本文件",
+            name: caps::FS_READ_NAME,
+            description: caps::FS_READ_DESCRIPTION,
             risk: "L0",
             permissions: &["filesystem.read"],
             input_schema: json!({"type": "object"}),
@@ -118,8 +119,8 @@ fn seeds() -> Vec<Seed> {
         },
         Seed {
             id: "filesystem.write",
-            name: "工作区文件写入",
-            description: "在任务工作区内新建或覆盖文本文件（每次需用户批准）",
+            name: caps::FS_WRITE_NAME,
+            description: caps::FS_WRITE_DESCRIPTION,
             risk: "L1",
             permissions: &["filesystem.write"],
             input_schema: json!({"type": "object"}),
@@ -127,8 +128,8 @@ fn seeds() -> Vec<Seed> {
         },
         Seed {
             id: "task.checkpoint",
-            name: "任务检查点",
-            description: "保存与列出当前任务的状态快照，用于恢复",
+            name: caps::CHECKPOINT_NAME,
+            description: caps::CHECKPOINT_DESCRIPTION,
             risk: "L1",
             permissions: &["task.read", "task.write"],
             input_schema: json!({"type": "object"}),
@@ -136,8 +137,8 @@ fn seeds() -> Vec<Seed> {
         },
         Seed {
             id: "model.chat",
-            name: "服务商对话与工具调用",
-            description: "OpenAI 兼容 BYOK 对话；Agent 可请求终端工具，每次执行必须经用户批准",
+            name: caps::MODEL_NAME,
+            description: caps::MODEL_DESCRIPTION,
             risk: "L2",
             permissions: &["model.network", "model.chat"],
             input_schema: json!({"type": "object"}),
@@ -186,11 +187,12 @@ pub fn ensure_registry(conn: &Connection) -> Result<(), String> {
     // still has the previous default label (user-customized labels are kept).
     conn.execute(
         "UPDATE capabilities SET name = ?1, description = ?2, updated_at = ?3
-         WHERE id = 'model.chat' AND builtin = 1 AND name = '模型对话与工具调用'",
+         WHERE id = 'model.chat' AND builtin = 1 AND name = ?4",
         params![
-            "服务商对话与工具调用",
-            "OpenAI 兼容 BYOK 对话；Agent 可请求终端工具，每次执行必须经用户批准",
-            ts
+            caps::MODEL_NAME,
+            caps::MODEL_DESCRIPTION,
+            ts,
+            caps::LEGACY_MODEL_NAME
         ],
     )
     .map_err(|e| e.to_string())?;
@@ -332,11 +334,11 @@ fn update_record(
     id: &str,
     patch: &CapabilityPatch,
 ) -> Result<CapabilityRecord, String> {
-    let mut record = get_record(conn, id)?.ok_or_else(|| "能力不存在".to_string())?;
+    let mut record = get_record(conn, id)?.ok_or_else(|| caps::NOT_FOUND.to_string())?;
     if let Some(name) = &patch.name {
         let trimmed = name.trim();
         if trimmed.is_empty() {
-            return Err("能力名称不能为空".into());
+            return Err(caps::NAME_EMPTY.into());
         }
         record.name = trimmed.to_string();
     }
@@ -345,7 +347,7 @@ fn update_record(
     }
     if let Some(risk) = &patch.risk {
         if !valid_risk(risk) {
-            return Err("风险等级必须是 L0 / L1 / L2 / L3 / L4".into());
+            return Err(caps::INVALID_RISK.into());
         }
         record.risk = risk.clone();
     }
@@ -359,13 +361,13 @@ fn update_record(
     }
     if let Some(input_schema) = &patch.input_schema {
         if !input_schema.is_object() {
-            return Err("inputSchema 必须是一个 JSON 对象".into());
+            return Err(caps::INPUT_SCHEMA_NOT_OBJECT.into());
         }
         record.input_schema = input_schema.clone();
     }
     if let Some(config) = &patch.config {
         if !config.is_object() {
-            return Err("能力参数 config 必须是一个 JSON 对象".into());
+            return Err(caps::CONFIG_NOT_OBJECT.into());
         }
         record.config = config.clone();
     }
@@ -417,29 +419,29 @@ fn create_record(conn: &Connection, input: &CapabilityInput) -> Result<Capabilit
             .next()
             .is_some_and(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit());
     if !valid_id {
-        return Err("能力 id 需为 2–64 个字符，仅含小写字母、数字、点、下划线或连字符，且以小写字母/数字开头".into());
+        return Err(caps::INVALID_ID.into());
     }
     if get_record(conn, id)?.is_some() {
-        return Err(format!("能力 id 已存在：{id}"));
+        return Err(caps::id_exists(id));
     }
     let name = input.name.trim();
     if name.is_empty() {
-        return Err("能力名称不能为空".into());
+        return Err(caps::NAME_EMPTY.into());
     }
     let risk = input.risk.clone().unwrap_or_else(|| "L1".into());
     if !valid_risk(&risk) {
-        return Err("风险等级必须是 L0 / L1 / L2 / L3 / L4".into());
+        return Err(caps::INVALID_RISK.into());
     }
     let input_schema = input
         .input_schema
         .clone()
         .unwrap_or_else(|| json!({"type": "object"}));
     if !input_schema.is_object() {
-        return Err("inputSchema 必须是一个 JSON 对象".into());
+        return Err(caps::INPUT_SCHEMA_NOT_OBJECT.into());
     }
     let config = input.config.clone().unwrap_or_else(|| json!({}));
     if !config.is_object() {
-        return Err("能力参数 config 必须是一个 JSON 对象".into());
+        return Err(caps::CONFIG_NOT_OBJECT.into());
     }
     let permissions = input
         .permissions
@@ -481,7 +483,7 @@ fn create_record(conn: &Connection, input: &CapabilityInput) -> Result<Capabilit
         Some("allowed"),
         Some(&json!({"id": id, "name": name})),
     )?;
-    get_record(conn, id)?.ok_or_else(|| "写入能力后未能读回".into())
+    get_record(conn, id)?.ok_or_else(|| caps::READBACK_MISSING.into())
 }
 
 /// Returns whether a capability is enabled. Missing rows count as disabled.
@@ -520,7 +522,7 @@ fn lock_db<'a>(
     state
         .db
         .lock()
-        .map_err(|_| "数据库状态已损坏（锁被污染）".to_string())
+        .map_err(|_| crate::messages::DB_LOCK_POISONED.to_string())
 }
 
 #[tauri::command]
@@ -555,9 +557,9 @@ pub fn create_capability(
 #[tauri::command]
 pub fn delete_capability(state: tauri::State<'_, AppState>, id: String) -> Result<bool, String> {
     let conn = lock_db(&state)?;
-    let record = get_record(&conn, &id)?.ok_or_else(|| "能力不存在".to_string())?;
+    let record = get_record(&conn, &id)?.ok_or_else(|| caps::NOT_FOUND.to_string())?;
     if record.builtin {
-        return Err("内置能力不能删除，只能停用".into());
+        return Err(caps::BUILTIN_CANNOT_DELETE.into());
     }
     let changed = conn
         .execute("DELETE FROM capabilities WHERE id = ?1", params![id])

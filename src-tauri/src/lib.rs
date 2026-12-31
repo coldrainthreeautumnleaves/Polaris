@@ -7,6 +7,7 @@ mod db;
 mod kernel_terminal;
 mod knowledge;
 mod memory;
+mod messages;
 mod partner;
 mod reminders;
 mod settings;
@@ -48,7 +49,7 @@ fn get_overview(state: State<'_, AppState>) -> Result<AppOverview, String> {
     let conn = state
         .db
         .lock()
-        .map_err(|_| "数据库状态已损坏（锁被污染）".to_string())?;
+        .map_err(|_| crate::messages::DB_LOCK_POISONED.to_string())?;
     let count = |sql: &str| -> Result<i64, String> {
         conn.query_row(sql, [], |row| row.get(0))
             .map_err(|e| e.to_string())

@@ -28,6 +28,10 @@ const MAX_FILE_BACKUP_BYTES: usize = 5 * 1024 * 1024;
 const MAX_ATTACHMENTS_PER_MESSAGE: usize = 5;
 const MAX_ATTACHMENT_CHARS: usize = 60_000;
 const MAX_ATTACHMENT_TOTAL_CHARS: usize = 120_000;
+const MAX_MODEL_RETRIES: u32 = 3;
+const MODEL_RETRY_BASE_DELAY_MS: u64 = 500;
+const MODEL_RETRY_MAX_DELAY_MS: u64 = 8_000;
+const MODEL_REQUEST_TIMEOUT_SECS: u64 = 300;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -116,6 +120,9 @@ pub struct AgentRunView {
     pub finished_at: Option<String>,
     pub status: String,
     pub estimated_tokens: i64,
+    pub prompt_tokens: Option<i64>,
+    pub completion_tokens: Option<i64>,
+    pub total_tokens: Option<i64>,
     pub message_count: i64,
     pub tools: Vec<String>,
     pub error: Option<String>,
@@ -158,11 +165,215 @@ struct AgentTerminalEvent {
     session_id: Option<i32>,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct TokenUsage {
+    pub(crate) prompt_tokens: i64,
+    pub(crate) completion_tokens: i64,
+    pub(crate) total_tokens: i64,
+}
+
+impl TokenUsage {
+    fn accumulate(&mut self, other: TokenUsage) {
+        self.prompt_tokens = self.prompt_tokens.saturating_add(other.prompt_tokens);
+        self.completion_tokens = self
+            .completion_tokens
+            .saturating_add(other.completion_tokens);
+        self.total_tokens = self.total_tokens.saturating_add(other.total_tokens);
+    }
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct StreamOutcome {
     pub(crate) content: String,
     pub(crate) reasoning_content: String,
     pub(crate) tool_calls: Vec<Value>,
+    pub(crate) usage: Option<TokenUsage>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RetryKind {
+    Http(u16),
+    Connect,
+    Timeout,
+    StreamInterrupted,
+}
+
+impl RetryKind {
+    fn code(self) -> String {
+        match self {
+            Self::Http(status) => format!("http_{status}"),
+            Self::Connect => "connect".into(),
+            Self::Timeout => "timeout".into(),
+            Self::StreamInterrupted => "stream_interrupted".into(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ModelCallError {
+    Cancelled,
+    ToolUnsupported(String),
+    Retryable {
+        kind: RetryKind,
+        message: String,
+        retry_after_ms: Option<u64>,
+    },
+    Fatal(String),
+}
+
+impl ModelCallError {
+    fn retryable(kind: RetryKind, message: impl Into<String>, retry_after_ms: Option<u64>) -> Self {
+        Self::Retryable {
+            kind,
+            message: message.into(),
+            retry_after_ms,
+        }
+    }
+
+    fn fatal(message: impl Into<String>) -> Self {
+        Self::Fatal(message.into())
+    }
+
+    fn is_retryable(&self) -> bool {
+        matches!(self, Self::Retryable { .. })
+    }
+
+    fn retry_info(&self) -> Option<(RetryKind, Option<u64>)> {
+        match self {
+            Self::Retryable {
+                kind,
+                retry_after_ms,
+                ..
+            } => Some((*kind, *retry_after_ms)),
+            _ => None,
+        }
+    }
+
+    fn into_message(self) -> String {
+        match self {
+            Self::Cancelled => crate::messages::CANCELLED.to_string(),
+            Self::ToolUnsupported(detail) => format!("{TOOL_UNSUPPORTED_PREFIX}{detail}"),
+            Self::Retryable { message, .. } | Self::Fatal(message) => message,
+        }
+    }
+}
+
+impl From<ModelCallError> for String {
+    fn from(error: ModelCallError) -> Self {
+        error.into_message()
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+struct ModelRetryPolicy {
+    max_retries: u32,
+    base_delay_ms: u64,
+    max_delay_ms: u64,
+    request_timeout: Duration,
+}
+
+impl Default for ModelRetryPolicy {
+    fn default() -> Self {
+        Self {
+            max_retries: MAX_MODEL_RETRIES,
+            base_delay_ms: MODEL_RETRY_BASE_DELAY_MS,
+            max_delay_ms: MODEL_RETRY_MAX_DELAY_MS,
+            request_timeout: Duration::from_secs(MODEL_REQUEST_TIMEOUT_SECS),
+        }
+    }
+}
+
+fn is_retryable_status(status: u16) -> bool {
+    matches!(status, 408 | 409 | 425 | 429 | 500..=599)
+}
+
+fn retry_after_ms(headers: &reqwest::header::HeaderMap) -> Option<u64> {
+    headers
+        .get(reqwest::header::RETRY_AFTER)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.trim().parse::<u64>().ok())
+        .map(|seconds| seconds.saturating_mul(1_000))
+}
+
+fn retry_backoff_delay_ms(
+    retry_index: u32,
+    base_ms: u64,
+    max_ms: u64,
+    retry_after_ms: Option<u64>,
+) -> u64 {
+    let exponent = retry_index.saturating_sub(1).min(20);
+    let backoff = base_ms.saturating_mul(1u64 << exponent).min(max_ms);
+    let delay = retry_after_ms.map_or(backoff, |value| backoff.max(value));
+    delay.min(max_ms.max(30_000))
+}
+
+fn classify_transport_error(error: &reqwest::Error, message: String) -> ModelCallError {
+    if error.is_timeout() {
+        ModelCallError::retryable(RetryKind::Timeout, message, None)
+    } else if error.is_connect() || error.is_request() {
+        ModelCallError::retryable(RetryKind::Connect, message, None)
+    } else {
+        ModelCallError::fatal(message)
+    }
+}
+
+fn classify_stream_error(error: &reqwest::Error, message: String) -> ModelCallError {
+    if error.is_timeout() {
+        ModelCallError::retryable(RetryKind::Timeout, message, None)
+    } else {
+        ModelCallError::retryable(RetryKind::StreamInterrupted, message, None)
+    }
+}
+
+fn token_usage_from_openai(value: &Value) -> Option<TokenUsage> {
+    let prompt = value.get("prompt_tokens").and_then(Value::as_i64);
+    let completion = value.get("completion_tokens").and_then(Value::as_i64);
+    let total = value.get("total_tokens").and_then(Value::as_i64);
+    if prompt.is_none() && completion.is_none() && total.is_none() {
+        return None;
+    }
+    let prompt_tokens = prompt.unwrap_or(0);
+    let completion_tokens = completion.unwrap_or(0);
+    let total_tokens = total.unwrap_or_else(|| prompt_tokens.saturating_add(completion_tokens));
+    Some(TokenUsage {
+        prompt_tokens,
+        completion_tokens,
+        total_tokens,
+    })
+}
+
+fn token_usage_from_gemini(value: &Value) -> Option<TokenUsage> {
+    let prompt = value.get("promptTokenCount").and_then(Value::as_i64);
+    let completion = value.get("candidatesTokenCount").and_then(Value::as_i64);
+    let total = value.get("totalTokenCount").and_then(Value::as_i64);
+    if prompt.is_none() && completion.is_none() && total.is_none() {
+        return None;
+    }
+    let prompt_tokens = prompt.unwrap_or(0);
+    let completion_tokens = completion.unwrap_or(0);
+    let total_tokens = total.unwrap_or_else(|| prompt_tokens.saturating_add(completion_tokens));
+    Some(TokenUsage {
+        prompt_tokens,
+        completion_tokens,
+        total_tokens,
+    })
+}
+
+fn update_anthropic_usage(outcome: &mut StreamOutcome, usage: &Value) {
+    let input = usage.get("input_tokens").and_then(Value::as_i64);
+    let output = usage.get("output_tokens").and_then(Value::as_i64);
+    if input.is_none() && output.is_none() {
+        return;
+    }
+    let entry = outcome.usage.get_or_insert_with(TokenUsage::default);
+    if let Some(value) = input {
+        entry.prompt_tokens = value;
+    }
+    if let Some(value) = output {
+        entry.completion_tokens = value;
+    }
+    entry.total_tokens = entry.prompt_tokens.saturating_add(entry.completion_tokens);
 }
 
 #[derive(Debug, Default)]
@@ -178,7 +389,7 @@ fn lock_db<'a>(
     state
         .db
         .lock()
-        .map_err(|_| "数据库状态已损坏（锁被污染）".to_string())
+        .map_err(|_| crate::messages::DB_LOCK_POISONED.to_string())
 }
 
 fn now() -> String {
@@ -251,24 +462,25 @@ fn restore_file_backup_row(conn: &Connection, id: i64) -> Result<FileBackupResto
         )
         .optional()
         .map_err(|e| e.to_string())?
-        .ok_or_else(|| "文件备份不存在".to_string())?;
+        .ok_or_else(|| crate::messages::agent::FILE_BACKUP_NOT_FOUND.to_string())?;
     if backup.restored_at.is_some() {
-        return Err("这次文件备份已经恢复过".into());
+        return Err(crate::messages::agent::FILE_BACKUP_ALREADY_RESTORED.into());
     }
     let workspace = PathBuf::from(&backup.workspace_dir);
     let path = resolve_workspace_path(&workspace, &backup.relative_path)?;
-    let current = fs::read(&path).map_err(|e| format!("读取当前文件失败，已取消撤销：{e}"))?;
+    let current =
+        fs::read(&path).map_err(crate::messages::agent::read_current_file_for_undo_failed)?;
     if sha256_hex(&current) != backup.written_sha256 {
-        return Err("文件在写入后已发生变化，已取消自动撤销；请手动处理当前文件。".into());
+        return Err(crate::messages::agent::FILE_CHANGED_CANCEL_UNDO.into());
     }
     if backup.previous_existed {
         let previous = backup
             .previous_content
             .as_deref()
-            .ok_or_else(|| "备份中的原文件内容缺失，无法恢复".to_string())?;
-        fs::write(&path, previous).map_err(|e| format!("恢复原文件失败：{e}"))?;
+            .ok_or_else(|| crate::messages::agent::BACKUP_PREVIOUS_MISSING.to_string())?;
+        fs::write(&path, previous).map_err(crate::messages::agent::restore_previous_file_failed)?;
     } else {
-        fs::remove_file(&path).map_err(|e| format!("删除新建文件失败：{e}"))?;
+        fs::remove_file(&path).map_err(crate::messages::agent::delete_new_file_failed)?;
     }
     let ts = now();
     conn.execute(
@@ -326,6 +538,9 @@ fn agent_run_view_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<AgentRun
         finished_at: row.get(6)?,
         status: row.get(7)?,
         estimated_tokens: row.get(8)?,
+        prompt_tokens: row.get(12)?,
+        completion_tokens: row.get(13)?,
+        total_tokens: row.get(14)?,
         message_count: row.get(9)?,
         tools: serde_json::from_str(&tools_raw).unwrap_or_default(),
         error: row.get(11)?,
@@ -336,7 +551,8 @@ fn list_agent_run_rows(conn: &Connection, limit: i64) -> Result<Vec<AgentRunView
     let mut stmt = conn
         .prepare(
             "SELECT r.id, r.task_id, t.title, r.trace_id, r.model, r.started_at, r.finished_at,
-                    r.status, r.estimated_tokens, r.message_count, r.tools_json, r.error
+                    r.status, r.estimated_tokens, r.message_count, r.tools_json, r.error,
+                    r.prompt_tokens, r.completion_tokens, r.total_tokens
              FROM agent_runs r LEFT JOIN tasks t ON t.id = r.task_id
              ORDER BY r.id DESC LIMIT ?1",
         )
@@ -361,7 +577,7 @@ fn start_agent_run(conn: &Connection, task_id: &str, model: &str) -> Result<i64,
 
 fn redact_error_summary(error: &str) -> String {
     if contains_sensitive_secret(error) {
-        return "（错误详情包含疑似敏感信息，已省略）".into();
+        return crate::messages::ERROR_DETAIL_REDACTED.into();
     }
     truncate_chars(error.trim(), 500)
 }
@@ -372,6 +588,7 @@ fn finish_agent_run(
     task_id: &str,
     after_message_id: i64,
     status: &str,
+    usage: Option<TokenUsage>,
     error: Option<&str>,
 ) -> Result<(), String> {
     let mut stmt = conn
@@ -417,7 +634,8 @@ fn finish_agent_run(
     let safe_error = error.map(redact_error_summary);
     conn.execute(
         "UPDATE agent_runs SET finished_at = ?1, status = ?2, estimated_tokens = ?3,
-            message_count = ?4, tools_json = ?5, error = ?6 WHERE id = ?7",
+            message_count = ?4, tools_json = ?5, error = ?6,
+            prompt_tokens = ?7, completion_tokens = ?8, total_tokens = ?9 WHERE id = ?10",
         params![
             now(),
             status,
@@ -425,6 +643,9 @@ fn finish_agent_run(
             message_count,
             tools_json,
             safe_error,
+            usage.map(|usage| usage.prompt_tokens),
+            usage.map(|usage| usage.completion_tokens),
+            usage.map(|usage| usage.total_tokens),
             run_id
         ],
     )
@@ -447,7 +668,7 @@ fn diagnostics_payload(conn: &Connection, exported_at: &str) -> Result<Value, St
         "exportedAt": exported_at,
         "appVersion": env!("CARGO_PKG_VERSION"),
         "schemaVersion": schema_version,
-        "note": "仅包含运行元数据、估算 token、工具名与截断的错误摘要；不包含消息正文、工具参数、API 密钥或审计明细。",
+        "note": crate::messages::agent::DIAGNOSTICS_NOTE,
         "runs": runs
     }))
 }
@@ -473,14 +694,15 @@ pub fn export_diagnostics(
         .parent()
         .map(|parent| parent.join("exports"))
         .unwrap_or_else(|| std::path::PathBuf::from("exports"));
-    fs::create_dir_all(&directory).map_err(|e| format!("创建诊断导出目录失败：{e}"))?;
+    fs::create_dir_all(&directory)
+        .map_err(crate::messages::agent::create_diagnostics_export_dir_failed)?;
     let file_name = format!(
         "diagnostics-{}.json",
         Utc::now().format("%Y%m%d-%H%M%S-%3f")
     );
     let path = directory.join(&file_name);
     let text = serde_json::to_string_pretty(&payload).map_err(|e| e.to_string())?;
-    fs::write(&path, text).map_err(|e| format!("写入诊断包失败：{e}"))?;
+    fs::write(&path, text).map_err(crate::messages::agent::write_diagnostics_package_failed)?;
     let run_count = payload["runs"].as_array().map_or(0, Vec::len);
     let _ = crate::audit::append_audit(
         &conn,
@@ -565,8 +787,8 @@ fn pending_calls(conn: &Connection, task_id: &str) -> Result<Vec<PendingCallView
 
 fn normalize_attachments(input: Vec<ChatAttachment>) -> Result<Vec<ChatAttachment>, String> {
     if input.len() > MAX_ATTACHMENTS_PER_MESSAGE {
-        return Err(format!(
-            "一条消息最多添加 {MAX_ATTACHMENTS_PER_MESSAGE} 个文件。"
+        return Err(crate::messages::agent::too_many_attachments(
+            MAX_ATTACHMENTS_PER_MESSAGE,
         ));
     }
     let mut total_chars = 0usize;
@@ -574,21 +796,22 @@ fn normalize_attachments(input: Vec<ChatAttachment>) -> Result<Vec<ChatAttachmen
     for attachment in input {
         let name = attachment.name.trim().to_string();
         if name.is_empty() {
-            return Err("附件名称不能为空。".into());
+            return Err(crate::messages::agent::ATTACHMENT_NAME_EMPTY.into());
         }
         if name.chars().count() > 255 {
-            return Err("附件名称过长。".into());
+            return Err(crate::messages::agent::ATTACHMENT_NAME_TOO_LONG.into());
         }
         let chars = attachment.content.chars().count();
         if chars > MAX_ATTACHMENT_CHARS {
-            return Err(format!(
-                "附件「{name}」超过 {MAX_ATTACHMENT_CHARS} 字符，无法添加。"
+            return Err(crate::messages::agent::attachment_too_large(
+                &name,
+                MAX_ATTACHMENT_CHARS,
             ));
         }
         total_chars = total_chars.saturating_add(chars);
         if total_chars > MAX_ATTACHMENT_TOTAL_CHARS {
-            return Err(format!(
-                "附件总字符数不能超过 {MAX_ATTACHMENT_TOTAL_CHARS}。"
+            return Err(crate::messages::agent::attachment_total_too_large(
+                MAX_ATTACHMENT_TOTAL_CHARS,
             ));
         }
         normalized.push(ChatAttachment {
@@ -647,7 +870,7 @@ fn load_agent_view(conn: &Connection, task_id: &str) -> Result<AgentStateView, S
         .optional()
         .map_err(|e| e.to_string())?;
     if task_status.is_none() {
-        return Err("任务不存在".into());
+        return Err(crate::messages::agent::TASK_NOT_FOUND.into());
     }
 
     let mut stmt = conn
@@ -989,7 +1212,7 @@ fn execute_task_checkpoint_tool(conn: &Connection, task_id: &str, arguments: &Va
         .unwrap_or_default()
         .trim();
     if goal.is_empty() || progress.is_empty() {
-        return json!({"error": "goal 和 progress 不能为空"}).to_string();
+        return json!({"error": crate::messages::agent::GOAL_PROGRESS_REQUIRED}).to_string();
     }
     let state = json!({
         "type": "task_checkpoint",
@@ -1782,17 +2005,19 @@ fn task_workspace_dir(conn: &Connection, task_id: &str) -> Result<PathBuf, Strin
         .map(PathBuf::from)
         .or_else(|| std::env::var("USERPROFILE").ok().map(PathBuf::from))
         .or_else(|| std::env::current_dir().ok())
-        .ok_or_else(|| "无法确定任务工作区".to_string())?;
+        .ok_or_else(|| crate::messages::agent::TASK_WORKSPACE_UNKNOWN.to_string())?;
     if !root.is_dir() {
-        return Err(format!("任务工作区不存在：{}", root.display()));
+        return Err(crate::messages::agent::task_workspace_missing(
+            root.display(),
+        ));
     }
-    fs::canonicalize(&root).map_err(|e| format!("无法读取任务工作区：{e}"))
+    fs::canonicalize(&root).map_err(crate::messages::agent::task_workspace_read_failed)
 }
 
 fn resolve_workspace_path(workspace: &Path, raw: &str) -> Result<PathBuf, String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
-        return Err("路径不能为空".into());
+        return Err(crate::messages::agent::PATH_EMPTY.into());
     }
     let candidate = Path::new(trimmed);
     let candidate = if candidate.is_absolute() {
@@ -1801,17 +2026,19 @@ fn resolve_workspace_path(workspace: &Path, raw: &str) -> Result<PathBuf, String
         workspace.join(candidate)
     };
     let normalized = if candidate.exists() {
-        fs::canonicalize(&candidate).map_err(|e| format!("无法解析路径：{e}"))?
+        fs::canonicalize(&candidate).map_err(crate::messages::agent::path_resolve_failed)?
     } else {
-        let parent = candidate.parent().ok_or_else(|| "路径无效".to_string())?;
+        let parent = candidate
+            .parent()
+            .ok_or_else(|| crate::messages::agent::PATH_INVALID.to_string())?;
         let file_name = candidate
             .file_name()
-            .ok_or_else(|| "路径无效".to_string())?;
-        let parent = fs::canonicalize(parent).map_err(|e| format!("目录不存在：{e}"))?;
+            .ok_or_else(|| crate::messages::agent::PATH_INVALID.to_string())?;
+        let parent = fs::canonicalize(parent).map_err(crate::messages::agent::directory_missing)?;
         parent.join(file_name)
     };
     if !normalized.starts_with(workspace) {
-        return Err("路径超出任务工作区，已拒绝".into());
+        return Err(crate::messages::agent::PATH_OUTSIDE_WORKSPACE.into());
     }
     Ok(normalized)
 }
@@ -1836,7 +2063,7 @@ fn resolve_terminal_cwd(workspace: &Path, raw: Option<&str>) -> Result<PathBuf, 
         None => workspace.to_path_buf(),
     };
     if !path.is_dir() {
-        return Err("终端工作目录不是文件夹".into());
+        return Err(crate::messages::agent::TERMINAL_CWD_NOT_DIR.into());
     }
     Ok(path)
 }
@@ -1979,7 +2206,7 @@ fn terminal_command_outside_paths(
         })
         .collect();
     if has_parent_path_traversal(command) {
-        outside.push("上级路径（..）".into());
+        outside.push(crate::messages::agent::PARENT_PATH_LABEL.into());
     }
     outside
 }
@@ -2058,7 +2285,7 @@ fn execute_file_tool(workspace: &Path, name: &str, arguments: &Value) -> Option<
                 Err(message) => return error(message),
             };
             if !path.is_dir() {
-                return error("路径不是目录".into());
+                return error(crate::messages::agent::PATH_NOT_DIR.into());
             }
             let recursive = arguments
                 .get("recursive")
@@ -2084,7 +2311,7 @@ fn execute_file_tool(workspace: &Path, name: &str, arguments: &Value) -> Option<
         "read_file" => {
             let raw = text_arg("path");
             if raw.is_empty() {
-                return error("缺少 path 参数".into());
+                return error(crate::messages::agent::MISSING_PATH_PARAM.into());
             }
             let path = match resolve_workspace_path(workspace, &raw) {
                 Ok(path) => path,
@@ -2092,21 +2319,21 @@ fn execute_file_tool(workspace: &Path, name: &str, arguments: &Value) -> Option<
             };
             let metadata = match fs::metadata(&path) {
                 Ok(metadata) => metadata,
-                Err(err) => return error(format!("读取文件失败：{err}")),
+                Err(err) => return error(crate::messages::agent::read_file_failed(err)),
             };
             if !metadata.is_file() {
-                return error("路径不是文件".into());
+                return error(crate::messages::agent::PATH_NOT_FILE.into());
             }
             if metadata.len() > 512 * 1024 {
-                return error("文件过大（最多 512 KB），请先搜索片段".into());
+                return error(crate::messages::agent::FILE_TOO_LARGE.into());
             }
             let bytes = match fs::read(&path) {
                 Ok(bytes) => bytes,
-                Err(err) => return error(format!("读取文件失败：{err}")),
+                Err(err) => return error(crate::messages::agent::read_file_failed(err)),
             };
             let content = match String::from_utf8(bytes) {
                 Ok(content) => content,
-                Err(_) => return error("文件不是 UTF-8 文本，暂不支持读取".into()),
+                Err(_) => return error(crate::messages::agent::FILE_NOT_UTF8.into()),
             };
             let total_chars = content.chars().count();
             let max_chars = 20_000;
@@ -2124,7 +2351,7 @@ fn execute_file_tool(workspace: &Path, name: &str, arguments: &Value) -> Option<
         "search_files" => {
             let query = text_arg("query");
             if query.is_empty() {
-                return error("缺少 query 参数".into());
+                return error(crate::messages::agent::MISSING_QUERY_PARAM.into());
             }
             let raw = arguments
                 .get("path")
@@ -2147,7 +2374,7 @@ fn execute_file_tool(workspace: &Path, name: &str, arguments: &Value) -> Option<
             } else if path.is_dir() {
                 collect_search_files(&path, &mut files, 1_500);
             } else {
-                return error("路径不存在".into());
+                return error(crate::messages::agent::PATH_NOT_EXIST.into());
             }
             let mut hits = Vec::new();
             for file in files {
@@ -2238,7 +2465,7 @@ fn execute_write_file_with_backup(
         .trim()
         .to_string();
     if raw.is_empty() {
-        return error("缺少 path 参数".into());
+        return error(crate::messages::agent::MISSING_PATH_PARAM.into());
     }
     let content = arguments
         .get("content")
@@ -2246,31 +2473,32 @@ fn execute_write_file_with_backup(
         .unwrap_or_default()
         .to_string();
     if content.chars().count() > 500_000 {
-        return error("文件内容过长（最多 500000 字）".into());
+        return error(crate::messages::agent::FILE_CONTENT_TOO_LONG.into());
     }
     let path = match resolve_workspace_path(workspace, &raw) {
         Ok(path) => path,
         Err(message) => return error(message),
     };
     if path.is_dir() {
-        return error("目标路径是目录".into());
+        return error(crate::messages::agent::TARGET_PATH_IS_DIR.into());
     }
     let previous_existed = path.is_file();
     if path.exists() && !previous_existed {
-        return error("目标路径不是普通文件".into());
+        return error(crate::messages::agent::TARGET_NOT_REGULAR_FILE.into());
     }
     let previous_content = if previous_existed {
         match fs::read(&path) {
             Ok(bytes) => {
                 if bytes.len() > MAX_FILE_BACKUP_BYTES {
-                    return error(format!(
-                        "原文件超过 {} MB 的备份上限，已拒绝覆盖，避免留下无法撤销的写入。",
-                        MAX_FILE_BACKUP_BYTES / (1024 * 1024)
+                    return error(crate::messages::agent::original_file_too_large_for_backup(
+                        MAX_FILE_BACKUP_BYTES / (1024 * 1024),
                     ));
                 }
                 Some(bytes)
             }
-            Err(err) => return error(format!("读取原文件失败，已取消写入：{err}")),
+            Err(err) => {
+                return error(crate::messages::agent::read_original_file_cancel_write_failed(err));
+            }
         }
     } else {
         None
@@ -2299,7 +2527,7 @@ fn execute_write_file_with_backup(
             ts
         ],
     ) {
-        return error(format!("写入已取消：无法保存覆盖前备份（{err}）"));
+        return error(crate::messages::agent::write_cancelled_backup_failed(err));
     }
     let backup_id = conn.last_insert_rowid();
     match fs::write(&path, content.as_bytes()) {
@@ -2315,8 +2543,8 @@ fn execute_write_file_with_backup(
         Err(err) => {
             // Keep the pre-write backup for investigation; it is marked restored
             // only after a verified restore. The next write will create a new row.
-            error(format!(
-                "写入文件失败（覆盖前备份 #{backup_id} 已保留）：{err}"
+            error(crate::messages::agent::write_file_failed_with_backup(
+                backup_id, err,
             ))
         }
     }
@@ -2340,14 +2568,15 @@ fn execute_local_tool_in_workspace(
 
 fn spill_tool_output(workspace: &Path, content: &str) -> Result<String, String> {
     let directory = workspace.join(".desktop-agent").join("tool-outputs");
-    fs::create_dir_all(&directory).map_err(|error| format!("创建工具输出目录失败：{error}"))?;
+    fs::create_dir_all(&directory)
+        .map_err(crate::messages::agent::create_tool_output_dir_failed)?;
     let file_name = format!(
         "terminal-{}-{}.txt",
         Utc::now().format("%Y%m%d-%H%M%S"),
         Uuid::new_v4().simple()
     );
     fs::write(directory.join(&file_name), content)
-        .map_err(|error| format!("保存完整工具输出失败：{error}"))?;
+        .map_err(crate::messages::agent::save_tool_output_failed)?;
     Ok(format!(".desktop-agent/tool-outputs/{file_name}"))
 }
 
@@ -2477,10 +2706,11 @@ fn execute_terminal_session_tool(
             .and_then(Value::as_i64)
             .map(|value| value as i32)
         else {
-            return json!({"error": "缺少 session_id 参数"}).to_string();
+            return json!({"error": crate::messages::agent::MISSING_SESSION_ID_PARAM}).to_string();
         };
         let Some((command, shell, cwd)) = state.kernel_terminal.command_meta(session_id) else {
-            return json!({"error": "终端会话不存在或已结束"}).to_string();
+            return json!({"error": crate::messages::agent::TERMINAL_SESSION_NOT_FOUND_OR_ENDED})
+                .to_string();
         };
         let chars = arguments
             .get("chars")
@@ -2567,7 +2797,7 @@ fn execute_terminal_session_tool(
         .trim()
         .to_string();
     if cmd.is_empty() {
-        return json!({"error": "缺少 cmd 参数"}).to_string();
+        return json!({"error": crate::messages::agent::MISSING_CMD_PARAM}).to_string();
     }
     let shell = arguments
         .get("shell")
@@ -2576,7 +2806,7 @@ fn execute_terminal_session_tool(
         .to_string();
     let workspace = {
         let Ok(conn) = state.db.lock() else {
-            return json!({"error": "数据库状态已损坏（锁被污染）"}).to_string();
+            return json!({"error": crate::messages::DB_LOCK_POISONED}).to_string();
         };
         match task_workspace_dir(&conn, task_id) {
             Ok(workspace) => workspace,
@@ -2728,10 +2958,11 @@ fn execute_local_tool(conn: &Connection, name: &str, arguments: &Value) -> Strin
                 .unwrap_or_default()
                 .trim();
             if content.is_empty() {
-                return json!({"error": "缺少 content 参数"}).to_string();
+                return json!({"error": crate::messages::agent::MISSING_CONTENT_PARAM}).to_string();
             }
             if contains_sensitive_secret(content) {
-                return json!({"error": "内容疑似包含密码、密钥或令牌等敏感信息，已拒绝写入长期记忆。"}).to_string();
+                return json!({"error": crate::messages::agent::MEMORY_SECRET_REJECTED})
+                    .to_string();
             }
             let name = arguments
                 .get("name")
@@ -2753,7 +2984,7 @@ fn execute_local_tool(conn: &Connection, name: &str, arguments: &Value) -> Strin
                 .unwrap_or_default()
                 .trim();
             if query.is_empty() {
-                return json!({"error": "缺少 query 参数"}).to_string();
+                return json!({"error": crate::messages::agent::MISSING_QUERY_PARAM}).to_string();
             }
             let limit = arguments
                 .get("limit")
@@ -2765,7 +2996,7 @@ fn execute_local_tool(conn: &Connection, name: &str, arguments: &Value) -> Strin
                 Err(error) => json!({"error": error}).to_string(),
             }
         }
-        _ => json!({"error": format!("未知工具：{name}")}).to_string(),
+        _ => json!({"error": crate::messages::unknown_tool(name)}).to_string(),
     }
 }
 
@@ -2829,9 +3060,13 @@ fn process_sse_data<F: FnMut(&str, &str)>(
     if data == "[DONE]" {
         return Ok(true);
     }
-    let value: Value = serde_json::from_str(data).map_err(|e| format!("流式响应不是 JSON：{e}"))?;
+    let value: Value =
+        serde_json::from_str(data).map_err(crate::messages::agent::stream_not_json)?;
     if let Some(error) = value.get("error") {
-        return Err(format!("服务商流式错误：{error}"));
+        return Err(crate::messages::agent::provider_stream_error(error));
+    }
+    if let Some(usage) = value.get("usage").and_then(token_usage_from_openai) {
+        outcome.usage = Some(usage);
     }
     let Some(choice) = value.get("choices").and_then(|choices| choices.get(0)) else {
         return Ok(false);
@@ -3003,22 +3238,26 @@ fn sanitize_gemini_schema(value: &Value) -> Value {
     }
 }
 
-async fn call_anthropic_chat_stream<F>(
+#[allow(clippy::too_many_arguments)]
+async fn call_anthropic_chat_stream_once<F>(
     config: &ModelConfig,
     api_key: &str,
     messages: &[Value],
     tools: &Value,
     cancel: &AtomicBool,
     paused: &AtomicBool,
+    request_timeout: Duration,
     mut on_delta: F,
-) -> Result<StreamOutcome, String>
+) -> Result<StreamOutcome, ModelCallError>
 where
     F: FnMut(&str, &str),
 {
     if cancel.load(Ordering::Relaxed) {
-        return Err("已取消".into());
+        return Err(ModelCallError::Cancelled);
     }
-    wait_while_paused(cancel, paused).await?;
+    wait_while_paused(cancel, paused)
+        .await
+        .map_err(|_| ModelCallError::Cancelled)?;
     let mut system_parts: Vec<String> = Vec::new();
     let mut chat_messages: Vec<Value> = Vec::new();
     for message in messages {
@@ -3121,9 +3360,9 @@ where
         body["tool_choice"] = json!({"type": "auto"});
     }
     let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(300))
+        .timeout(request_timeout)
         .build()
-        .map_err(|e| format!("创建 HTTP 客户端失败：{e}"))?;
+        .map_err(|e| ModelCallError::fatal(crate::messages::http_client_create_failed(e)))?;
     let response = client
         .post(anthropic_messages_url(&config.base_url))
         .header("x-api-key", api_key)
@@ -3131,14 +3370,23 @@ where
         .json(&body)
         .send()
         .await
-        .map_err(|e| format!("请求 Anthropic 接口失败：{e}"))?;
+        .map_err(|e| {
+            let message = crate::messages::agent::request_anthropic_failed(&e);
+            classify_transport_error(&e, message)
+        })?;
     let status = response.status();
     if !status.is_success() {
+        let retry_after = retry_after_ms(response.headers());
         let text = response.text().await.unwrap_or_default();
-        return Err(format!(
-            "Anthropic 接口返回 {status}：{}",
-            text.chars().take(600).collect::<String>()
-        ));
+        let message = crate::messages::agent::anthropic_returned(
+            status,
+            &text.chars().take(600).collect::<String>(),
+        );
+        return Err(if is_retryable_status(status.as_u16()) {
+            ModelCallError::retryable(RetryKind::Http(status.as_u16()), message, retry_after)
+        } else {
+            ModelCallError::fatal(message)
+        });
     }
     let mut outcome = StreamOutcome::default();
     let mut tool_blocks: BTreeMap<usize, StreamToolCall> = BTreeMap::new();
@@ -3147,16 +3395,18 @@ where
     let mut done = false;
     let mut response = response;
     while !done {
-        wait_while_paused(cancel, paused).await?;
-        let Some(chunk) = response
-            .chunk()
+        wait_while_paused(cancel, paused)
             .await
-            .map_err(|e| format!("读取 Anthropic 流式响应失败：{e}"))?
+            .map_err(|_| ModelCallError::Cancelled)?;
+        let Some(chunk) = response.chunk().await.map_err(|e| {
+            let message = crate::messages::agent::read_anthropic_stream_failed(&e);
+            classify_stream_error(&e, message)
+        })?
         else {
             break;
         };
         if cancel.load(Ordering::Relaxed) {
-            return Err("已取消".into());
+            return Err(ModelCallError::Cancelled);
         }
         raw.extend_from_slice(&chunk);
         buffer.extend_from_slice(&chunk);
@@ -3174,6 +3424,15 @@ where
             let Ok(event) = serde_json::from_str::<Value>(data) else {
                 continue;
             };
+            if let Some(usage) = event.get("usage") {
+                update_anthropic_usage(&mut outcome, usage);
+            }
+            if let Some(usage) = event
+                .get("message")
+                .and_then(|message| message.get("usage"))
+            {
+                update_anthropic_usage(&mut outcome, usage);
+            }
             match event.get("type").and_then(Value::as_str) {
                 Some("content_block_delta") => {
                     if let Some((kind, text)) = anthropic_event_text(&event, "text", "text_delta") {
@@ -3231,12 +3490,13 @@ where
                 }
                 Some("message_stop") => done = true,
                 Some("error") => {
-                    return Err(format!(
-                        "Anthropic 错误：{}",
-                        event
-                            .get("error")
-                            .and_then(Value::as_str)
-                            .unwrap_or("未知错误")
+                    return Err(ModelCallError::fatal(
+                        crate::messages::agent::anthropic_error(
+                            event
+                                .get("error")
+                                .and_then(Value::as_str)
+                                .unwrap_or(crate::messages::agent::ANTHROPIC_UNKNOWN_ERROR),
+                        ),
                     ));
                 }
                 _ => {}
@@ -3292,14 +3552,24 @@ where
             }
         }
         if let Some(error) = value.get("error") {
-            return Err(format!("Anthropic 错误：{error}"));
+            return Err(ModelCallError::fatal(
+                crate::messages::agent::anthropic_error(error),
+            ));
+        }
+        if let Some(usage) = value.get("usage") {
+            update_anthropic_usage(&mut outcome, usage);
         }
     }
     if outcome.content.is_empty()
         && outcome.reasoning_content.is_empty()
         && outcome.tool_calls.is_empty()
     {
-        return Err("服务商未返回有效内容".into());
+        let message = crate::messages::NO_VALID_CONTENT.to_string();
+        return Err(if done {
+            ModelCallError::fatal(message)
+        } else {
+            ModelCallError::retryable(RetryKind::StreamInterrupted, message, None)
+        });
     }
     Ok(outcome)
 }
@@ -3313,14 +3583,17 @@ where
     F: FnMut(&str, &str),
 {
     if let Some(error) = event.get("error") {
-        return Err(format!("Gemini 错误：{error}"));
+        return Err(crate::messages::agent::gemini_error(error));
     }
     if let Some(reason) = event
         .get("promptFeedback")
         .and_then(|feedback| feedback.get("blockReason"))
         .and_then(Value::as_str)
     {
-        return Err(format!("Gemini 拒绝请求：{reason}"));
+        return Err(crate::messages::agent::gemini_refused(reason));
+    }
+    if let Some(usage) = event.get("usageMetadata").and_then(token_usage_from_gemini) {
+        outcome.usage = Some(usage);
     }
     if let Some(parts) = event
         .get("candidates")
@@ -3383,22 +3656,26 @@ where
     Ok(())
 }
 
-async fn call_gemini_chat_stream<F>(
+#[allow(clippy::too_many_arguments)]
+async fn call_gemini_chat_stream_once<F>(
     config: &ModelConfig,
     api_key: &str,
     messages: &[Value],
     tools: &Value,
     cancel: &AtomicBool,
     paused: &AtomicBool,
+    request_timeout: Duration,
     mut on_delta: F,
-) -> Result<StreamOutcome, String>
+) -> Result<StreamOutcome, ModelCallError>
 where
     F: FnMut(&str, &str),
 {
     if cancel.load(Ordering::Relaxed) {
-        return Err("已取消".into());
+        return Err(ModelCallError::Cancelled);
     }
-    wait_while_paused(cancel, paused).await?;
+    wait_while_paused(cancel, paused)
+        .await
+        .map_err(|_| ModelCallError::Cancelled)?;
     let mut system_parts: Vec<String> = Vec::new();
     let mut contents: Vec<Value> = Vec::new();
     let mut call_names: BTreeMap<String, String> = BTreeMap::new();
@@ -3503,36 +3780,46 @@ where
         body["toolConfig"] = json!({"functionCallingConfig": {"mode": "AUTO"}});
     }
     let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(300))
+        .timeout(request_timeout)
         .build()
-        .map_err(|e| format!("创建 HTTP 客户端失败：{e}"))?;
+        .map_err(|e| ModelCallError::fatal(crate::messages::http_client_create_failed(e)))?;
     let response = client
         .post(gemini_stream_url(&config.base_url, &config.chat_model))
         .header("x-goog-api-key", api_key)
         .json(&body)
         .send()
         .await
-        .map_err(|e| format!("请求 Gemini 接口失败：{e}"))?;
+        .map_err(|e| {
+            let message = crate::messages::agent::request_gemini_failed(&e);
+            classify_transport_error(&e, message)
+        })?;
     let status = response.status();
     if !status.is_success() {
+        let retry_after = retry_after_ms(response.headers());
         let text = response.text().await.unwrap_or_default();
-        return Err(format!(
-            "Gemini 接口返回 {status}：{}",
-            text.chars().take(600).collect::<String>()
-        ));
+        let message = crate::messages::agent::gemini_returned(
+            status,
+            &text.chars().take(600).collect::<String>(),
+        );
+        return Err(if is_retryable_status(status.as_u16()) {
+            ModelCallError::retryable(RetryKind::Http(status.as_u16()), message, retry_after)
+        } else {
+            ModelCallError::fatal(message)
+        });
     }
     let mut outcome = StreamOutcome::default();
     let mut buffer: Vec<u8> = Vec::new();
     let mut raw: Vec<u8> = Vec::new();
     let mut response = response;
-    while let Some(chunk) = response
-        .chunk()
-        .await
-        .map_err(|e| format!("读取 Gemini 流式响应失败：{e}"))?
-    {
-        wait_while_paused(cancel, paused).await?;
+    while let Some(chunk) = response.chunk().await.map_err(|e| {
+        let message = crate::messages::agent::read_gemini_stream_failed(&e);
+        classify_stream_error(&e, message)
+    })? {
+        wait_while_paused(cancel, paused)
+            .await
+            .map_err(|_| ModelCallError::Cancelled)?;
         if cancel.load(Ordering::Relaxed) {
-            return Err("已取消".into());
+            return Err(ModelCallError::Cancelled);
         }
         raw.extend_from_slice(&chunk);
         buffer.extend_from_slice(&chunk);
@@ -3543,7 +3830,8 @@ where
                 continue;
             };
             if let Ok(event) = serde_json::from_str::<Value>(data.trim()) {
-                apply_gemini_event(&event, &mut outcome, &mut on_delta)?;
+                apply_gemini_event(&event, &mut outcome, &mut on_delta)
+                    .map_err(ModelCallError::fatal)?;
             }
         }
     }
@@ -3552,13 +3840,13 @@ where
         && outcome.tool_calls.is_empty()
         && let Ok(value) = serde_json::from_slice::<Value>(&raw)
     {
-        apply_gemini_event(&value, &mut outcome, &mut on_delta)?;
+        apply_gemini_event(&value, &mut outcome, &mut on_delta).map_err(ModelCallError::fatal)?;
     }
     if outcome.content.is_empty()
         && outcome.reasoning_content.is_empty()
         && outcome.tool_calls.is_empty()
     {
-        return Err("服务商未返回有效内容".into());
+        return Err(ModelCallError::fatal(crate::messages::NO_VALID_CONTENT));
     }
     Ok(outcome)
 }
@@ -3567,7 +3855,10 @@ fn openai_chat_request_body(config: &ModelConfig, messages: &[Value], tools: &Va
     let mut body = json!({
         "model": config.chat_model,
         "messages": messages,
-        "stream": true
+        "stream": true,
+        // Ask OpenAI-compatible providers to include the final usage chunk in
+        // the stream. Providers that do not return it leave usage absent.
+        "stream_options": {"include_usage": true}
     });
     let has_tools = match tools {
         Value::Array(items) => !items.is_empty(),
@@ -3592,30 +3883,74 @@ pub(crate) async fn call_chat_completion_stream<F>(
     tools: &Value,
     cancel: &AtomicBool,
     paused: &AtomicBool,
-    mut on_delta: F,
+    on_delta: F,
 ) -> Result<StreamOutcome, String>
+where
+    F: FnMut(&str, &str),
+{
+    call_chat_completion_stream_with_retry(
+        config,
+        api_key,
+        messages,
+        tools,
+        cancel,
+        paused,
+        ModelRetryPolicy::default(),
+        on_delta,
+        |_, _, _| {},
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn call_chat_completion_stream_once<F>(
+    config: &ModelConfig,
+    api_key: &str,
+    messages: &[Value],
+    tools: &Value,
+    cancel: &AtomicBool,
+    paused: &AtomicBool,
+    request_timeout: Duration,
+    mut on_delta: F,
+) -> Result<StreamOutcome, ModelCallError>
 where
     F: FnMut(&str, &str),
 {
     match config.api_format.as_str() {
         "anthropic" => {
-            return call_anthropic_chat_stream(
-                config, api_key, messages, tools, cancel, paused, on_delta,
+            return call_anthropic_chat_stream_once(
+                config,
+                api_key,
+                messages,
+                tools,
+                cancel,
+                paused,
+                request_timeout,
+                on_delta,
             )
             .await;
         }
         "gemini" => {
-            return call_gemini_chat_stream(
-                config, api_key, messages, tools, cancel, paused, on_delta,
+            return call_gemini_chat_stream_once(
+                config,
+                api_key,
+                messages,
+                tools,
+                cancel,
+                paused,
+                request_timeout,
+                on_delta,
             )
             .await;
         }
         _ => {}
     }
     if cancel.load(Ordering::Relaxed) {
-        return Err("已取消".into());
+        return Err(ModelCallError::Cancelled);
     }
-    wait_while_paused(cancel, paused).await?;
+    wait_while_paused(cancel, paused)
+        .await
+        .map_err(|_| ModelCallError::Cancelled)?;
     let base_url = config.base_url.trim().trim_end_matches('/');
     let url = if base_url.ends_with("/chat/completions") {
         base_url.to_string()
@@ -3623,9 +3958,9 @@ where
         format!("{base_url}/chat/completions")
     };
     let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(300))
+        .timeout(request_timeout)
         .build()
-        .map_err(|e| format!("创建 HTTP 客户端失败：{e}"))?;
+        .map_err(|e| ModelCallError::fatal(crate::messages::http_client_create_failed(e)))?;
     let body = openai_chat_request_body(config, messages, tools);
     let mut response = client
         .post(&url)
@@ -3633,23 +3968,29 @@ where
         .json(&body)
         .send()
         .await
-        .map_err(|e| format!("请求聊天接口失败：{e}"))?;
+        .map_err(|e| {
+            let message = crate::messages::agent::request_chat_failed(&e);
+            classify_transport_error(&e, message)
+        })?;
     let status = response.status();
     if !status.is_success() {
+        let retry_after = retry_after_ms(response.headers());
         let text = response.text().await.unwrap_or_default();
         if status.is_client_error() && looks_like_tool_unsupported(&text) {
-            return Err(format!(
-                "{TOOL_UNSUPPORTED_PREFIX}{}",
-                text.chars().take(600).collect::<String>()
+            return Err(ModelCallError::ToolUnsupported(
+                text.chars().take(600).collect::<String>(),
             ));
         }
-        return Err(format!(
-            "服务商接口返回 {status}：{}",
-            text.chars().take(600).collect::<String>()
-        ));
+        let message =
+            crate::messages::provider_returned(status, &text.chars().take(600).collect::<String>());
+        return Err(if is_retryable_status(status.as_u16()) {
+            ModelCallError::retryable(RetryKind::Http(status.as_u16()), message, retry_after)
+        } else {
+            ModelCallError::fatal(message)
+        });
     }
     if cancel.load(Ordering::Relaxed) {
-        return Err("已取消".into());
+        return Err(ModelCallError::Cancelled);
     }
 
     let mut outcome = StreamOutcome::default();
@@ -3658,16 +3999,18 @@ where
     let mut raw_body: Vec<u8> = Vec::new();
     let mut done = false;
     while !done {
-        wait_while_paused(cancel, paused).await?;
-        let chunk = response
-            .chunk()
+        wait_while_paused(cancel, paused)
             .await
-            .map_err(|e| format!("读取流式响应失败：{e}"))?;
+            .map_err(|_| ModelCallError::Cancelled)?;
+        let chunk = response.chunk().await.map_err(|e| {
+            let message = crate::messages::agent::read_stream_failed(&e);
+            classify_stream_error(&e, message)
+        })?;
         let Some(chunk) = chunk else {
             break;
         };
         if cancel.load(Ordering::Relaxed) {
-            return Err("已取消".into());
+            return Err(ModelCallError::Cancelled);
         }
         raw_body.extend_from_slice(&chunk);
         buffer.extend_from_slice(&chunk);
@@ -3681,7 +4024,9 @@ where
             let Some(data) = line.strip_prefix("data:") else {
                 continue;
             };
-            if process_sse_data(data.trim(), &mut outcome, &mut calls, &mut on_delta)? {
+            if process_sse_data(data.trim(), &mut outcome, &mut calls, &mut on_delta)
+                .map_err(ModelCallError::fatal)?
+            {
                 done = true;
                 break;
             }
@@ -3690,7 +4035,8 @@ where
     if !done && !buffer.is_empty() {
         let line = String::from_utf8_lossy(&buffer);
         if let Some(data) = line.trim().strip_prefix("data:") {
-            let _ = process_sse_data(data.trim(), &mut outcome, &mut calls, &mut on_delta)?;
+            let _ = process_sse_data(data.trim(), &mut outcome, &mut calls, &mut on_delta)
+                .map_err(ModelCallError::fatal)?;
         }
     }
 
@@ -3701,8 +4047,11 @@ where
         && calls.is_empty()
         && let Ok(parsed) = serde_json::from_slice::<Value>(&raw_body)
     {
+        outcome.usage = parsed.get("usage").and_then(token_usage_from_openai);
         if let Some(error) = parsed.get("error") {
-            return Err(format!("服务商返回错误：{error}"));
+            return Err(ModelCallError::fatal(
+                crate::messages::agent::provider_returned_error(error),
+            ));
         }
         if let Some(message) = parsed
             .get("choices")
@@ -3754,9 +4103,163 @@ where
         && outcome.reasoning_content.is_empty()
         && outcome.tool_calls.is_empty()
     {
-        return Err("服务商未返回有效内容".into());
+        let message = crate::messages::NO_VALID_CONTENT.to_string();
+        return Err(if done {
+            ModelCallError::fatal(message)
+        } else {
+            ModelCallError::retryable(RetryKind::StreamInterrupted, message, None)
+        });
     }
     Ok(outcome)
+}
+
+async fn wait_backoff(
+    delay: Duration,
+    cancel: &AtomicBool,
+    paused: &AtomicBool,
+) -> Result<(), String> {
+    let deadline = Instant::now() + delay;
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(crate::messages::CANCELLED.into());
+        }
+        wait_while_paused(cancel, paused).await?;
+        let now = Instant::now();
+        if now >= deadline {
+            break;
+        }
+        let remaining = deadline.saturating_duration_since(now);
+        tokio::time::sleep(remaining.min(Duration::from_millis(25))).await;
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn call_chat_completion_stream_with_retry<F, R>(
+    config: &ModelConfig,
+    api_key: &str,
+    messages: &[Value],
+    tools: &Value,
+    cancel: &AtomicBool,
+    paused: &AtomicBool,
+    policy: ModelRetryPolicy,
+    mut on_delta: F,
+    mut on_retry: R,
+) -> Result<StreamOutcome, String>
+where
+    F: FnMut(&str, &str),
+    R: FnMut(u32, RetryKind, u64),
+{
+    let mut retries: u32 = 0;
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(crate::messages::CANCELLED.into());
+        }
+        wait_while_paused(cancel, paused).await?;
+        let mut emitted = false;
+        let result = {
+            let on_delta = &mut on_delta;
+            call_chat_completion_stream_once(
+                config,
+                api_key,
+                messages,
+                tools,
+                cancel,
+                paused,
+                policy.request_timeout,
+                |kind, delta| {
+                    if !delta.is_empty() {
+                        emitted = true;
+                    }
+                    on_delta(kind, delta);
+                },
+            )
+            .await
+        };
+        match result {
+            Ok(outcome) => return Ok(outcome),
+            Err(error) => {
+                let Some((kind, retry_after)) = error.retry_info() else {
+                    return Err(error.into_message());
+                };
+                if !error.is_retryable() || emitted || retries >= policy.max_retries {
+                    return Err(error.into_message());
+                }
+                retries += 1;
+                let delay_ms = retry_backoff_delay_ms(
+                    retries,
+                    policy.base_delay_ms,
+                    policy.max_delay_ms,
+                    retry_after,
+                );
+                wait_backoff(Duration::from_millis(delay_ms), cancel, paused).await?;
+                if cancel.load(Ordering::Relaxed) {
+                    return Err(crate::messages::CANCELLED.into());
+                }
+                on_retry(retries, kind, delay_ms);
+            }
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn call_model_stream_with_retry_ui(
+    state: &tauri::State<'_, AppState>,
+    app: &tauri::AppHandle,
+    task_id: &str,
+    config: &ModelConfig,
+    api_key: &str,
+    messages: &[Value],
+    tools: &Value,
+    cancel: &AtomicBool,
+    paused: &AtomicBool,
+    stream_id: &Arc<std::sync::Mutex<String>>,
+    policy: ModelRetryPolicy,
+) -> Result<StreamOutcome, String> {
+    let initial_id = stream_id
+        .lock()
+        .map(|current| current.clone())
+        .unwrap_or_default();
+    emit_agent_stream(app, task_id, &initial_id, "start", "");
+    call_chat_completion_stream_with_retry(
+        config,
+        api_key,
+        messages,
+        tools,
+        cancel,
+        paused,
+        policy,
+        |kind, delta| {
+            let id = stream_id
+                .lock()
+                .map(|current| current.clone())
+                .unwrap_or_default();
+            emit_agent_stream(app, task_id, &id, kind, delta);
+        },
+        |attempt, kind, delay_ms| {
+            let new_id = Uuid::new_v4().to_string();
+            if let Ok(mut current) = stream_id.lock() {
+                *current = new_id.clone();
+            }
+            emit_agent_stream(app, task_id, &new_id, "start", "");
+            if let Ok(conn) = lock_db(state) {
+                let _ = crate::audit::append_audit(
+                    &conn,
+                    Some(task_id),
+                    "system",
+                    "model.retry",
+                    Some("L1"),
+                    Some("retried"),
+                    Some(&json!({
+                        "attempt": attempt,
+                        "reason": kind.code(),
+                        "delayMs": delay_ms
+                    })),
+                );
+            }
+        },
+    )
+    .await
 }
 
 fn begin_cancel(state: &tauri::State<'_, AppState>, task_id: &str) -> Arc<AtomicBool> {
@@ -3780,7 +4283,7 @@ fn finish_cancel(state: &tauri::State<'_, AppState>, task_id: &str, flag: &Arc<A
 async fn wait_while_paused(cancel: &AtomicBool, paused: &AtomicBool) -> Result<(), String> {
     while paused.load(Ordering::Relaxed) {
         if cancel.load(Ordering::Relaxed) {
-            return Err("已取消".into());
+            return Err(crate::messages::CANCELLED.into());
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
@@ -3853,7 +4356,8 @@ async fn run_agent_task(
     };
     let cancel = begin_cancel(state, task_id);
     let paused = begin_pause(state, task_id);
-    let result = run_model_step(state, app, task_id, &cancel, &paused).await;
+    let mut usage: Option<TokenUsage> = None;
+    let result = run_model_step(state, app, task_id, &cancel, &paused, &mut usage).await;
     finish_pause(state, task_id, &paused);
     finish_cancel(state, task_id, &cancel);
     let final_result = if cancel.load(Ordering::SeqCst) && result.is_err() {
@@ -3868,7 +4372,15 @@ async fn run_agent_task(
             Ok(view) => (view.status.clone(), None),
             Err(error) => ("error".to_string(), Some(error.as_str())),
         };
-        let _ = finish_agent_run(&conn, run_id, task_id, before_message_id, &status, error);
+        let _ = finish_agent_run(
+            &conn,
+            run_id,
+            task_id,
+            before_message_id,
+            &status,
+            usage,
+            error,
+        );
     }
     // A completed/stopped/failed turn still counts as conversation activity:
     // reset the idle timer for automatic memory distillation.
@@ -3882,24 +4394,24 @@ fn require_model_config(
     let config = {
         let conn = lock_db(state)?;
         if !crate::capabilities::capability_enabled(&conn, "model.chat")? {
-            return Err("服务商对话能力已在能力中心停用，请先启用。".into());
+            return Err(crate::messages::agent::MODEL_CHAT_DISABLED.into());
         }
         get_config_row(&conn)?
     };
     if config.base_url.trim().is_empty() {
-        return Err("尚未配置服务商 Base URL，请到「设置」配置。".into());
+        return Err(crate::messages::BASE_URL_NOT_CONFIGURED.into());
     }
     if config.chat_model.trim().is_empty() {
-        return Err("尚未配置对话服务标识，请到「设置」配置。".into());
+        return Err(crate::messages::agent::CHAT_MODEL_NOT_CONFIGURED.into());
     }
-    let key = get_api_key().ok_or_else(|| "尚未配置 API Key，请到「设置」保存。".to_string())?;
+    let key = get_api_key().ok_or_else(|| crate::messages::API_KEY_NOT_CONFIGURED.to_string())?;
     Ok((config, key))
 }
 
 fn run_token_budget_error(used: usize, limit: usize) -> Option<String> {
     if used > limit {
-        Some(format!(
-            "本次运行已超过 token 预算（估算 {used} / {limit} token），已停止。"
+        Some(crate::messages::agent::run_token_budget_exceeded(
+            used, limit,
         ))
     } else {
         None
@@ -3912,6 +4424,7 @@ async fn run_model_step(
     task_id: &str,
     cancel: &AtomicBool,
     paused: &AtomicBool,
+    usage: &mut Option<TokenUsage>,
 ) -> Result<AgentStateView, String> {
     let (time_limit_ms, repeat_limit, run_token_budget) = {
         let conn = lock_db(state)?;
@@ -3958,12 +4471,11 @@ async fn run_model_step(
     };
     loop {
         if cancel.load(Ordering::Relaxed) {
-            return Err("已取消".into());
+            return Err(crate::messages::CANCELLED.into());
         }
         if Instant::now() >= deadline {
-            return Err(format!(
-                "本次任务已超过时间预算（{} 秒），已停止。",
-                time_limit_ms / 1000
+            return Err(crate::messages::agent::time_budget_exceeded(
+                time_limit_ms / 1000,
             ));
         }
         let (config, key) = require_model_config(state)?;
@@ -4000,24 +4512,27 @@ async fn run_model_step(
         if !tools_enabled {
             context.messages.push(json!({
                 "role": "system",
-                "content": "当前模型接口不支持工具调用；不要调用工具，直接用文字回答用户。"
+                "content": crate::messages::agent::TOOL_UNSUPPORTED_SYSTEM_NOTE
             }));
         }
-        let stream_id = Uuid::new_v4().to_string();
-        emit_agent_stream(app, task_id, &stream_id, "start", "");
+        let stream_id = Arc::new(std::sync::Mutex::new(Uuid::new_v4().to_string()));
         let tools_payload = if tools_enabled {
             tools_json()
         } else {
             json!([])
         };
-        let outcome = match call_chat_completion_stream(
+        let outcome = match call_model_stream_with_retry_ui(
+            state,
+            app,
+            task_id,
             &config,
             &key,
             &context.messages,
             &tools_payload,
             cancel,
             paused,
-            |kind, delta| emit_agent_stream(app, task_id, &stream_id, kind, delta),
+            &stream_id,
+            ModelRetryPolicy::default(),
         )
         .await
         {
@@ -4030,32 +4545,40 @@ async fn run_model_step(
                 tools_enabled = false;
                 context.messages.push(json!({
                     "role": "system",
-                    "content": "当前模型接口不支持工具调用；不要调用工具，直接用文字回答用户。"
+                    "content": crate::messages::agent::TOOL_UNSUPPORTED_SYSTEM_NOTE
                 }));
-                let retry_stream_id = Uuid::new_v4().to_string();
-                emit_agent_stream(app, task_id, &retry_stream_id, "start", "");
-                call_chat_completion_stream(
+                let retry_stream_id = Arc::new(std::sync::Mutex::new(Uuid::new_v4().to_string()));
+                call_model_stream_with_retry_ui(
+                    state,
+                    app,
+                    task_id,
                     &config,
                     &key,
                     &context.messages,
                     &json!([]),
                     cancel,
                     paused,
-                    |kind, delta| emit_agent_stream(app, task_id, &retry_stream_id, kind, delta),
+                    &retry_stream_id,
+                    ModelRetryPolicy::default(),
                 )
                 .await?
             }
             Err(error) => {
                 if let Some(detail) = error.strip_prefix(TOOL_UNSUPPORTED_PREFIX) {
-                    return Err(format!("服务商接口不支持工具调用：{detail}"));
+                    return Err(crate::messages::agent::tool_unsupported_error(detail));
                 }
                 return Err(error);
             }
         };
+        if let Some(call_usage) = outcome.usage {
+            match usage {
+                Some(total) => total.accumulate(call_usage),
+                None => *usage = Some(call_usage),
+            }
+        }
         if Instant::now() >= deadline {
-            return Err(format!(
-                "本次任务已超过时间预算（{} 秒），已停止。",
-                time_limit_ms / 1000
+            return Err(crate::messages::agent::time_budget_exceeded(
+                time_limit_ms / 1000,
             ));
         }
         let completion_tokens = estimate_tokens(&outcome.content)
@@ -4073,7 +4596,7 @@ async fn run_model_step(
         let reasoning_content = outcome.reasoning_content;
         let normalized = normalize_tool_calls(&outcome.tool_calls);
         if !tools_enabled && !normalized.is_empty() {
-            return Err("模型接口未接受工具调用，但回复中仍包含工具调用，已停止本次任务。".into());
+            return Err(crate::messages::agent::MODEL_TOOLS_NOT_ACCEPTED.into());
         }
 
         let conn = lock_db(state)?;
@@ -4090,8 +4613,13 @@ async fn run_model_step(
             )
             .map_err(|e| e.to_string())?;
             if !has_new_task_checkpoint(&conn, task_id, checkpoint_before_id).unwrap_or(false) {
-                let _ =
-                    append_auto_task_checkpoint(&conn, task_id, "本轮回复完成", &content, false);
+                let _ = append_auto_task_checkpoint(
+                    &conn,
+                    task_id,
+                    crate::messages::agent::AUTO_CHECKPOINT_REPLY_DONE,
+                    &content,
+                    false,
+                );
             }
             return load_agent_view(&conn, task_id);
         }
@@ -4108,9 +4636,7 @@ async fn run_model_step(
             .unwrap_or(MAX_TOOL_STEPS as u64) as i64;
         let max_steps = max_steps.max(1);
         if existing_steps >= max_steps {
-            return Err(format!(
-                "工具调用步数超过上限（{max_steps} 步），已停止本次任务。"
-            ));
+            return Err(crate::messages::agent::max_tool_steps_exceeded(max_steps));
         }
 
         let calls_json = Value::Array(normalized.clone()).to_string();
@@ -4124,9 +4650,7 @@ async fn run_model_step(
                 Some("blocked"),
                 Some(&json!({"repeatLimit": repeat_limit})),
             );
-            return Err(format!(
-                "检测到重复的工具调用（连续 {repeat_limit} 次），已停止本次任务。"
-            ));
+            return Err(crate::messages::agent::repeated_tool_loop(repeat_limit));
         }
         conn.execute(
             "INSERT INTO agent_messages(task_id, role, content, reasoning_content, tool_calls_json, model, created_at)
@@ -4172,7 +4696,7 @@ async fn run_model_step(
             };
             if !crate::capabilities::capability_enabled(&conn, capability)? {
                 let result = json!({
-                    "error": format!("能力 {capability} 已停用，请到能力中心启用。")
+                    "error": crate::messages::agent::capability_disabled(capability)
                 })
                 .to_string();
                 insert_tool_message(&conn, task_id, id, name, &result, &ts)?;
@@ -4194,7 +4718,7 @@ async fn run_model_step(
 
             let Some(required_permission) = tool_permission(name) else {
                 let result =
-                    json!({"error": format!("工具 {name} 没有对应的权限定义，已阻止执行。")})
+                    json!({"error": crate::messages::agent::tool_no_permission_definition(name)})
                         .to_string();
                 insert_tool_message(&conn, task_id, id, name, &result, &ts)?;
                 crate::audit::append_audit(
@@ -4214,8 +4738,9 @@ async fn run_model_step(
             };
             if !crate::capabilities::capability_permits(&conn, capability, required_permission)? {
                 let result = json!({
-                    "error": format!(
-                        "能力 {capability} 缺少所需权限 {required_permission}，请到能力中心启用该权限。"
+                    "error": crate::messages::agent::capability_permission_missing(
+                        capability,
+                        required_permission,
                     )
                 })
                 .to_string();
@@ -4252,9 +4777,8 @@ async fn run_model_step(
                     let outside = terminal_command_outside_paths(&conn, &workspace, command);
                     if !outside.is_empty() {
                         let result = json!({
-                            "error": format!(
-                                "命令包含任务工作区之外的路径：{}。已阻止执行；请改用工作区相对路径，或在「设置 → 能力 → 终端执行」参数 allowedPaths 中加入允许的目录。",
-                                outside.join("、")
+                            "error": crate::messages::agent::command_outside_workspace_blocked(
+                                &outside.join(crate::messages::agent::PENDING_NAMES_SEPARATOR),
                             )
                         })
                         .to_string();
@@ -4345,9 +4869,11 @@ async fn run_model_step(
                     .map(|calls| calls.into_iter().map(|call| call.name).collect())
                     .unwrap_or_default();
                 let progress = if pending_names.is_empty() {
-                    "等待工具审批".to_string()
+                    crate::messages::agent::WAITING_TOOL_APPROVAL.to_string()
                 } else {
-                    format!("等待批准：{}", pending_names.join("、"))
+                    crate::messages::agent::waiting_approval(
+                        &pending_names.join(crate::messages::agent::PENDING_NAMES_SEPARATOR),
+                    )
                 };
                 let _ = append_auto_task_checkpoint(&conn, task_id, &progress, "", true);
             }
@@ -4369,7 +4895,7 @@ pub async fn agent_send(
     let content = content.trim();
     let attachments = normalize_attachments(attachments.unwrap_or_default())?;
     if content.is_empty() && attachments.is_empty() {
-        return Err("消息不能为空".into());
+        return Err(crate::messages::agent::MESSAGE_EMPTY.into());
     }
     let _ = require_model_config(&state)?;
     let attachments_json = serde_json::to_string(&attachments).map_err(|e| e.to_string())?;
@@ -4385,7 +4911,7 @@ pub async fn agent_send(
                     .optional()
                     .map_err(|e| e.to_string())?;
                 if exists.is_none() {
-                    return Err("任务不存在".into());
+                    return Err(crate::messages::agent::TASK_NOT_FOUND.into());
                 }
                 id
             }
@@ -4393,10 +4919,21 @@ pub async fn agent_send(
                 let title = if content.is_empty() {
                     attachments
                         .first()
-                        .map(|attachment| format!("文件：{}", truncate_chars(&attachment.name, 76)))
-                        .unwrap_or_else(|| "新任务".to_string())
+                        .map(|attachment| {
+                            crate::messages::agent::file_title(&truncate_chars(
+                                &attachment.name,
+                                76,
+                            ))
+                        })
+                        .unwrap_or_else(|| crate::messages::agent::NEW_TASK_TITLE.to_string())
                 } else {
-                    truncate_chars(content.lines().next().unwrap_or("新任务"), 80)
+                    truncate_chars(
+                        content
+                            .lines()
+                            .next()
+                            .unwrap_or(crate::messages::agent::NEW_TASK_TITLE),
+                        80,
+                    )
                 };
                 let working_dir = std::env::var("USERPROFILE")
                     .ok()
@@ -4452,20 +4989,21 @@ pub async fn agent_decide_tool(
             .optional()
             .map_err(|e| e.to_string())?;
         let Some(pending) = row else {
-            return Err("没有找到待审批的工具调用".into());
+            return Err(crate::messages::agent::TOOL_APPROVAL_NOT_FOUND.into());
         };
         if approve {
             let Some(capability) = tool_capability(&pending.name) else {
-                return Err("待审批工具未知，已拒绝。".into());
+                return Err(crate::messages::agent::PENDING_TOOL_UNKNOWN.into());
             };
             if !crate::capabilities::capability_enabled(&conn, capability)? {
-                return Err(format!("能力 {capability} 已在能力中心停用，请先启用。"));
+                return Err(crate::messages::agent::capability_disabled_for_approval(
+                    capability,
+                ));
             }
             let Some(required_permission) = tool_permission(&pending.name) else {
-                return Err(format!(
-                    "工具 {} 没有对应的权限定义，已拒绝。",
-                    pending.name
-                ));
+                return Err(
+                    crate::messages::agent::tool_no_permission_definition_denied(&pending.name),
+                );
             };
             if !crate::capabilities::capability_permits(&conn, capability, required_permission)? {
                 let blocked_risk = crate::capabilities::capability_risk(&conn, capability);
@@ -4483,9 +5021,12 @@ pub async fn agent_decide_tool(
                         "permission": required_permission
                     })),
                 )?;
-                return Err(format!(
-                    "能力 {capability} 缺少所需权限 {required_permission}，请到能力中心恢复后再批准。"
-                ));
+                return Err(
+                    crate::messages::agent::capability_permission_missing_approval(
+                        capability,
+                        required_permission,
+                    ),
+                );
             }
             if pending.name == "run_terminal" {
                 let command = parse_arguments(&pending.arguments)
@@ -4511,9 +5052,8 @@ pub async fn agent_decide_tool(
                             "paths": outside
                         })),
                     )?;
-                    return Err(format!(
-                        "命令包含任务工作区之外的路径：{}。请在能力中心的 terminal.exec 参数 allowedPaths 中允许该目录后重新批准。",
-                        outside.join("、")
+                    return Err(crate::messages::agent::command_outside_workspace_reapprove(
+                        &outside.join(crate::messages::agent::PENDING_NAMES_SEPARATOR),
                     ));
                 }
             }
@@ -4563,7 +5103,7 @@ pub async fn agent_decide_tool(
                     .trim()
                     .to_string();
                 if command.is_empty() {
-                    json!({"error": "缺少 command 参数"}).to_string()
+                    json!({"error": crate::messages::agent::MISSING_COMMAND_PARAM}).to_string()
                 } else {
                     let workspace = {
                         let conn = lock_db(&state)?;
@@ -4653,8 +5193,8 @@ pub async fn agent_decide_tool(
                                     .await;
                                     cancelled_by_user = cancel.load(Ordering::SeqCst);
                                     finish_cancel(&state, &task_id, &cancel);
-                                    let outcome = joined
-                                        .map_err(|error| format!("终端任务执行失败：{error}"))?;
+                                    let outcome =
+                                        joined.map_err(crate::messages::terminal_task_failed)?;
                                     match outcome {
                                         Ok(result) => {
                                             let result = crate::terminal::TerminalResult {
@@ -4762,10 +5302,10 @@ pub async fn agent_decide_tool(
                 let arguments = parse_arguments(&pending.arguments);
                 execute_task_checkpoint_tool(&conn, &task_id, &arguments)
             }
-            _ => json!({"error": format!("未知工具：{}", pending.name)}).to_string(),
+            _ => json!({"error": crate::messages::unknown_tool(&pending.name)}).to_string(),
         }
     } else {
-        "用户拒绝了这次工具调用。".to_string()
+        crate::messages::agent::USER_DENIED_TOOL_CALL.to_string()
     };
 
     {
@@ -4822,7 +5362,7 @@ pub fn agent_cancel(state: tauri::State<'_, AppState>, task_id: String) -> Resul
     let flag = state
         .cancellations
         .lock()
-        .map_err(|_| "取消状态已损坏".to_string())?
+        .map_err(|_| crate::messages::agent::CANCEL_STATE_CORRUPTED.to_string())?
         .get(&task_id)
         .cloned();
     let Some(flag) = flag else {
@@ -4852,7 +5392,7 @@ pub fn agent_pause(
     let flag = state
         .pauses
         .lock()
-        .map_err(|_| "暂停状态已损坏".to_string())?
+        .map_err(|_| crate::messages::agent::PAUSE_STATE_CORRUPTED.to_string())?
         .get(&task_id)
         .cloned();
     let Some(flag) = flag else {
@@ -4895,7 +5435,7 @@ pub async fn agent_retry(
             .optional()
             .map_err(|e| e.to_string())?;
         let Some(last_user_id) = last_user_id else {
-            return Err("没有可重试的用户消息".into());
+            return Err(crate::messages::agent::NO_RETRYABLE_USER_MESSAGE.into());
         };
         conn.execute(
             "DELETE FROM agent_messages WHERE task_id = ?1 AND id > ?2",
@@ -5025,6 +5565,61 @@ mod tests {
             }
         }
         String::from_utf8_lossy(&buf).into_owned()
+    }
+
+    fn spawn_http_responses(responses: Vec<String>) -> (u16, std::thread::JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let handle = std::thread::spawn(move || {
+            for response in responses {
+                let (mut stream, _) = listener.accept().unwrap();
+                let _ = read_test_request(&mut stream);
+                stream.write_all(response.as_bytes()).unwrap();
+                let _ = stream.flush();
+            }
+        });
+        (port, handle)
+    }
+
+    fn test_http_response(status: &str, content_type: &str, body: &str) -> String {
+        format!(
+            "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        )
+    }
+
+    fn openai_sse_response(chunks: &[Value]) -> String {
+        let mut body = chunks
+            .iter()
+            .map(|chunk| format!("data: {chunk}\n\n"))
+            .collect::<String>();
+        body.push_str("data: [DONE]\n\n");
+        test_http_response("200 OK", "text/event-stream", &body)
+    }
+
+    fn test_retry_policy(max_retries: u32) -> ModelRetryPolicy {
+        ModelRetryPolicy {
+            max_retries,
+            base_delay_ms: 1,
+            max_delay_ms: 5,
+            request_timeout: Duration::from_secs(5),
+        }
+    }
+
+    fn test_openai_config(port: u16) -> ModelConfig {
+        ModelConfig {
+            base_url: format!("http://127.0.0.1:{port}/v1"),
+            chat_model: "test-chat".into(),
+            reasoning_effort: String::new(),
+            api_format: "openai".into(),
+        }
+    }
+
+    fn test_runtime() -> tokio::runtime::Runtime {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
     }
 
     #[test]
@@ -5223,6 +5818,633 @@ mod tests {
             calls[0]["function"]["arguments"],
             r#"{"command":"echo hi"}"#
         );
+    }
+
+    #[test]
+    fn retryable_http_statuses_cover_transient_failures_only() {
+        for status in [408u16, 409, 425, 429, 500, 502, 503, 504, 599] {
+            assert!(is_retryable_status(status), "{status} should be retryable");
+        }
+        for status in [200u16, 301, 400, 401, 403, 404, 405, 422] {
+            assert!(
+                !is_retryable_status(status),
+                "{status} should not be retryable"
+            );
+        }
+    }
+
+    #[test]
+    fn retry_backoff_is_exponential_and_capped() {
+        assert_eq!(retry_backoff_delay_ms(1, 500, 8_000, None), 500);
+        assert_eq!(retry_backoff_delay_ms(2, 500, 8_000, None), 1_000);
+        assert_eq!(retry_backoff_delay_ms(3, 500, 8_000, None), 2_000);
+        assert_eq!(retry_backoff_delay_ms(10, 500, 8_000, None), 8_000);
+        assert_eq!(retry_backoff_delay_ms(1, 500, 8_000, Some(12_000)), 12_000);
+        assert_eq!(retry_backoff_delay_ms(1, 500, 8_000, Some(60_000)), 30_000);
+    }
+
+    #[test]
+    fn openai_request_body_requests_stream_usage() {
+        let config = test_openai_config(1);
+        let body = openai_chat_request_body(
+            &config,
+            &[json!({"role": "user", "content": "hi"})],
+            &json!([]),
+        );
+        assert_eq!(body["stream_options"]["include_usage"], true);
+    }
+
+    #[test]
+    fn openai_stream_parses_final_usage_chunk() {
+        let mut outcome = StreamOutcome::default();
+        let mut calls = BTreeMap::new();
+        let mut noop = |_: &str, _: &str| {};
+        let done = process_sse_data(
+            r#"{"choices":[],"usage":{"prompt_tokens":12,"completion_tokens":7,"total_tokens":19}}"#,
+            &mut outcome,
+            &mut calls,
+            &mut noop,
+        )
+        .unwrap();
+        assert!(!done);
+        assert_eq!(
+            outcome.usage,
+            Some(TokenUsage {
+                prompt_tokens: 12,
+                completion_tokens: 7,
+                total_tokens: 19
+            })
+        );
+    }
+
+    #[test]
+    fn gemini_event_parses_usage_metadata() {
+        let mut outcome = StreamOutcome::default();
+        let event = json!({
+            "candidates":[{"content":{"parts":[{"text":"你好"}]}}],
+            "usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":4,"totalTokenCount":14}
+        });
+        apply_gemini_event(&event, &mut outcome, &mut |_, _| {}).unwrap();
+        assert_eq!(outcome.content, "你好");
+        assert_eq!(
+            outcome.usage,
+            Some(TokenUsage {
+                prompt_tokens: 10,
+                completion_tokens: 4,
+                total_tokens: 14
+            })
+        );
+    }
+
+    #[test]
+    fn anthropic_stream_parses_usage_from_events() {
+        let events = [
+            json!({"type":"message_start","message":{"usage":{"input_tokens":12,"output_tokens":0}}}),
+            json!({"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"hi"}}),
+            json!({"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":7}}),
+            json!({"type":"message_stop"}),
+        ];
+        let body = events
+            .iter()
+            .map(|event| format!("data: {event}\n\n"))
+            .collect::<String>();
+        let response = test_http_response("200 OK", "text/event-stream", &body);
+        let (port, server) = spawn_http_responses(vec![response]);
+        let config = ModelConfig {
+            base_url: format!("http://127.0.0.1:{port}/anthropic/v1"),
+            chat_model: "claude-test".into(),
+            reasoning_effort: String::new(),
+            api_format: "anthropic".into(),
+        };
+        let runtime = test_runtime();
+        let cancel = AtomicBool::new(false);
+        let paused = AtomicBool::new(false);
+        let outcome = runtime
+            .block_on(call_chat_completion_stream(
+                &config,
+                "test-key",
+                &[json!({"role": "user", "content": "hi"})],
+                &json!([]),
+                &cancel,
+                &paused,
+                |_, _| {},
+            ))
+            .unwrap();
+        server.join().unwrap();
+        assert_eq!(outcome.content, "hi");
+        assert_eq!(
+            outcome.usage,
+            Some(TokenUsage {
+                prompt_tokens: 12,
+                completion_tokens: 7,
+                total_tokens: 19
+            })
+        );
+    }
+
+    #[test]
+    fn openai_stream_retries_transient_status_and_parses_usage() {
+        let transient = test_http_response(
+            "503 Service Unavailable",
+            "application/json",
+            r#"{"error":{"message":"busy"}}"#,
+        );
+        let success = openai_sse_response(&[
+            json!({"choices":[{"delta":{"content":"恢复"}}]}),
+            json!({"choices":[],"usage":{"prompt_tokens":10,"completion_tokens":4,"total_tokens":14}}),
+        ]);
+        let (port, server) = spawn_http_responses(vec![transient, success]);
+        let config = test_openai_config(port);
+        let runtime = test_runtime();
+        let cancel = AtomicBool::new(false);
+        let paused = AtomicBool::new(false);
+        let mut retries = Vec::new();
+        let mut deltas = Vec::new();
+        let outcome = runtime
+            .block_on(call_chat_completion_stream_with_retry(
+                &config,
+                "test-key",
+                &[json!({"role": "user", "content": "hi"})],
+                &json!([]),
+                &cancel,
+                &paused,
+                test_retry_policy(2),
+                |kind, delta| deltas.push((kind.to_string(), delta.to_string())),
+                |attempt, kind, delay_ms| retries.push((attempt, kind, delay_ms)),
+            ))
+            .unwrap();
+        server.join().unwrap();
+        assert_eq!(outcome.content, "恢复");
+        assert_eq!(
+            outcome.usage,
+            Some(TokenUsage {
+                prompt_tokens: 10,
+                completion_tokens: 4,
+                total_tokens: 14
+            })
+        );
+        assert_eq!(retries.len(), 1);
+        assert_eq!(retries[0].0, 1);
+        assert_eq!(retries[0].1, RetryKind::Http(503));
+        assert_eq!(
+            deltas,
+            vec![("content_delta".to_string(), "恢复".to_string())]
+        );
+    }
+
+    #[test]
+    fn openai_stream_does_not_retry_non_retryable_client_errors() {
+        let response = test_http_response(
+            "400 Bad Request",
+            "application/json",
+            r#"{"error":{"message":"invalid api key"}}"#,
+        );
+        let (port, server) = spawn_http_responses(vec![response]);
+        let config = test_openai_config(port);
+        let runtime = test_runtime();
+        let cancel = AtomicBool::new(false);
+        let paused = AtomicBool::new(false);
+        let mut retries = 0;
+        let error = runtime
+            .block_on(call_chat_completion_stream_with_retry(
+                &config,
+                "test-key",
+                &[json!({"role": "user", "content": "hi"})],
+                &json!([]),
+                &cancel,
+                &paused,
+                test_retry_policy(2),
+                |_, _| {},
+                |_, _, _| retries += 1,
+            ))
+            .unwrap_err();
+        server.join().unwrap();
+        assert!(error.contains("400"));
+        assert!(error.contains("invalid api key"));
+        assert_eq!(retries, 0);
+    }
+
+    #[test]
+    fn openai_stream_does_not_retry_tool_unsupported_errors() {
+        let response = test_http_response(
+            "400 Bad Request",
+            "application/json",
+            r#"{"error":{"message":"tools are not supported for this model"}}"#,
+        );
+        let (port, server) = spawn_http_responses(vec![response]);
+        let config = test_openai_config(port);
+        let runtime = test_runtime();
+        let cancel = AtomicBool::new(false);
+        let paused = AtomicBool::new(false);
+        let mut retries = 0;
+        let error = runtime
+            .block_on(call_chat_completion_stream_with_retry(
+                &config,
+                "test-key",
+                &[json!({"role": "user", "content": "hi"})],
+                &tools_json(),
+                &cancel,
+                &paused,
+                test_retry_policy(2),
+                |_, _| {},
+                |_, _, _| retries += 1,
+            ))
+            .unwrap_err();
+        server.join().unwrap();
+        assert!(error.starts_with(TOOL_UNSUPPORTED_PREFIX));
+        assert_eq!(retries, 0);
+    }
+
+    #[test]
+    fn openai_stream_retries_connection_failure() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        drop(listener);
+        let config = test_openai_config(port);
+        let runtime = test_runtime();
+        let cancel = AtomicBool::new(false);
+        let paused = AtomicBool::new(false);
+        let mut retries = Vec::new();
+        let error = runtime
+            .block_on(call_chat_completion_stream_with_retry(
+                &config,
+                "test-key",
+                &[json!({"role": "user", "content": "hi"})],
+                &json!([]),
+                &cancel,
+                &paused,
+                test_retry_policy(1),
+                |_, _| {},
+                |attempt, kind, delay_ms| retries.push((attempt, kind, delay_ms)),
+            ))
+            .unwrap_err();
+        assert!(error.contains("请求聊天接口失败"));
+        assert_eq!(retries.len(), 1);
+        assert_eq!(retries[0].1, RetryKind::Connect);
+    }
+
+    #[test]
+    fn openai_stream_retries_interrupted_stream_only_before_output() {
+        let truncated = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: 1000\r\nConnection: close\r\n\r\n".to_string();
+        let success = openai_sse_response(&[json!({"choices":[{"delta":{"content":"ok"}}]})]);
+        let (port, server) = spawn_http_responses(vec![truncated, success]);
+        let config = test_openai_config(port);
+        let runtime = test_runtime();
+        let cancel = AtomicBool::new(false);
+        let paused = AtomicBool::new(false);
+        let mut retries = Vec::new();
+        let outcome = runtime
+            .block_on(call_chat_completion_stream_with_retry(
+                &config,
+                "test-key",
+                &[json!({"role": "user", "content": "hi"})],
+                &json!([]),
+                &cancel,
+                &paused,
+                test_retry_policy(1),
+                |_, _| {},
+                |attempt, kind, delay_ms| retries.push((attempt, kind, delay_ms)),
+            ))
+            .unwrap();
+        server.join().unwrap();
+        assert_eq!(outcome.content, "ok");
+        assert_eq!(retries.len(), 1);
+        assert_eq!(retries[0].1, RetryKind::StreamInterrupted);
+
+        let partial_body = "data: {\"choices\":[{\"delta\":{\"content\":\"部分\"}}]}\n\n";
+        let partial = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: 1000\r\nConnection: close\r\n\r\n{partial_body}"
+        );
+        let (port, server) = spawn_http_responses(vec![partial]);
+        let config = test_openai_config(port);
+        let mut retries = 0;
+        let mut deltas = Vec::new();
+        let error = runtime
+            .block_on(call_chat_completion_stream_with_retry(
+                &config,
+                "test-key",
+                &[json!({"role": "user", "content": "hi"})],
+                &json!([]),
+                &cancel,
+                &paused,
+                test_retry_policy(2),
+                |kind, delta| deltas.push((kind.to_string(), delta.to_string())),
+                |_, _, _| retries += 1,
+            ))
+            .unwrap_err();
+        server.join().unwrap();
+        assert!(error.contains("读取流式响应失败"));
+        assert_eq!(retries, 0);
+        assert!(
+            deltas
+                .iter()
+                .any(|(kind, delta)| kind == "content_delta" && delta == "部分")
+        );
+    }
+
+    #[test]
+    fn openai_stream_retries_timeout_before_output() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let success = openai_sse_response(&[json!({"choices":[{"delta":{"content":"ok"}}]})]);
+        let server = std::thread::spawn(move || {
+            let (first, _) = listener.accept().unwrap();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(700));
+                drop(first);
+            });
+            let (mut second, _) = listener.accept().unwrap();
+            let _ = read_test_request(&mut second);
+            second.write_all(success.as_bytes()).unwrap();
+        });
+        let config = test_openai_config(port);
+        let runtime = test_runtime();
+        let cancel = AtomicBool::new(false);
+        let paused = AtomicBool::new(false);
+        let mut retries = Vec::new();
+        let policy = ModelRetryPolicy {
+            max_retries: 1,
+            base_delay_ms: 1,
+            max_delay_ms: 5,
+            request_timeout: Duration::from_millis(150),
+        };
+        let outcome = runtime
+            .block_on(call_chat_completion_stream_with_retry(
+                &config,
+                "test-key",
+                &[json!({"role": "user", "content": "hi"})],
+                &json!([]),
+                &cancel,
+                &paused,
+                policy,
+                |_, _| {},
+                |attempt, kind, delay_ms| retries.push((attempt, kind, delay_ms)),
+            ))
+            .unwrap();
+        server.join().unwrap();
+        assert_eq!(outcome.content, "ok");
+        assert_eq!(retries.len(), 1);
+        assert_eq!(retries[0].1, RetryKind::Timeout);
+    }
+
+    #[test]
+    fn retry_respects_cancel_during_backoff() {
+        let response = test_http_response("500 Internal Server Error", "application/json", "{}");
+        let (port, server) = spawn_http_responses(vec![response]);
+        let config = test_openai_config(port);
+        let runtime = test_runtime();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let cancel_for_thread = cancel.clone();
+        let trigger = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(30));
+            cancel_for_thread.store(true, Ordering::SeqCst);
+        });
+        let paused = AtomicBool::new(false);
+        let policy = ModelRetryPolicy {
+            max_retries: 3,
+            base_delay_ms: 200,
+            max_delay_ms: 200,
+            request_timeout: Duration::from_secs(5),
+        };
+        let mut retries = 0;
+        let error = runtime
+            .block_on(call_chat_completion_stream_with_retry(
+                &config,
+                "test-key",
+                &[json!({"role": "user", "content": "hi"})],
+                &json!([]),
+                &cancel,
+                &paused,
+                policy,
+                |_, _| {},
+                |_, _, _| retries += 1,
+            ))
+            .unwrap_err();
+        trigger.join().unwrap();
+        server.join().unwrap();
+        assert_eq!(error, "已取消");
+        assert_eq!(retries, 0);
+    }
+
+    #[test]
+    fn retry_backoff_waits_while_paused() {
+        let runtime = test_runtime();
+        let cancel = AtomicBool::new(false);
+        let paused = Arc::new(AtomicBool::new(true));
+        let release = paused.clone();
+        let releaser = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(60));
+            release.store(false, Ordering::SeqCst);
+        });
+        let started = Instant::now();
+        runtime
+            .block_on(wait_backoff(Duration::from_millis(1), &cancel, &paused))
+            .unwrap();
+        releaser.join().unwrap();
+        assert!(started.elapsed() >= Duration::from_millis(40));
+    }
+
+    #[test]
+    fn retry_error_messages_do_not_include_api_key() {
+        let response = test_http_response(
+            "500 Internal Server Error",
+            "application/json",
+            r#"{"error":"boom"}"#,
+        );
+        let (port, server) = spawn_http_responses(vec![response]);
+        let config = test_openai_config(port);
+        let runtime = test_runtime();
+        let cancel = AtomicBool::new(false);
+        let paused = AtomicBool::new(false);
+        let api_key = "sk-test-secret-1234567890abcdef";
+        let error = runtime
+            .block_on(call_chat_completion_stream_with_retry(
+                &config,
+                api_key,
+                &[json!({"role": "user", "content": "hi"})],
+                &json!([]),
+                &cancel,
+                &paused,
+                test_retry_policy(0),
+                |_, _| {},
+                |_, _, _| {},
+            ))
+            .unwrap_err();
+        server.join().unwrap();
+        assert!(error.contains("500"));
+        assert!(!error.contains(api_key));
+    }
+
+    #[test]
+    fn token_usage_accumulates_across_model_steps() {
+        let mut total = TokenUsage {
+            prompt_tokens: 10,
+            completion_tokens: 4,
+            total_tokens: 14,
+        };
+        total.accumulate(TokenUsage {
+            prompt_tokens: 5,
+            completion_tokens: 2,
+            total_tokens: 7,
+        });
+        assert_eq!(
+            total,
+            TokenUsage {
+                prompt_tokens: 15,
+                completion_tokens: 6,
+                total_tokens: 21
+            }
+        );
+    }
+
+    #[test]
+    fn agent_run_records_provider_usage_in_view_and_diagnostics() {
+        let conn = Connection::open_in_memory().unwrap();
+        init_schema(&conn).unwrap();
+        let task = crate::tasks::insert_task(
+            &conn,
+            crate::tasks::CreateTaskInput {
+                title: "用量测试".into(),
+                working_dir: None,
+            },
+        )
+        .unwrap();
+        let run_id = start_agent_run(&conn, &task.id, "usage-model").unwrap();
+        conn.execute(
+            "INSERT INTO agent_messages(task_id, role, content, created_at) VALUES (?1, 'assistant', '估算内容', ?2)",
+            params![task.id, now()],
+        )
+        .unwrap();
+        finish_agent_run(
+            &conn,
+            run_id,
+            &task.id,
+            0,
+            "done",
+            Some(TokenUsage {
+                prompt_tokens: 123,
+                completion_tokens: 45,
+                total_tokens: 168,
+            }),
+            None,
+        )
+        .unwrap();
+        let runs = list_agent_run_rows(&conn, 10).unwrap();
+        assert_eq!(runs[0].prompt_tokens, Some(123));
+        assert_eq!(runs[0].completion_tokens, Some(45));
+        assert_eq!(runs[0].total_tokens, Some(168));
+        assert!(runs[0].estimated_tokens > 0);
+        let payload = diagnostics_payload(&conn, "2026-12-20T00:00:00Z").unwrap();
+        assert_eq!(payload["runs"][0]["promptTokens"], 123);
+        assert_eq!(payload["runs"][0]["completionTokens"], 45);
+        assert_eq!(payload["runs"][0]["totalTokens"], 168);
+    }
+
+    #[test]
+    fn anthropic_stream_retries_retryable_status() {
+        let transient = test_http_response(
+            "429 Too Many Requests",
+            "application/json",
+            r#"{"error":{"message":"rate limited"}}"#,
+        );
+        let events = [
+            json!({"type":"message_start","message":{"usage":{"input_tokens":3,"output_tokens":0}}}),
+            json!({"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"ok"}}),
+            json!({"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":2}}),
+            json!({"type":"message_stop"}),
+        ];
+        let body = events
+            .iter()
+            .map(|event| format!("data: {event}\n\n"))
+            .collect::<String>();
+        let success = test_http_response("200 OK", "text/event-stream", &body);
+        let (port, server) = spawn_http_responses(vec![transient, success]);
+        let config = ModelConfig {
+            base_url: format!("http://127.0.0.1:{port}/anthropic/v1"),
+            chat_model: "claude-test".into(),
+            reasoning_effort: String::new(),
+            api_format: "anthropic".into(),
+        };
+        let runtime = test_runtime();
+        let cancel = AtomicBool::new(false);
+        let paused = AtomicBool::new(false);
+        let mut retries = Vec::new();
+        let outcome = runtime
+            .block_on(call_chat_completion_stream_with_retry(
+                &config,
+                "test-key",
+                &[json!({"role": "user", "content": "hi"})],
+                &json!([]),
+                &cancel,
+                &paused,
+                test_retry_policy(2),
+                |_, _| {},
+                |attempt, kind, delay_ms| retries.push((attempt, kind, delay_ms)),
+            ))
+            .unwrap();
+        server.join().unwrap();
+        assert_eq!(outcome.content, "ok");
+        assert_eq!(
+            outcome.usage,
+            Some(TokenUsage {
+                prompt_tokens: 3,
+                completion_tokens: 2,
+                total_tokens: 5
+            })
+        );
+        assert_eq!(retries.len(), 1);
+        assert_eq!(retries[0].1, RetryKind::Http(429));
+    }
+
+    #[test]
+    fn gemini_stream_retries_retryable_status_and_parses_usage() {
+        let transient = test_http_response(
+            "500 Internal Server Error",
+            "application/json",
+            r#"{"error":{"message":"busy"}}"#,
+        );
+        let event = json!({
+            "candidates":[{"content":{"parts":[{"text":"ok"}]}}],
+            "usageMetadata":{"promptTokenCount":6,"candidatesTokenCount":2,"totalTokenCount":8}
+        });
+        let success =
+            test_http_response("200 OK", "text/event-stream", &format!("data: {event}\n\n"));
+        let (port, server) = spawn_http_responses(vec![transient, success]);
+        let config = ModelConfig {
+            base_url: format!("http://127.0.0.1:{port}/v1beta"),
+            chat_model: "gemini-test".into(),
+            reasoning_effort: String::new(),
+            api_format: "gemini".into(),
+        };
+        let runtime = test_runtime();
+        let cancel = AtomicBool::new(false);
+        let paused = AtomicBool::new(false);
+        let mut retries = Vec::new();
+        let outcome = runtime
+            .block_on(call_chat_completion_stream_with_retry(
+                &config,
+                "test-key",
+                &[json!({"role": "user", "content": "hi"})],
+                &json!([]),
+                &cancel,
+                &paused,
+                test_retry_policy(2),
+                |_, _| {},
+                |attempt, kind, delay_ms| retries.push((attempt, kind, delay_ms)),
+            ))
+            .unwrap();
+        server.join().unwrap();
+        assert_eq!(outcome.content, "ok");
+        assert_eq!(
+            outcome.usage,
+            Some(TokenUsage {
+                prompt_tokens: 6,
+                completion_tokens: 2,
+                total_tokens: 8
+            })
+        );
+        assert_eq!(retries.len(), 1);
+        assert_eq!(retries[0].1, RetryKind::Http(500));
     }
 
     fn stored(role: &str, content: &str) -> StoredMessage {
@@ -6280,6 +7502,7 @@ mod tests {
             &task.id,
             0,
             "error",
+            None,
             Some("request failed with sk-1234567890abcdefghijkl"),
         )
         .unwrap();
@@ -6293,6 +7516,9 @@ mod tests {
         assert_eq!(runs[0].message_count, 2);
         assert_eq!(runs[0].tools, vec!["run_terminal"]);
         assert!(runs[0].estimated_tokens > 0);
+        assert_eq!(runs[0].prompt_tokens, None);
+        assert_eq!(runs[0].completion_tokens, None);
+        assert_eq!(runs[0].total_tokens, None);
         assert!(runs[0].error.as_deref().unwrap().contains("已省略"));
 
         let payload = diagnostics_payload(&conn, "2026-12-20T00:00:00Z").unwrap();

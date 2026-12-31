@@ -40,10 +40,10 @@ fn now() -> String {
 fn validate_content(content: &str) -> Result<String, String> {
     let trimmed = content.trim();
     if trimmed.is_empty() {
-        return Err("记忆内容不能为空".into());
+        return Err(crate::messages::memory::CONTENT_EMPTY.into());
     }
     if trimmed.chars().count() > 20_000 {
-        return Err("记忆内容过长（最多 20000 字）".into());
+        return Err(crate::messages::memory::CONTENT_TOO_LONG.into());
     }
     Ok(trimmed.to_string())
 }
@@ -51,7 +51,7 @@ fn validate_content(content: &str) -> Result<String, String> {
 pub fn default_memory_name(content: &str) -> String {
     let flat = content.split_whitespace().collect::<Vec<_>>().join(" ");
     if flat.is_empty() {
-        return "记忆".into();
+        return crate::messages::memory::DEFAULT_NAME.into();
     }
     if flat.chars().count() > 24 {
         format!("{}…", flat.chars().take(24).collect::<String>())
@@ -68,7 +68,7 @@ fn validate_name(name: Option<&str>, content: &str) -> Result<String, String> {
         raw.to_string()
     };
     if value.chars().count() > 200 {
-        return Err("记忆名称太长（最多 200 字）".into());
+        return Err(crate::messages::memory::NAME_TOO_LONG.into());
     }
     Ok(value)
 }
@@ -119,7 +119,8 @@ pub(crate) fn insert_memory_with_source(
         params![id, content, ts, name, source, sort_order],
     )
     .map_err(|e| e.to_string())?;
-    let memory = get_memory_row(conn, &id)?.ok_or_else(|| "写入记忆后未能读回".to_string())?;
+    let memory = get_memory_row(conn, &id)?
+        .ok_or_else(|| crate::messages::memory::READBACK_FAILED.to_string())?;
     crate::knowledge::sync_knowledge_file(conn)?;
     Ok(memory)
 }
@@ -197,7 +198,8 @@ pub fn update_memory_row(
     id: &str,
     patch: MemoryPatch,
 ) -> Result<Memory, String> {
-    let current = get_memory_row(conn, id)?.ok_or_else(|| "记忆不存在".to_string())?;
+    let current =
+        get_memory_row(conn, id)?.ok_or_else(|| crate::messages::memory::NOT_FOUND.to_string())?;
     let MemoryPatch {
         name: patch_name,
         content: patch_content,
@@ -225,7 +227,8 @@ pub fn update_memory_row(
         params![name, content, if enabled { 1 } else { 0 }, now(), id],
     )
     .map_err(|e| e.to_string())?;
-    let memory = get_memory_row(conn, id)?.ok_or_else(|| "更新记忆后未能读回".to_string())?;
+    let memory = get_memory_row(conn, id)?
+        .ok_or_else(|| crate::messages::memory::UPDATE_READBACK_FAILED.to_string())?;
     crate::knowledge::sync_knowledge_file(conn)?;
     Ok(memory)
 }
@@ -250,7 +253,7 @@ fn lock_db<'a>(
     state
         .db
         .lock()
-        .map_err(|_| "数据库状态已损坏（锁被污染）".to_string())
+        .map_err(|_| crate::messages::DB_LOCK_POISONED.to_string())
 }
 
 #[tauri::command]
@@ -295,7 +298,8 @@ pub fn export_memories_to(
     let memories = rows
         .collect::<rusqlite::Result<Vec<_>>>()
         .map_err(|e| e.to_string())?;
-    std::fs::create_dir_all(directory).map_err(|e| format!("创建导出目录失败：{e}"))?;
+    std::fs::create_dir_all(directory)
+        .map_err(crate::messages::memory::create_export_dir_failed)?;
     let filename = format!("memories-{}.json", Utc::now().format("%Y%m%d-%H%M%S"));
     let path = directory.join(filename);
     let payload = serde_json::json!({
@@ -305,7 +309,7 @@ pub fn export_memories_to(
         "memories": memories,
     });
     let pretty = serde_json::to_string_pretty(&payload).map_err(|e| e.to_string())?;
-    std::fs::write(&path, pretty).map_err(|e| format!("写入导出文件失败：{e}"))?;
+    std::fs::write(&path, pretty).map_err(crate::messages::memory::write_export_file_failed)?;
     Ok((path.to_string_lossy().into_owned(), memories.len()))
 }
 

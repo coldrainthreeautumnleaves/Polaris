@@ -29,8 +29,9 @@ pub(crate) fn store_partner_profile(conn: &Connection, content: &str) -> Result<
 fn validate_partner_profile(content: &str) -> Result<(), String> {
     let count = content.chars().count();
     if count > MAX_PARTNER_CHARS {
-        return Err(format!(
-            "自定义提示词最多 {MAX_PARTNER_CHARS} 个字符（当前 {count} 个）"
+        return Err(crate::messages::partner::profile_too_long(
+            MAX_PARTNER_CHARS,
+            count,
         ));
     }
     Ok(())
@@ -42,7 +43,7 @@ fn lock_db<'a>(
     state
         .db
         .lock()
-        .map_err(|_| "数据库状态已损坏（锁被污染）".to_string())
+        .map_err(|_| crate::messages::DB_LOCK_POISONED.to_string())
 }
 
 #[tauri::command]

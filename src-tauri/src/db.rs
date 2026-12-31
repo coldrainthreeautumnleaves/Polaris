@@ -1,7 +1,7 @@
 use rusqlite::{Connection, OptionalExtension, params};
 use std::path::Path;
 
-pub const SCHEMA_VERSION: i64 = 9;
+pub const SCHEMA_VERSION: i64 = 10;
 
 /// Open the local SQLite database and apply the schema.
 ///
@@ -36,7 +36,7 @@ pub fn open_database(path: &Path) -> Result<Connection, Box<dyn std::error::Erro
             let backup =
                 crate::backup::create_backup_to(&conn, &directory, "agent-before-migration")
                     .map_err(|error| {
-                        std::io::Error::other(format!("迁移前备份失败，已停止迁移：{error}"))
+                        std::io::Error::other(crate::messages::db::migration_backup_failed(error))
                     })?;
             pre_migration_backup = Some(backup.file_name);
         }
@@ -44,10 +44,11 @@ pub fn open_database(path: &Path) -> Result<Connection, Box<dyn std::error::Erro
     if let Err(error) = init_schema(&conn) {
         let backup_note = pre_migration_backup
             .as_deref()
-            .map(|name| format!("；迁移前备份：{name}"))
+            .map(crate::messages::db::migration_backup_note)
             .unwrap_or_default();
         return Err(
-            std::io::Error::other(format!("schema 初始化/迁移失败{backup_note}：{error}")).into(),
+            std::io::Error::other(crate::messages::db::schema_init_failed(&backup_note, error))
+                .into(),
         );
     }
     if let Some(file_name) = pre_migration_backup {
@@ -147,7 +148,10 @@ pub fn init_schema(conn: &Connection) -> rusqlite::Result<()> {
             estimated_tokens INTEGER NOT NULL DEFAULT 0,
             message_count INTEGER NOT NULL DEFAULT 0,
             tools_json TEXT NOT NULL DEFAULT '[]',
-            error TEXT
+            error TEXT,
+            prompt_tokens INTEGER,
+            completion_tokens INTEGER,
+            total_tokens INTEGER
         );
         CREATE INDEX IF NOT EXISTS idx_agent_runs_task ON agent_runs(task_id, id);
 
@@ -272,6 +276,14 @@ pub fn init_schema(conn: &Connection) -> rusqlite::Result<()> {
         "sort_order",
         "sort_order INTEGER NOT NULL DEFAULT 0",
     )?;
+    ensure_column(conn, "agent_runs", "prompt_tokens", "prompt_tokens INTEGER")?;
+    ensure_column(
+        conn,
+        "agent_runs",
+        "completion_tokens",
+        "completion_tokens INTEGER",
+    )?;
+    ensure_column(conn, "agent_runs", "total_tokens", "total_tokens INTEGER")?;
     ensure_fts_trigram(conn)?;
     backfill_memory_items(conn)?;
     drop_legacy_knowledge_tables(conn)?;
@@ -641,5 +653,60 @@ mod tests {
                 .unwrap();
             assert_eq!(exists, 0, "{table} should be removed");
         }
+    }
+
+    #[test]
+    fn migration_adds_real_usage_columns_to_legacy_agent_runs() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE schema_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+             INSERT INTO schema_meta(key, value) VALUES ('schema_version', '9');
+             CREATE TABLE agent_runs (
+                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+                 task_id TEXT NOT NULL,
+                 trace_id TEXT NOT NULL,
+                 model TEXT NOT NULL DEFAULT '',
+                 started_at TEXT NOT NULL,
+                 finished_at TEXT,
+                 status TEXT NOT NULL DEFAULT 'running',
+                 estimated_tokens INTEGER NOT NULL DEFAULT 0,
+                 message_count INTEGER NOT NULL DEFAULT 0,
+                 tools_json TEXT NOT NULL DEFAULT '[]',
+                 error TEXT
+             );
+             INSERT INTO agent_runs(task_id, trace_id, model, started_at, status, estimated_tokens)
+             VALUES ('t1', 'tr-old', 'old-model', 'now', 'done', 321);",
+        )
+        .unwrap();
+        init_schema(&conn).unwrap();
+        for column in ["prompt_tokens", "completion_tokens", "total_tokens"] {
+            let found: i64 = conn
+                .query_row(
+                    "SELECT count(*) FROM pragma_table_info('agent_runs') WHERE name = ?1",
+                    params![column],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert_eq!(found, 1, "{column} should be added by migration");
+        }
+        let (estimated, prompt, completion, total): (i64, Option<i64>, Option<i64>, Option<i64>) = conn
+            .query_row(
+                "SELECT estimated_tokens, prompt_tokens, completion_tokens, total_tokens FROM agent_runs WHERE trace_id = 'tr-old'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            )
+            .unwrap();
+        assert_eq!(estimated, 321, "legacy estimate must be preserved");
+        assert_eq!(prompt, None);
+        assert_eq!(completion, None);
+        assert_eq!(total, None);
+        let version: String = conn
+            .query_row(
+                "SELECT value FROM schema_meta WHERE key = 'schema_version'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(version, SCHEMA_VERSION.to_string());
     }
 }
