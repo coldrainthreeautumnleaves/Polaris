@@ -1,4 +1,4 @@
-﻿//! Kernel terminal: the execution core of the application.
+//! Kernel terminal: the execution core of the application.
 //!
 //! Every conversation owns one terminal session. Commands the model or the
 //! user run are executed inside that session, so the working directory carries
@@ -42,6 +42,10 @@ pub type KernelOutputCallback = Arc<dyn Fn(&str) + Send + Sync>;
 pub struct KernelExecRequest {
     pub conversation_id: String,
     pub command: String,
+    /// "powershell" (default) or "wsl".
+    pub shell: Option<String>,
+    /// WSL distribution name; only used with shell "wsl" (None = default).
+    pub distro: Option<String>,
     /// Directory this command starts in. When omitted the conversation's
     /// current directory is used.
     pub cwd: Option<String>,
@@ -66,6 +70,10 @@ pub struct KernelExecResult {
 pub struct KernelCommandRequest {
     pub conversation_id: String,
     pub command: String,
+    /// "powershell" (default) or "wsl".
+    pub shell: Option<String>,
+    /// WSL distribution name; only used with shell "wsl" (None = default).
+    pub distro: Option<String>,
     /// Directory this command starts in. When omitted the conversation's
     /// current directory is used.
     pub cwd: Option<String>,
@@ -98,7 +106,9 @@ impl KernelSession {
 
 /// One command started through `exec_command` and possibly still running.
 struct CommandSession {
-    conversation_id: String,
+    /// Key of the kernel session this command belongs to. PowerShell sessions
+    /// use the conversation id; WSL sessions add shell and distribution.
+    session_key: String,
     command: String,
     shell: String,
     cwd: String,
@@ -150,6 +160,61 @@ fn default_cwd() -> PathBuf {
         .map(PathBuf::from)
         .or_else(|| std::env::current_dir().ok())
         .unwrap_or_else(|| PathBuf::from("."))
+}
+
+/// The kernel executes PowerShell for the default shell and WSL through
+/// wsl.exe. Other shell ids keep behaving like PowerShell.
+fn normalized_shell(shell: Option<&str>) -> String {
+    match shell
+        .map(|value| value.trim().to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("wsl") => "wsl".to_string(),
+        _ => "powershell".to_string(),
+    }
+}
+
+fn normalized_distro(distro: Option<&str>) -> Option<String> {
+    distro
+        .map(|name| name.trim().to_string())
+        .filter(|name| !name.is_empty())
+}
+
+/// Sessions are kept per conversation, shell and WSL distribution so that
+/// PowerShell and WSL terminals each remember their own working directory.
+fn session_key(conversation_id: &str, shell: &str, distro: Option<&str>) -> String {
+    if shell == "wsl" {
+        format!("{conversation_id}::wsl::{}", distro.unwrap_or_default())
+    } else {
+        conversation_id.to_string()
+    }
+}
+
+/// Whether a directory may become the session directory for this shell. A WSL
+/// session lives in the Linux filesystem, so a Linux absolute path is valid
+/// even though it does not exist on Windows.
+fn usable_session_dir(shell: &str, dir: &str) -> bool {
+    let dir = dir.trim();
+    if dir.is_empty() {
+        return false;
+    }
+    if shell == "wsl" && dir.starts_with('/') {
+        return true;
+    }
+    PathBuf::from(dir).is_dir()
+}
+
+/// Canonical session directory: a Windows path handed to a WSL session is
+/// translated to /mnt/<drive>/... so the terminal shows where Linux really is.
+fn session_dir(shell: &str, dir: &str) -> String {
+    let dir = dir.trim();
+    if shell == "wsl"
+        && !dir.starts_with('/')
+        && let Some(mapped) = crate::wsl::windows_to_wsl_path(dir)
+    {
+        return mapped;
+    }
+    dir.to_string()
 }
 
 #[cfg(windows)]
@@ -271,6 +336,8 @@ fn spawn_pty_process(
     program: &PathBuf,
     script: &str,
     cwd: &PathBuf,
+    shell: &str,
+    distro: Option<&str>,
 ) -> Result<SpawnedProcess, String> {
     let pty_system = native_pty_system();
     let pair = pty_system
@@ -281,18 +348,48 @@ fn spawn_pty_process(
             pixel_height: 0,
         })
         .map_err(crate::messages::kernel_terminal::open_failed)?;
-    // No profile and no interactive prompt: a profile may print a banner or
-    // redefine built-in cmdlets, and a prompt would echo the command into the
-    // output.
     let mut builder = CommandBuilder::new(program);
-    builder.args([
-        "-NoLogo",
-        "-NoProfile",
-        "-NonInteractive",
-        "-EncodedCommand",
-        &encode_command(script),
-    ]);
-    builder.cwd(cwd);
+    if shell == "wsl" {
+        builder.env("WSL_UTF8", "1");
+        if let Some(path) = crate::wsl::sanitized_path_env() {
+            builder.env("PATH", path);
+        }
+        if let Some(name) = distro {
+            builder.args(["-d", name]);
+        }
+        let cwd_text = cwd.to_string_lossy().into_owned();
+        // Plain-ASCII launcher (base64 inside a process substitution): Windows
+        // -> WSL quoting cannot alter the script and stdin stays the PTY.
+        let launcher = crate::wsl::launcher_for(script);
+        builder.args([
+            "--cd",
+            cwd_text.as_str(),
+            "--",
+            "bash",
+            "-lc",
+            launcher.as_str(),
+        ]);
+        // wsl.exe itself must run from an existing Windows directory; the
+        // Linux working directory is selected with --cd.
+        let process_dir = if cwd.is_dir() {
+            cwd.clone()
+        } else {
+            default_cwd()
+        };
+        builder.cwd(&process_dir);
+    } else {
+        // No profile and no interactive prompt: a profile may print a banner or
+        // redefine built-in cmdlets, and a prompt would echo the command into
+        // the output.
+        builder.args([
+            "-NoLogo",
+            "-NoProfile",
+            "-NonInteractive",
+            "-EncodedCommand",
+            &encode_command(script),
+        ]);
+        builder.cwd(cwd);
+    }
     builder.env("TERM", "xterm-256color");
     let child = pair
         .slave
@@ -430,10 +527,21 @@ impl KernelTerminal {
         if request.conversation_id.trim().is_empty() {
             return Err(crate::messages::kernel_terminal::CONVERSATION_ID_EMPTY.into());
         }
+        let shell = normalized_shell(request.shell.as_deref());
+        let distro = normalized_distro(request.distro.as_deref());
+        if shell == "wsl" {
+            crate::wsl::ensure_usable(distro.as_deref())?;
+        }
         self.reclaim_idle();
-        let session = self.session_for(&request.conversation_id, request.cwd.as_deref())?;
-        if let Some(dir) = request.cwd.as_deref().filter(|dir| !dir.trim().is_empty())
-            && PathBuf::from(dir).is_dir()
+        let key = session_key(&request.conversation_id, &shell, distro.as_deref());
+        let requested_cwd = request
+            .cwd
+            .as_deref()
+            .filter(|dir| !dir.trim().is_empty())
+            .map(|dir| session_dir(&shell, dir));
+        let session = self.session_for(&key, &shell, requested_cwd.as_deref())?;
+        if let Some(dir) = requested_cwd.as_deref()
+            && usable_session_dir(&shell, dir)
             && let Ok(mut current) = session.cwd.lock()
         {
             *current = dir.to_string();
@@ -443,14 +551,21 @@ impl KernelTerminal {
             .lock()
             .map_err(|_| crate::messages::kernel_terminal::SESSION_STATE_CORRUPTED.to_string())?
             .clone();
-        let result = self.run_command(&command, &cwd, request.timeout_ms, cancel, on_output)?;
+        let result = self.run_command(
+            &command,
+            &shell,
+            distro.as_deref(),
+            &cwd,
+            request.timeout_ms,
+            cancel,
+            on_output,
+        )?;
         // Carry the directory the command ended in over to the next command.
         let ended_in = result.cwd.trim();
-        if !ended_in.is_empty()
-            && PathBuf::from(ended_in).is_dir()
+        if usable_session_dir(&shell, ended_in)
             && let Ok(mut current) = session.cwd.lock()
         {
-            *current = ended_in.to_string();
+            *current = session_dir(&shell, ended_in);
         }
         session.touch();
         Ok(KernelExecResult {
@@ -464,21 +579,36 @@ impl KernelTerminal {
     }
 
     /// Start the command as its own process attached to a PTY and wait for it.
+    #[allow(clippy::too_many_arguments)]
     fn run_command(
         &self,
         command: &str,
+        shell: &str,
+        distro: Option<&str>,
         cwd: &str,
         timeout_ms: Option<u64>,
         cancel: Option<Arc<AtomicBool>>,
         on_output: Option<&(dyn Fn(&str) + Send + Sync)>,
     ) -> Result<KernelExecResult, String> {
-        let program = crate::terminal::resolve_shell_program("powershell")
-            .ok_or_else(|| crate::messages::kernel_terminal::POWERSHELL_NOT_FOUND.to_string())?;
+        let program = if shell == "wsl" {
+            crate::terminal::resolve_shell_program("wsl")
+                .ok_or_else(|| crate::messages::wsl::NOT_INSTALLED.to_string())?
+        } else {
+            crate::terminal::resolve_shell_program("powershell")
+                .ok_or_else(|| crate::messages::kernel_terminal::POWERSHELL_NOT_FOUND.to_string())?
+        };
         let cwd_path = PathBuf::from(cwd);
-        let cwd_path = if cwd_path.is_dir() {
+        let cwd_path = if (shell == "wsl" && cwd_path.to_string_lossy().starts_with('/'))
+            || cwd_path.is_dir()
+        {
             cwd_path
         } else {
             default_cwd()
+        };
+        let script = if shell == "wsl" {
+            crate::wsl::script_for(command)
+        } else {
+            build_session_script(command)
         };
 
         let SpawnedProcess {
@@ -488,7 +618,7 @@ impl KernelTerminal {
             reader,
             writer,
             master,
-        } = spawn_pty_process(&program, &build_session_script(command), &cwd_path)?;
+        } = spawn_pty_process(&program, &script, &cwd_path, shell, distro)?;
         let writer = Arc::new(Mutex::new(writer));
 
         let (tx, rx) = mpsc::channel::<Vec<u8>>();
@@ -602,10 +732,21 @@ impl KernelTerminal {
         if request.conversation_id.trim().is_empty() {
             return Err(crate::messages::kernel_terminal::CONVERSATION_ID_EMPTY.into());
         }
+        let shell = normalized_shell(request.shell.as_deref());
+        let distro = normalized_distro(request.distro.as_deref());
+        if shell == "wsl" {
+            crate::wsl::ensure_usable(distro.as_deref())?;
+        }
         self.reclaim_idle();
-        let session = self.session_for(&request.conversation_id, request.cwd.as_deref())?;
-        if let Some(dir) = request.cwd.as_deref().filter(|dir| !dir.trim().is_empty())
-            && PathBuf::from(dir).is_dir()
+        let key = session_key(&request.conversation_id, &shell, distro.as_deref());
+        let requested_cwd = request
+            .cwd
+            .as_deref()
+            .filter(|dir| !dir.trim().is_empty())
+            .map(|dir| session_dir(&shell, dir));
+        let session = self.session_for(&key, &shell, requested_cwd.as_deref())?;
+        if let Some(dir) = requested_cwd.as_deref()
+            && usable_session_dir(&shell, dir)
             && let Ok(mut current) = session.cwd.lock()
         {
             *current = dir.to_string();
@@ -617,13 +758,25 @@ impl KernelTerminal {
             .clone();
         session.touch();
 
-        let program = crate::terminal::resolve_shell_program("powershell")
-            .ok_or_else(|| crate::messages::kernel_terminal::POWERSHELL_NOT_FOUND.to_string())?;
+        let program = if shell == "wsl" {
+            crate::terminal::resolve_shell_program("wsl")
+                .ok_or_else(|| crate::messages::wsl::NOT_INSTALLED.to_string())?
+        } else {
+            crate::terminal::resolve_shell_program("powershell")
+                .ok_or_else(|| crate::messages::kernel_terminal::POWERSHELL_NOT_FOUND.to_string())?
+        };
         let cwd_path = PathBuf::from(&cwd);
-        let cwd_path = if cwd_path.is_dir() {
+        let cwd_path = if (shell == "wsl" && cwd_path.to_string_lossy().starts_with('/'))
+            || cwd_path.is_dir()
+        {
             cwd_path
         } else {
             default_cwd()
+        };
+        let script = if shell == "wsl" {
+            crate::wsl::script_for(&command)
+        } else {
+            build_session_script(&command)
         };
         let SpawnedProcess {
             child,
@@ -632,7 +785,7 @@ impl KernelTerminal {
             reader,
             writer,
             master,
-        } = spawn_pty_process(&program, &build_session_script(&command), &cwd_path)?;
+        } = spawn_pty_process(&program, &script, &cwd_path, &shell, distro.as_deref())?;
 
         let output = Arc::new(Mutex::new(Vec::<u8>::new()));
         let status = Arc::new(Mutex::new(CommandStatus {
@@ -668,9 +821,9 @@ impl KernelTerminal {
         let id = self.next_command_id.fetch_add(1, Ordering::SeqCst);
         let started = Instant::now();
         let session = Arc::new(CommandSession {
-            conversation_id: request.conversation_id.clone(),
+            session_key: key.clone(),
             command: command.clone(),
-            shell: "powershell".to_string(),
+            shell: shell.clone(),
             cwd: cwd.clone(),
             output: Arc::clone(&output),
             status: Arc::clone(&status),
@@ -694,7 +847,8 @@ impl KernelTerminal {
         let supervisor_cancel = Arc::clone(&cancel);
         let supervisor_output = Arc::clone(&output);
         let supervisor_killer = Arc::new(Mutex::new(killer));
-        let supervisor_conversation = request.conversation_id.clone();
+        let supervisor_session_key = key.clone();
+        let supervisor_shell = shell.clone();
         let supervisor_sessions = Arc::clone(&self.sessions);
         let mut child = child;
         std::thread::spawn(move || {
@@ -745,13 +899,12 @@ impl KernelTerminal {
                 strip_ansi(&String::from_utf8_lossy(&data))
             };
             let (_, ended_in) = split_cwd_report(&text);
-            if !ended_in.is_empty()
-                && PathBuf::from(&ended_in).is_dir()
+            if usable_session_dir(&supervisor_shell, &ended_in)
                 && let Ok(sessions) = supervisor_sessions.lock()
-                && let Some(session) = sessions.get(&supervisor_conversation)
+                && let Some(session) = sessions.get(&supervisor_session_key)
                 && let Ok(mut current) = session.cwd.lock()
             {
-                *current = ended_in;
+                *current = session_dir(&supervisor_shell, &ended_in);
             }
             let mut current = supervisor_status.lock().unwrap_or_else(|e| e.into_inner());
             current.running = false;
@@ -771,7 +924,7 @@ impl KernelTerminal {
         Ok(crate::terminal::TerminalSessionOutcome {
             session_id: if running { Some(id) } else { None },
             command,
-            shell: "powershell".to_string(),
+            shell,
             cwd,
             output: capped,
             output_truncated: truncated,
@@ -841,14 +994,14 @@ impl KernelTerminal {
             strip_ansi(&String::from_utf8_lossy(&data))
         };
         let (_, ended_in) = split_cwd_report(&text);
-        if ended_in.is_empty() || !PathBuf::from(&ended_in).is_dir() {
+        if !usable_session_dir(&session.shell, &ended_in) {
             return;
         }
         if let Ok(sessions) = self.sessions.lock()
-            && let Some(session) = sessions.get(&session.conversation_id)
-            && let Ok(mut current) = session.cwd.lock()
+            && let Some(parent) = sessions.get(&session.session_key)
+            && let Ok(mut current) = parent.cwd.lock()
         {
-            *current = ended_in;
+            *current = session_dir(&session.shell, &ended_in);
         }
     }
 
@@ -937,6 +1090,21 @@ impl KernelTerminal {
         session.cwd.lock().ok().map(|cwd| cwd.clone())
     }
 
+    /// Directory a conversation's session for a specific shell is in.
+    pub fn current_dir_for(
+        &self,
+        conversation_id: &str,
+        shell: &str,
+        distro: Option<&str>,
+    ) -> Option<String> {
+        let shell = normalized_shell(Some(shell));
+        let distro = normalized_distro(distro);
+        let key = session_key(conversation_id, &shell, distro.as_deref());
+        let sessions = self.sessions.lock().ok()?;
+        let session = sessions.get(&key)?;
+        session.cwd.lock().ok().map(|cwd| cwd.clone())
+    }
+
     /// Set the conversation's current directory (used by the terminal panel).
     pub fn set_dir(&self, conversation_id: &str, dir: &str) -> bool {
         let Ok(sessions) = self.sessions.lock() else {
@@ -954,13 +1122,17 @@ impl KernelTerminal {
 
     /// Close one conversation's session and any commands it still runs.
     pub fn close(&self, conversation_id: &str) {
+        let prefix = format!("{conversation_id}::");
         let ids: Vec<i32> = {
             let Ok(commands) = self.commands.lock() else {
                 return;
             };
             commands
                 .iter()
-                .filter(|(_, session)| session.conversation_id == conversation_id)
+                .filter(|(_, session)| {
+                    session.session_key == conversation_id
+                        || session.session_key.starts_with(&prefix)
+                })
                 .map(|(id, _)| *id)
                 .collect()
         };
@@ -968,7 +1140,7 @@ impl KernelTerminal {
             self.cancel_command(id);
         }
         if let Ok(mut sessions) = self.sessions.lock() {
-            sessions.remove(conversation_id);
+            sessions.retain(|key, _| key != conversation_id && !key.starts_with(&prefix));
         }
     }
 
@@ -1008,25 +1180,28 @@ impl KernelTerminal {
 
     fn session_for(
         &self,
-        conversation_id: &str,
+        key: &str,
+        shell: &str,
         cwd: Option<&str>,
     ) -> Result<Arc<KernelSession>, String> {
         if let Ok(sessions) = self.sessions.lock()
-            && let Some(session) = sessions.get(conversation_id)
+            && let Some(session) = sessions.get(key)
         {
             return Ok(Arc::clone(session));
         }
         let start = cwd
-            .filter(|value| !value.trim().is_empty())
-            .map(PathBuf::from)
-            .filter(|path| path.is_dir())
-            .unwrap_or_else(default_cwd);
+            .map(|value| session_dir(shell, value))
+            .filter(|value| usable_session_dir(shell, value))
+            .unwrap_or_else(|| {
+                let home = default_cwd().to_string_lossy().into_owned();
+                session_dir(shell, &home)
+            });
         let session = Arc::new(KernelSession {
-            cwd: Mutex::new(start.to_string_lossy().into_owned()),
+            cwd: Mutex::new(start),
             last_used: Mutex::new(Instant::now()),
         });
         if let Ok(mut sessions) = self.sessions.lock() {
-            sessions.insert(conversation_id.to_string(), Arc::clone(&session));
+            sessions.insert(key.to_string(), Arc::clone(&session));
         }
         Ok(session)
     }
@@ -1037,6 +1212,7 @@ impl KernelTerminal {
 pub struct KernelTerminalInfo {
     pub conversation_id: String,
     pub shell: String,
+    pub distro: Option<String>,
     pub cwd: String,
 }
 
@@ -1051,15 +1227,31 @@ pub fn kernel_terminal_info(
     state: tauri::State<'_, crate::AppState>,
     conversation_id: String,
     default_cwd: Option<String>,
+    shell: Option<String>,
+    distro: Option<String>,
 ) -> Result<KernelTerminalInfo, String> {
+    let shell = normalized_shell(shell.as_deref());
+    let distro = normalized_distro(distro.as_deref());
+    let default_dir =
+        default_cwd.filter(|dir| !dir.trim().is_empty() && PathBuf::from(dir).is_dir());
     let cwd = state
         .kernel_terminal
-        .current_dir(&conversation_id)
-        .or_else(|| default_cwd.filter(|dir| !dir.trim().is_empty() && PathBuf::from(dir).is_dir()))
+        .current_dir_for(&conversation_id, &shell, distro.as_deref())
+        .or_else(|| {
+            if shell == "wsl" {
+                default_dir
+                    .as_deref()
+                    .and_then(crate::wsl::windows_to_wsl_path)
+                    .or_else(|| crate::wsl::windows_to_wsl_path(&user_home()))
+            } else {
+                default_dir.clone()
+            }
+        })
         .unwrap_or_else(user_home);
     Ok(KernelTerminalInfo {
         conversation_id,
-        shell: "powershell".into(),
+        shell,
+        distro,
         cwd,
     })
 }
@@ -1067,12 +1259,15 @@ pub fn kernel_terminal_info(
 /// Run one command in the conversation's kernel terminal from the settings
 /// panel. It shares the session directory with the chat tools, so a `cd` in
 /// either place is visible in the other.
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub async fn kernel_terminal_exec(
     state: tauri::State<'_, crate::AppState>,
     conversation_id: String,
     command: String,
     cwd: Option<String>,
+    shell: Option<String>,
+    distro: Option<String>,
     timeout_ms: Option<u64>,
     run_id: Option<String>,
 ) -> Result<crate::terminal::TerminalResult, String> {
@@ -1095,14 +1290,20 @@ pub async fn kernel_terminal_exec(
         .insert(run_id.clone(), Arc::clone(&cancel));
     let kernel = Arc::clone(&state.kernel_terminal);
     let cancel_for_task = Arc::clone(&cancel);
+    let shell = normalized_shell(shell.as_deref());
+    let distro = normalized_distro(distro.as_deref());
     let conversation_for_task = conversation_id.clone();
     let command_for_task = command.clone();
     let cwd_for_task = cwd.clone();
+    let shell_for_task = shell.clone();
+    let distro_for_task = distro.clone();
     let joined = tauri::async_runtime::spawn_blocking(move || {
         kernel.exec(
             KernelExecRequest {
                 conversation_id: conversation_for_task,
                 command: command_for_task,
+                shell: Some(shell_for_task),
+                distro: distro_for_task,
                 cwd: cwd_for_task,
                 timeout_ms,
             },
@@ -1134,7 +1335,8 @@ pub async fn kernel_terminal_exec(
             Some("allowed"),
             Some(&serde_json::json!({
                 "command": command.chars().take(2000).collect::<String>(),
-                "shell": "powershell",
+                "shell": shell,
+                "distro": distro,
                 "cwd": cwd,
                 "conversationId": conversation_id,
                 "exitCode": result.exit_code,
@@ -1180,6 +1382,8 @@ mod tests {
         let request = |command: &str| KernelExecRequest {
             conversation_id: "it-conversation".into(),
             command: command.into(),
+            shell: None,
+            distro: None,
             cwd: None,
             timeout_ms: Some(30_000),
         };
@@ -1223,6 +1427,8 @@ mod tests {
                 KernelExecRequest {
                     conversation_id: "other-conversation".into(),
                     command: "(Get-Location).Path".into(),
+                    shell: None,
+                    distro: None,
                     cwd: None,
                     timeout_ms: Some(30_000),
                 },
@@ -1255,6 +1461,8 @@ mod tests {
                 KernelCommandRequest {
                     conversation_id: "async-conversation".into(),
                     command,
+                    shell: None,
+                    distro: None,
                     cwd: None,
                     timeout_ms: Some(30_000),
                     yield_time_ms: 250,
@@ -1290,6 +1498,8 @@ mod tests {
                 KernelExecRequest {
                     conversation_id: "async-conversation".into(),
                     command: "(Get-Location).Path".into(),
+                    shell: None,
+                    distro: None,
                     cwd: None,
                     timeout_ms: Some(30_000),
                 },
@@ -1305,6 +1515,191 @@ mod tests {
             here.output,
             temp
         );
+        terminal.close_all();
+    }
+
+    fn wsl_factor_two_distributions_are_usable() -> bool {
+        crate::wsl::status()
+            .distros
+            .iter()
+            .any(|distro| distro.version == 2)
+    }
+
+    #[test]
+    fn real_wsl_session_runs_commands_and_keeps_linux_directory() {
+        if !wsl_factor_two_distributions_are_usable() {
+            eprintln!("skipping: no WSL 2 distribution installed");
+            return;
+        }
+        let terminal = KernelTerminal::default();
+        let request = |command: &str| KernelExecRequest {
+            conversation_id: "wsl-it".into(),
+            command: command.into(),
+            shell: Some("wsl".into()),
+            distro: None,
+            cwd: None,
+            timeout_ms: Some(60_000),
+        };
+
+        let first = terminal
+            .exec(request("echo hello-$((1+1))"), None, None)
+            .expect("wsl command runs");
+        assert_eq!(first.exit_code, Some(0), "output: {:?}", first.output);
+        assert!(
+            first.output.contains("hello-2"),
+            "output: {:?}",
+            first.output
+        );
+        assert!(
+            !first.output.contains("Failed to translate"),
+            "PATH cleanup must keep WSL warnings out of output: {:?}",
+            first.output
+        );
+        assert!(
+            !first.output.contains(CWD_MARKER),
+            "internal marker leaked: {:?}",
+            first.output
+        );
+
+        let failing = terminal
+            .exec(request("echo boom; exit 3"), None, None)
+            .expect("failing wsl command runs");
+        assert_eq!(failing.exit_code, Some(3), "output: {:?}", failing.output);
+
+        let cd = terminal
+            .exec(request("cd /tmp"), None, None)
+            .expect("cd runs in wsl");
+        assert_eq!(cd.exit_code, Some(0), "output: {:?}", cd.output);
+        assert_eq!(cd.cwd, "/tmp");
+        let here = terminal.exec(request("pwd"), None, None).expect("pwd runs");
+        assert!(here.output.contains("/tmp"), "output: {:?}", here.output);
+
+        // A fresh conversation has its own WSL session directory, and the
+        // PowerShell session of the same conversation is independent too.
+        let other = terminal
+            .exec(
+                KernelExecRequest {
+                    conversation_id: "wsl-other".into(),
+                    command: "pwd".into(),
+                    shell: Some("wsl".into()),
+                    distro: None,
+                    cwd: None,
+                    timeout_ms: Some(60_000),
+                },
+                None,
+                None,
+            )
+            .expect("other wsl session runs");
+        assert!(
+            !other.output.contains("/tmp"),
+            "other conversation must not inherit /tmp: {:?}",
+            other.output
+        );
+        let powershell = terminal
+            .exec(
+                KernelExecRequest {
+                    conversation_id: "wsl-it".into(),
+                    command: "(Get-Location).Path".into(),
+                    shell: None,
+                    distro: None,
+                    cwd: None,
+                    timeout_ms: Some(30_000),
+                },
+                None,
+                None,
+            )
+            .expect("powershell session runs");
+        assert!(
+            !powershell.output.contains("/tmp"),
+            "PowerShell session must not inherit the WSL directory: {:?}",
+            powershell.output
+        );
+        terminal.close_all();
+    }
+
+    #[test]
+    fn real_wsl_command_session_can_be_waited_and_keeps_linux_directory() {
+        if !wsl_factor_two_distributions_are_usable() {
+            eprintln!("skipping: no WSL 2 distribution installed");
+            return;
+        }
+        let terminal = KernelTerminal::default();
+        let started = terminal
+            .exec_command(
+                KernelCommandRequest {
+                    conversation_id: "wsl-async".into(),
+                    command: "cd /tmp; sleep 0.4; echo wsl-later".into(),
+                    shell: Some("wsl".into()),
+                    distro: None,
+                    cwd: None,
+                    timeout_ms: Some(60_000),
+                    yield_time_ms: 250,
+                    max_output_chars: 12_000,
+                },
+                None,
+            )
+            .expect("wsl command starts");
+        assert_eq!(started.shell, "wsl");
+        let session_id = started
+            .session_id
+            .expect("long wsl command returns a session id");
+        let finished = terminal
+            .write_stdin(session_id, "", 20_000, 12_000, None)
+            .expect("wait returns");
+        assert!(!finished.running, "command should be finished");
+        assert_eq!(finished.exit_code, Some(0), "output: {:?}", finished.output);
+        assert!(
+            finished.output.contains("wsl-later"),
+            "output: {:?}",
+            finished.output
+        );
+        assert!(
+            !finished.output.contains(CWD_MARKER),
+            "the internal directory report must never reach the output: {:?}",
+            finished.output
+        );
+
+        let here = terminal
+            .exec(
+                KernelExecRequest {
+                    conversation_id: "wsl-async".into(),
+                    command: "pwd".into(),
+                    shell: Some("wsl".into()),
+                    distro: None,
+                    cwd: None,
+                    timeout_ms: Some(60_000),
+                },
+                None,
+                None,
+            )
+            .expect("pwd runs");
+        assert!(here.output.contains("/tmp"), "output: {:?}", here.output);
+        terminal.close_all();
+    }
+
+    #[test]
+    fn unknown_wsl_distro_is_refused_clearly() {
+        let status = crate::wsl::status();
+        if !status.available || status.distros.is_empty() {
+            eprintln!("skipping: no WSL distribution installed");
+            return;
+        }
+        let terminal = KernelTerminal::default();
+        let error = terminal
+            .exec(
+                KernelExecRequest {
+                    conversation_id: "wsl-missing".into(),
+                    command: "echo should-not-run".into(),
+                    shell: Some("wsl".into()),
+                    distro: Some("Polaris-Missing-Distro".into()),
+                    cwd: None,
+                    timeout_ms: Some(30_000),
+                },
+                None,
+                None,
+            )
+            .unwrap_err();
+        assert!(error.contains("Polaris-Missing-Distro"), "error: {error}");
         terminal.close_all();
     }
 

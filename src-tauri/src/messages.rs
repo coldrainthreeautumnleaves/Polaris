@@ -272,8 +272,7 @@ pub mod backup {
 
 pub mod capabilities {
     pub const TERMINAL_NAME: &str = "终端执行";
-    pub const TERMINAL_DESCRIPTION: &str =
-        "通过系统级 ConPTY 运行 PowerShell / PowerShell 7 / cmd 命令";
+    pub const TERMINAL_DESCRIPTION: &str = "通过系统级 ConPTY 运行 PowerShell / PowerShell 7 / cmd 命令，或通过 wsl.exe 在 WSL 发行版中运行 bash 命令";
     pub const MEMORY_NAME: &str = "长期记忆";
     pub const MEMORY_DESCRIPTION: &str = "查看、添加、修改、删除和搜索本地长期记忆";
     pub const FS_READ_NAME: &str = "文件读取";
@@ -418,7 +417,6 @@ pub mod tasks {
 
 pub mod terminal {
     pub const COMMAND_EMPTY: &str = "命令不能为空";
-    pub const WSL_NOT_ENABLED: &str = "WSL 终端在 v1.x 小版本中加入，当前版本未启用";
     pub const CAPABILITY_DISABLED: &str = "终端执行能力已在能力中心停用";
     pub const CANCEL_STATE_CORRUPTED: &str = "终端取消状态已损坏";
     pub const BACKGROUND_STATE_CORRUPTED: &str = "后台任务状态已损坏";
@@ -448,6 +446,25 @@ pub mod terminal {
     }
     pub fn wait_process_failed(error: impl std::fmt::Display) -> String {
         format!("等待终端进程失败：{error}")
+    }
+}
+
+pub mod wsl {
+    pub const NOT_INSTALLED: &str = "未检测到 WSL 或无法读取发行版列表";
+    pub const NO_DISTROS: &str = "WSL 尚未安装任何发行版，请先在终端执行 wsl --install 安装发行版";
+    pub const STATUS_FAILED: &str = "查询 WSL 状态失败";
+    pub fn unknown_distro(name: &str) -> String {
+        format!("未找到 WSL 发行版：{name}")
+    }
+    pub fn list_failed(detail: &str) -> String {
+        if detail.is_empty() {
+            NOT_INSTALLED.to_string()
+        } else {
+            format!("无法读取 WSL 发行版列表：{detail}")
+        }
+    }
+    pub fn launch_failed(error: impl std::fmt::Display) -> String {
+        format!("启动 WSL 失败：{error}")
     }
 }
 

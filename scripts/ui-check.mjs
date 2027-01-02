@@ -319,17 +319,27 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
           terminalCancelled = true;
           return true;
         }
+        if (cmd === "wsl_status") {
+          return mockData.wsl_status ?? {
+            available: true,
+            distros: [{ name: "Ubuntu-22.04", state: "Running", version: 2, isDefault: true }],
+            defaultDistro: "Ubuntu-22.04",
+            error: null,
+          };
+        }
         if (cmd === "kernel_terminal_info") {
+          const shell = args.shell === "wsl" ? "wsl" : "powershell";
           return {
             conversationId: args.conversationId,
-            shell: "powershell",
-            cwd: "C:\\Users\\demo",
+            shell,
+            distro: shell === "wsl" ? (args.distro ?? "Ubuntu-22.04") : null,
+            cwd: shell === "wsl" ? "/mnt/c/Users/demo" : "C:\\Users\\demo",
           };
         }
         if (cmd === "kernel_terminal_exec") {
           window.__kernelTerminalCalls = [
             ...(window.__kernelTerminalCalls ?? []),
-            { conversationId: args.conversationId, command: args.command, cwd: args.cwd ?? null },
+            { conversationId: args.conversationId, command: args.command, cwd: args.cwd ?? null, shell: args.shell ?? null, distro: args.distro ?? null },
           ];
           terminalCancelled = false;
           const command = args.command ?? "";
@@ -1412,6 +1422,61 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
     "errors:", errors,
   );
   await browser.close();
+}
+
+// 17) Cancel a running terminal command from the Settings terminal page.
+// 16c) WSL terminal: the terminal page enumerates WSL distros and runs commands in the chosen one.
+{
+  const { browser, page, errors } = await open(makeMocks());
+  await page.waitForTimeout(300);
+  await page.locator(".sidebar-settings-button").click();
+  await page.locator(".settings-tab").filter({ hasText: "终端" }).click();
+  await page.waitForTimeout(300);
+  const shellOptions = await page.locator(".terminal-shell-field").first().locator("option").allInnerTexts();
+  await page.locator(".terminal-shell-field").first().locator("select").selectOption("wsl");
+  await page.waitForTimeout(300);
+  const distroField = page.locator(".terminal-shell-field").nth(1);
+  const distroOptions = await distroField.locator("option").allInnerTexts();
+  await page.getByRole("tab", { name: "单次命令" }).click();
+  await page.waitForTimeout(150);
+  const cwdValue = await page.locator(".interactive-terminal-cwd-field input").inputValue();
+  await page.locator(".terminal-command-pane textarea").fill("uname -a");
+  await page.getByRole("button", { name: "运行", exact: true }).click();
+  await page.waitForTimeout(250);
+  const calls = await page.evaluate(() => window.__kernelTerminalCalls ?? []);
+  const last = calls[calls.length - 1] ?? {};
+  const resultText = (await page.locator(".settings-content").innerText()).replace(/\s+/g, " ");
+  await page.screenshot({ path: path.join(outDir, "ui-03b-terminal-wsl.png") });
+  console.log(
+    "terminal-wsl:",
+    "shellOptions:", JSON.stringify(shellOptions),
+    "distroOptions:", JSON.stringify(distroOptions),
+    "cwd:", JSON.stringify(cwdValue),
+    "callShell:", last.shell,
+    "callDistro:", last.distro,
+    "ran:", resultText.includes("mock output: uname -a"),
+    "errors:", errors,
+  );
+  await browser.close();
+}
+
+// 16d) WSL is disabled with a clear notice when it is unavailable or has no distributions.
+{
+  for (const [label, wslStatus, expected] of [
+    ["unavailable", { available: false, distros: [], defaultDistro: null, error: "未检测到 WSL 或无法读取发行版列表" }, "WSL 不可用"],
+    ["no-distro", { available: true, distros: [], defaultDistro: null, error: null }, "尚未安装任何发行版"],
+  ]) {
+    const { browser, page, errors } = await open(makeMocks({ wsl_status: wslStatus }));
+    await page.waitForTimeout(300);
+    await page.locator(".sidebar-settings-button").click();
+    await page.locator(".settings-tab").filter({ hasText: "终端" }).click();
+    await page.waitForTimeout(300);
+    const wslOption = page.locator(".terminal-shell-field").first().locator("option[value=wsl]");
+    const disabled = await wslOption.isDisabled();
+    const hint = (await page.locator(".terminal-shell-hint").innerText().catch(() => "")).replace(/\s+/g, " ");
+    console.log("terminal-wsl-state:", label, "optionDisabled:", disabled, "hint:", JSON.stringify(hint), "shown:", hint.includes(expected), "errors:", errors);
+    await browser.close();
+  }
 }
 
 // 17) Cancel a running terminal command from the Settings terminal page.

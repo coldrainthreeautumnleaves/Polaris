@@ -155,9 +155,22 @@ type BackgroundTerminalTask = {
     finishedAt: string | null;
     durationMs: number | null;
 };
+type WslDistro = {
+    name: string;
+    state: string;
+    version: number;
+    isDefault: boolean;
+};
+type WslStatus = {
+    available: boolean;
+    distros: WslDistro[];
+    defaultDistro: string | null;
+    error: string | null;
+};
 type KernelTerminalInfo = {
     conversationId: string;
     shell: string;
+    distro: string | null;
     cwd: string;
 };
 type ModelConfigView = {
@@ -2373,6 +2386,12 @@ function TerminalPage({ defaultCwd, conversationId }: {
     const [interactiveBusy, setInteractiveBusy] = useState(false);
     const [interactiveError, setInteractiveError] = useState<string | null>(null);
     const [terminalTab, setTerminalTab] = useState<"interactive" | "command">("interactive");
+    const [shell, setShell] = useState<"powershell" | "wsl">("powershell");
+    const [distro, setDistro] = useState("");
+    const [wslStatus, setWslStatus] = useState<WslStatus | null>(null);
+    const wslUsable = !!wslStatus && wslStatus.available && wslStatus.distros.length > 0;
+    const selectedDistro = shell === "wsl" ? (distro || null) : null;
+    const shellLabel = shell === "wsl" ? (distro ? `wsl (${distro})` : "wsl") : shell;
     const inputRef = useRef<HTMLTextAreaElement>(null);
     const runIdRef = useRef<string | null>(null);
     const interactiveHostRef = useRef<HTMLDivElement | null>(null);
@@ -2400,9 +2419,26 @@ function TerminalPage({ defaultCwd, conversationId }: {
         if (!cwd && defaultCwd)
             setCwd(defaultCwd);
     }, [defaultCwd, cwd]);
+    useEffect(() => {
+        let alive = true;
+        void invoke<WslStatus>("wsl_status").then((status) => {
+            if (!alive)
+                return;
+            setWslStatus(status);
+            if (status.available && status.distros.length > 0) {
+                setDistro((current) => current || status.defaultDistro || status.distros[0].name);
+            }
+        }).catch((err) => {
+            if (alive)
+                setWslStatus({ available: false, distros: [], defaultDistro: null, error: errorText(err) });
+        });
+        return () => {
+            alive = false;
+        };
+    }, []);
     // The panel is a view of the active conversation's kernel terminal: when
-    // the conversation changes, the view switches to that conversation's
-    // session and shows its current directory.
+    // the conversation, shell or distribution changes, the view switches to
+    // that session and shows its current directory.
     useEffect(() => {
         interactiveConnectedRef.current = false;
         setInteractiveConnected(false);
@@ -2414,6 +2450,8 @@ function TerminalPage({ defaultCwd, conversationId }: {
         void invoke<KernelTerminalInfo>("kernel_terminal_info", {
             conversationId,
             defaultCwd: defaultCwd || null,
+            shell,
+            distro: selectedDistro,
         }).then((info) => {
             if (!alive)
                 return;
@@ -2423,7 +2461,7 @@ function TerminalPage({ defaultCwd, conversationId }: {
         return () => {
             alive = false;
         };
-    }, [conversationId]);
+    }, [conversationId, shell, selectedDistro]);
     useEffect(() => {
         const host = interactiveHostRef.current;
         if (!host)
@@ -2469,12 +2507,14 @@ function TerminalPage({ defaultCwd, conversationId }: {
             interactiveFitRef.current = null;
         };
     }, []);
-    const kernelPrompt = (dir: string) => `PS ${dir}> `;
+    const kernelPrompt = (dir: string) => shell === "wsl" ? `${dir} $ ` : `PS ${dir}> `;
     const refreshKernelCwd = async () => {
         try {
             const info = await invoke<KernelTerminalInfo>("kernel_terminal_info", {
                 conversationId,
                 defaultCwd: defaultCwd || null,
+                shell,
+                distro: selectedDistro,
             });
             terminalCwdRef.current = info.cwd;
             setCwd(info.cwd);
@@ -2494,6 +2534,8 @@ function TerminalPage({ defaultCwd, conversationId }: {
                 conversationId,
                 command: line,
                 cwd: terminalCwdRef.current || null,
+                shell,
+                distro: selectedDistro,
                 timeoutMs: 120000,
                 runId: crypto.randomUUID(),
             });
@@ -2561,6 +2603,8 @@ function TerminalPage({ defaultCwd, conversationId }: {
                 conversationId,
                 command: command.trim(),
                 cwd: cwd.trim() || null,
+                shell,
+                distro: selectedDistro,
                 timeoutMs: 120000,
                 runId,
             });
@@ -2601,7 +2645,8 @@ function TerminalPage({ defaultCwd, conversationId }: {
             await invoke<BackgroundTerminalTask>("run_terminal_command_background", {
                 request: {
                     command: command.trim(),
-                    shell: "powershell",
+                    shell,
+                    distro: selectedDistro,
                     cwd: cwd.trim() || null,
                     timeoutMs: 600000,
                 },
@@ -2659,6 +2704,8 @@ function TerminalPage({ defaultCwd, conversationId }: {
             const info = await invoke<KernelTerminalInfo>("kernel_terminal_info", {
                 conversationId,
                 defaultCwd: defaultCwd || null,
+                shell,
+                distro: selectedDistro,
             });
             terminal.reset();
             terminal.clear();
@@ -2667,7 +2714,8 @@ function TerminalPage({ defaultCwd, conversationId }: {
             terminalLineRef.current = "";
             interactiveConnectedRef.current = true;
             setInteractiveConnected(true);
-            terminal.write(`Polaris kernel terminal · ${info.shell} · ${info.cwd}\r\n`);
+            const label = info.shell === "wsl" && info.distro ? `wsl (${info.distro})` : info.shell;
+            terminal.write(`Polaris kernel terminal · ${label} · ${info.cwd}\r\n`);
             terminal.write(kernelPrompt(info.cwd));
             requestAnimationFrame(() => {
                 try {
@@ -2701,7 +2749,7 @@ function TerminalPage({ defaultCwd, conversationId }: {
         ? t("ui_041") : status === "cancelled"
         ? t("ui_042") : status === "timed_out"
         ? t("ui_149") : t("ui_150");
-    const example = "Get-Location";
+    const example = shell === "wsl" ? "pwd && uname -a" : "Get-Location";
     return (<div className="page-stack">
       <section className="panel terminal-panel interactive-terminal-panel terminal-workspace">
         <div className="panel-header">
@@ -2722,6 +2770,19 @@ function TerminalPage({ defaultCwd, conversationId }: {
         </div>
 
         <div className="interactive-terminal-controls terminal-shared-controls">
+          <label className="field terminal-shell-field">
+            <span>{t("ui_646")}</span>
+            <select value={shell} disabled={interactiveBusy} onChange={(event) => setShell(event.target.value as "powershell" | "wsl")}>
+              <option value="powershell">PowerShell</option>
+              <option value="wsl" disabled={wslStatus !== null && !wslUsable}>WSL</option>
+            </select>
+          </label>
+          {shell === "wsl" ? (<label className="field terminal-shell-field">
+              <span>{t("ui_647")}</span>
+              <select value={distro} disabled={!wslUsable || interactiveBusy} onChange={(event) => setDistro(event.target.value)}>
+                {wslStatus?.distros.map((item) => (<option key={item.name} value={item.name}>{item.name}</option>))}
+              </select>
+            </label>) : null}
           <label className="field interactive-terminal-cwd-field">
             <span>{t("ui_158")}</span>
             <input value={cwd} disabled={terminalTab === "interactive" && (interactiveConnected || interactiveBusy)} onChange={(event) => setCwd(event.target.value)} spellCheck={false}/>
@@ -2735,13 +2796,16 @@ function TerminalPage({ defaultCwd, conversationId }: {
                 </button>) : null}
             </div>) : null}
         </div>
+        {wslStatus && !wslUsable ? (<p className="small muted terminal-shell-hint">
+            {wslStatus.error ? t("ui_648", { p0: wslStatus.error }) : t("ui_649")}
+          </p>) : null}
 
         <div className="terminal-tab-panel terminal-interactive-pane" role="tabpanel" hidden={terminalTab !== "interactive"}>
           {interactiveError ? <Notice tone="error">{interactiveError}</Notice> : null}
           <div className="interactive-terminal-host" ref={interactiveHostRef} aria-label={t("ui_368")}/>
           <p className="small muted interactive-terminal-meta">
             {interactiveConnected
-                ? t("ui_378", { p0: "powershell", p1: cwd })
+                ? t("ui_378", { p0: shellLabel, p1: cwd })
                 : t("ui_379")}
           </p>
         </div>

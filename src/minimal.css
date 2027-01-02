@@ -2869,6 +2869,16 @@ body {
   gap: var(--ui-space-2);
 }
 
+.app-shell .terminal-shell-field {
+  flex: 0 0 150px;
+  min-width: 140px;
+}
+
+.app-shell .terminal-shell-hint {
+  margin: 0;
+  color: var(--ui-muted);
+}
+
 .app-shell .interactive-terminal-host {
   height: 360px;
   min-height: 260px;

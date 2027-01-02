@@ -13,7 +13,8 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
 ## Current slice (what actually works)
 
 - **System-level terminal** via `portable-pty` / Windows ConPTY:
-  Windows PowerShell, PowerShell 7, `cmd`; output capture, exit code, timeout,
+  Windows PowerShell, PowerShell 7, `cmd`, and WSL distributions through
+  `wsl.exe` + `bash`; output capture, exit code, timeout,
   cancellation, process-tree cleanup. This is a real OS process, not a Web
   terminal simulator. Agent terminal calls validate `cwd` inside the task
   workspace and default to it when omitted; an approved shell command can still
@@ -29,14 +30,17 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
   `terminal.exec` capability config `allowedPaths` list (absolute directory
   paths). This is a lexical guard, not a sandbox: computed/env-expanded paths
   are still covered by the per-call user approval boundary.
-- **Persistent interactive terminal**: the 终端 page uses one terminal panel
+- **Kernel terminal (settings → 终端)**: the 终端 page uses one terminal panel
   with two tabs, 交互式终端 and 单次命令 (the command tab also lists background
-  tasks). The interactive tab has a dark xterm.js terminal over a long-lived
-  Rust ConPTY session (PowerShell / pwsh / cmd).
-  Output streams as raw bytes to the WebView; keystrokes, paste, Ctrl+C,
-  history, Tab completion and ANSI/TUI programs go through the real shell.
-  The PTY is resized with the terminal view and the process tree is closed when
-  the terminal is stopped or the page unmounts. The session lives in memory for
+  tasks). Commands run as one process per command in a per-conversation,
+  per-shell kernel session: PowerShell, or a selected WSL distribution through
+  `wsl.exe` + `bash`. Within a session `cd` carries over to the next command
+  while environment variables do not. The interactive tab is an xterm.js
+  terminal driven by the same kernel commands, with a terminal-type selector
+  (PowerShell / WSL) and a WSL distribution selector. When WSL is missing or
+  has no distribution the WSL option is disabled and the reason is shown. Agent
+  `run_terminal` / `exec_command` accept `shell: "wsl"` and an optional
+  `distro`, and share the same shell sessions. The sessions live in memory for
   the current app run only.
 - **Global memory** in local SQLite (schema v9):
   each item is `name + text + enabled`; add, edit, enable/disable, delete and
@@ -352,7 +356,6 @@ The 服务商 tab exposes `reasoning_effort` (off / low / high / max); the
 - Code signing (the NSIS installer can be built and the signed auto-update feed
   is configured; Authenticode signing is still pending)
 - MCP, Skill packs, image/video generation, small games (v2.0 / v3.0)
-- WSL terminal (later v1.x small version)
 - USB / wireless (later)
 
 ## Prerequisites (Windows 11 x64)

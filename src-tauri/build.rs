@@ -53,6 +53,7 @@ const APP_COMMANDS: &[&str] = &[
     "clear_finished_background_terminal_tasks",
     "kernel_terminal_info",
     "kernel_terminal_exec",
+    "wsl_status",
 ];
 
 fn main() {

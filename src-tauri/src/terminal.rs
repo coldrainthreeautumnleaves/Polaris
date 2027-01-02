@@ -1,4 +1,4 @@
-﻿use chrono::Utc;
+use chrono::Utc;
 use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 use serde::{Deserialize, Serialize};
 use std::io::{Read, Write};
@@ -11,8 +11,11 @@ use std::time::{Duration, Instant};
 #[serde(rename_all = "camelCase")]
 pub struct TerminalRequest {
     pub command: String,
-    /// "powershell" (Windows PowerShell), "pwsh" (PowerShell 7) or "cmd".
+    /// "powershell" (Windows PowerShell), "pwsh" (PowerShell 7), "cmd" or "wsl".
     pub shell: Option<String>,
+    /// WSL distribution name. Only used when `shell` is "wsl"; when omitted
+    /// the system default distribution is used.
+    pub distro: Option<String>,
     pub cwd: Option<String>,
     pub timeout_ms: Option<u64>,
 }
@@ -117,8 +120,21 @@ pub fn resolve_shell_program(shell: &str) -> Option<PathBuf> {
             .or_else(|| system_file(r"System32\WindowsPowerShell\v1.0\powershell.exe")),
         "pwsh" => find_on_path("pwsh.exe"),
         "cmd" => find_on_path("cmd.exe").or_else(|| system_file(r"System32\cmd.exe")),
+        // The MSI installs the launcher under Program Files; the System32
+        // wsl.exe forwards to it as well. PATH alone is not reliable because
+        // the WindowsApps alias can shadow a real installation.
+        "wsl" => wsl_program(),
         _ => None,
     }
+}
+
+fn wsl_program() -> Option<PathBuf> {
+    let installed = PathBuf::from(r"C:\Program Files\WSL\wsl.exe");
+    installed
+        .is_file()
+        .then_some(installed)
+        .or_else(|| system_file(r"System32\wsl.exe"))
+        .or_else(|| find_on_path("wsl.exe"))
 }
 
 #[cfg(windows)]
@@ -161,12 +177,17 @@ pub fn run_command_cancellable_with_output(
     let shell = request
         .shell
         .unwrap_or_else(|| "powershell".into())
+        .trim()
         .to_lowercase();
-    if shell == "wsl" || shell == "bash" {
-        return Err(crate::messages::terminal::WSL_NOT_ENABLED.into());
-    }
-    if !matches!(shell.as_str(), "powershell" | "pwsh" | "cmd") {
+    if !matches!(shell.as_str(), "powershell" | "pwsh" | "cmd" | "wsl") {
         return Err(crate::messages::terminal::unsupported_shell(&shell));
+    }
+    let distro = request
+        .distro
+        .map(|name| name.trim().to_string())
+        .filter(|name| !name.is_empty());
+    if shell == "wsl" {
+        crate::wsl::ensure_usable(distro.as_deref())?;
     }
     let program = resolve_shell_program(&shell)
         .ok_or_else(|| crate::messages::terminal::shell_program_not_found(&shell))?;
@@ -176,7 +197,11 @@ pub fn run_command_cancellable_with_output(
         .filter(|value| !value.trim().is_empty())
         .map(PathBuf::from)
         .unwrap_or_else(default_cwd);
-    if !cwd.is_dir() {
+    let cwd_text = cwd.to_string_lossy().into_owned();
+    // Inside WSL the working directory can be a Linux path such as /root that
+    // does not exist on Windows; wsl.exe validates it with --cd.
+    let linux_cwd = shell == "wsl" && cwd_text.starts_with('/');
+    if !linux_cwd && !cwd.is_dir() {
         return Err(crate::messages::terminal::cwd_missing(cwd.display()));
     }
 
@@ -203,6 +228,21 @@ pub fn run_command_cancellable_with_output(
             b.arg(command);
             b
         }
+        "wsl" => {
+            let mut b = CommandBuilder::new(&program);
+            b.env("WSL_UTF8", "1");
+            if let Some(path) = crate::wsl::sanitized_path_env() {
+                b.env("PATH", path);
+            }
+            if let Some(name) = distro.as_deref() {
+                b.args(["-d", name]);
+            }
+            // Same plain-ASCII base64 launcher as the kernel terminal so
+            // quoting never reaches the script and multi-line commands work.
+            let launcher = crate::wsl::launcher_for(command);
+            b.args(["--cd", &cwd_text, "--", "bash", "-lc", launcher.as_str()]);
+            b
+        }
         _ => {
             let mut b = CommandBuilder::new(&program);
             b.args(["-NoLogo", "-NoProfile", "-NonInteractive", "-Command"]);
@@ -210,7 +250,18 @@ pub fn run_command_cancellable_with_output(
             b
         }
     };
-    builder.cwd(&cwd);
+    if shell == "wsl" {
+        // wsl.exe itself must start in an existing Windows directory; the
+        // Linux directory is selected separately with --cd.
+        let process_dir = if cwd.is_dir() {
+            cwd.clone()
+        } else {
+            default_cwd()
+        };
+        builder.cwd(&process_dir);
+    } else {
+        builder.cwd(&cwd);
+    }
     builder.env("TERM", "xterm-256color");
 
     if cancel.is_some_and(|flag| flag.load(Ordering::SeqCst)) {
@@ -592,6 +643,7 @@ mod tests {
             TerminalRequest {
                 command: "Write-Output 'hello-from-pty'".into(),
                 shell: Some("powershell".into()),
+                distro: None,
                 cwd: None,
                 timeout_ms: Some(20_000),
             },
@@ -625,6 +677,7 @@ mod tests {
             TerminalRequest {
                 command: "Write-Output 'stream-hello'; Start-Sleep -Milliseconds 150; Write-Output 'stream-world'".into(),
                 shell: Some("powershell".into()),
+                distro: None,
                 cwd: None,
                 timeout_ms: Some(20_000),
             },
@@ -650,6 +703,7 @@ mod tests {
             TerminalRequest {
                 command: "echo hi".into(),
                 shell: Some("definitely-not-a-shell".into()),
+                distro: None,
                 cwd: None,
                 timeout_ms: Some(1_000),
             },
@@ -665,6 +719,7 @@ mod tests {
             TerminalRequest {
                 command: "echo hello-from-cmd".into(),
                 shell: Some("cmd".into()),
+                distro: None,
                 cwd: None,
                 timeout_ms: Some(20_000),
             },
@@ -675,6 +730,42 @@ mod tests {
         assert_eq!(result.exit_code, Some(0), "output: {:?}", result.output);
         assert!(
             result.output.contains("hello-from-cmd"),
+            "output: {:?}",
+            result.output
+        );
+    }
+
+    #[test]
+    fn runs_wsl_distro_command_through_conpty() {
+        let status = crate::wsl::status();
+        if !status.available || status.distros.is_empty() {
+            eprintln!("skipping: no WSL distribution installed");
+            return;
+        }
+        let result = run_command_cancellable(
+            TerminalRequest {
+                command: "echo hello-from-wsl\necho second-line; exit 4".into(),
+                shell: Some("wsl".into()),
+                distro: None,
+                cwd: None,
+                timeout_ms: Some(60_000),
+            },
+            None,
+        )
+        .unwrap();
+        assert_eq!(result.exit_code, Some(4), "output: {:?}", result.output);
+        assert!(
+            result.output.contains("hello-from-wsl"),
+            "output: {:?}",
+            result.output
+        );
+        assert!(
+            result.output.contains("second-line"),
+            "output: {:?}",
+            result.output
+        );
+        assert!(
+            !result.output.contains("Failed to translate"),
             "output: {:?}",
             result.output
         );
@@ -695,6 +786,7 @@ mod tests {
             TerminalRequest {
                 command: "Start-Sleep -Seconds 20".into(),
                 shell: Some("powershell".into()),
+                distro: None,
                 cwd: None,
                 timeout_ms: Some(30_000),
             },
@@ -719,6 +811,7 @@ mod tests {
             TerminalRequest {
                 command: "Write-Output 'must-not-run'".into(),
                 shell: Some("powershell".into()),
+                distro: None,
                 cwd: None,
                 timeout_ms: Some(20_000),
             },
@@ -760,6 +853,7 @@ mod tests {
             TerminalRequest {
                 command: "Write-Output 'background-complete'".into(),
                 shell: Some("powershell".into()),
+                distro: None,
                 cwd: None,
                 timeout_ms: Some(20_000),
             },
@@ -784,6 +878,7 @@ mod tests {
             TerminalRequest {
                 command: "Start-Sleep -Seconds 20".into(),
                 shell: Some("powershell".into()),
+                distro: None,
                 cwd: None,
                 timeout_ms: Some(30_000),
             },

@@ -13,6 +13,7 @@ mod reminders;
 mod settings;
 mod tasks;
 mod terminal;
+mod wsl;
 
 use rusqlite::Connection;
 use serde::Serialize;
@@ -153,6 +154,7 @@ pub fn run() {
             terminal::clear_finished_background_terminal_tasks,
             kernel_terminal::kernel_terminal_info,
             kernel_terminal::kernel_terminal_exec,
+            wsl::wsl_status,
         ])
         .run(tauri::generate_context!())
         .expect("error while running desk agent platform");

@@ -381,7 +381,7 @@ export const zhCN: Record<string, string> = {
   "ui_376": "选择交互式终端 Shell",
   "ui_377": "交互式终端已退出。点击“启动终端”重新连接。",
   "ui_378": "当前 Shell：{p0} · 工作目录：{p1}",
-  "ui_379": "终端尚未连接。启动后即连接到当前对话的内核终端（PowerShell），这里的命令与对话共用同一个会话与工作目录。",
+  "ui_379": "终端尚未连接。启动后即连接到当前对话所选 Shell 的内核终端，这里的命令与该 Shell 的对话命令共用同一个会话与工作目录。",
   "ui_380": "测试中……",
   "ui_381": "测试连接",
   "ui_382": "连接成功：{p0} · {p1} ms · {p2}",
@@ -458,7 +458,7 @@ export const zhCN: Record<string, string> = {
   "ui_525": "未配置模型",
   "ui_526": "模型列表加载失败：{p0}",
   "ui_527": "「{p0}」是空文件，无法添加。",
-  "ui_528": "当前对话的内核终端：对话里的命令与这里的命令共用同一个 PowerShell 会话与工作目录；单次命令与后台任务也可单独使用。",
+  "ui_528": "当前对话的内核终端：支持 PowerShell 与 WSL 发行版，同一 Shell 的命令共用会话与工作目录；单次命令与后台任务也可单独使用。",
   "ui_529": "单次命令",
   "ui_530": "手动",
   "ui_531": "助手写入",
@@ -576,6 +576,10 @@ export const zhCN: Record<string, string> = {
   "ui_643": "隐藏 API Key",
   "ui_644": " · 实际",
   "ui_645": " tokens（入 {p0} / 出 {p1}）",
+  "ui_646": "终端类型",
+  "ui_647": "发行版",
+  "ui_648": "WSL 不可用：{p0}",
+  "ui_649": "WSL 尚未安装任何发行版",
 };
 
 export function t(key: string, params?: Record<string, unknown>): string {

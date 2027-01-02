@@ -68,6 +68,7 @@
     "allow-cancel-background-terminal-task",
     "allow-clear-finished-background-terminal-tasks",
     "allow-kernel-terminal-info",
-    "allow-kernel-terminal-exec"
+    "allow-kernel-terminal-exec",
+    "allow-wsl-status"
   ]
 }

@@ -92,7 +92,8 @@ fn seeds() -> Vec<Seed> {
                 "type": "object",
                 "properties": {
                     "command": {"type": "string"},
-                    "shell": {"type": "string", "enum": ["powershell", "pwsh", "cmd"]},
+                    "shell": {"type": "string", "enum": ["powershell", "pwsh", "cmd", "wsl"]},
+                    "distro": {"type": "string"},
                     "cwd": {"type": "string"}
                 },
                 "required": ["command"]
