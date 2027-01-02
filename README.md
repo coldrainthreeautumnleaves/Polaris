@@ -368,7 +368,7 @@ The 服务商 tab exposes `reasoning_effort` (off / low / high / max); the
 pnpm tauri build --bundles nsis
 ```
 
-Produces `src-tauri/target/release/bundle/nsis/Polaris_0.2.21_x64-setup.exe`
+Produces `src-tauri/target/release/bundle/nsis/Polaris_0.2.26_x64-setup.exe`
 (Tauri's NSIS 3.13 toolset and `nsis_tauri_utils` 0.6.1 are downloaded on the
 first build). The current installer is unsigned (Authenticode pending); the
 signed auto-update feed is configured against GitHub Releases. Locally verified: silent install to
