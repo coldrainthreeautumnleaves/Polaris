@@ -536,9 +536,31 @@ body {
   color: var(--ui-faint);
 }
 
-.app-shell .stream-thinking-label {
+.app-shell .stream-status {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ui-space-2);
+  padding: var(--ui-space-1) var(--ui-space-3) var(--ui-space-1) var(--ui-space-2);
   color: var(--ui-muted);
   font-size: var(--ui-fs-sm);
+  line-height: 1.6;
+  background: var(--ui-subtle);
+  border: 1px solid var(--ui-border-soft);
+  border-radius: var(--ui-radius-pill);
+}
+
+.app-shell .stream-status-spinner {
+  flex: 0 0 auto;
+  width: 14px;
+  height: 14px;
+  border: 2px solid rgb(var(--accent-rgb) / 0.22);
+  border-top-color: var(--accent-600);
+  border-radius: 50%;
+  animation: ui-spin 0.9s linear infinite;
+}
+
+.app-shell .stream-status-text {
+  white-space: nowrap;
 }
 
 .app-shell .stream-caret {

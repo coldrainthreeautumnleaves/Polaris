@@ -460,6 +460,14 @@ function SmoothText({ text, className, caret = false }: {
         {caret ? <span className="stream-caret" aria-hidden="true"/> : null}
     </div>);
 }
+function StreamStatus({ text }: {
+    text: string;
+}) {
+    return (<div className="stream-status" role="status" aria-live="polite">
+        <span className="stream-status-spinner" aria-hidden="true"/>
+        <span className="stream-status-text">{text}</span>
+    </div>);
+}
 function Tag({ children, tone = "neutral" }: {
     children: ReactNode;
     tone?: "neutral" | "accent" | "warn" | "ok";
@@ -1544,7 +1552,7 @@ function ChatPage({ onOpenSettings, refreshOverview, settingsEpoch, onActiveTask
                       <summary>{t("ui_062")}</summary>
                       <SmoothText className="reasoning-text" text={live.reasoning}/>
                     </details>) : null}
-                  {live.content ? (<SmoothText className="stream-content" text={live.content} caret/>) : live.reasoning ? (<div className="stream-thinking-label">{t("ui_064")}</div>) : (<div className="stream-thinking-label">{t("ui_065")}</div>)}
+                  {live.content ? (<SmoothText className="stream-content" text={live.content} caret/>) : live.reasoning ? (<StreamStatus text={t("ui_064")}/>) : (<StreamStatus text={t("ui_065")}/>)}
                 </div>
               </div>) : null}
 
