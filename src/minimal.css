@@ -200,14 +200,8 @@ body {
   border-color: transparent;
 }
 
-.app-shell[data-theme="clay"] .session-item:hover,
 .app-shell[data-theme="clay"] .sidebar-settings-button:hover {
   background: rgba(24, 24, 27, 0.045);
-}
-
-.app-shell[data-theme="clay"] .session-item-active {
-  background: linear-gradient(90deg, rgb(var(--accent-rgb) / 0.10), var(--ui-surface) 72%);
-  border-color: rgb(var(--accent-rgb) / 0.22);
 }
 
 /* ------------------------------------------------------------------ */
@@ -308,64 +302,82 @@ body {
 }
 
 .app-shell .session-item {
-  gap: var(--ui-space-2);
-  padding: var(--ui-space-2) var(--ui-space-2);
+  position: relative;
+  align-items: center;
+  gap: 10px;
+  min-height: 52px;
+  padding: 9px 38px 9px 12px;
   color: var(--ui-ink-soft);
   background: transparent;
   border: 1px solid transparent;
-  border-radius: var(--ui-radius-md);
+  border-radius: 12px;
+  transition: background 120ms ease, border-color 120ms ease, box-shadow 120ms ease;
 }
 
 .app-shell .session-item:hover {
-  background: rgba(24, 24, 27, 0.045);
+  background: rgba(24, 24, 27, 0.04);
 }
 
-.app-shell .session-item-active {
-  color: var(--ui-ink);
-  background: linear-gradient(90deg, rgb(var(--accent-rgb) / 0.10), var(--ui-surface) 72%);
-  border-color: rgb(var(--accent-rgb) / 0.22);
-  box-shadow: 0 4px 12px rgba(24, 24, 27, 0.045);
-}
-
+.app-shell .session-item-active,
 .app-shell .session-item.session-item-active:hover {
-  background: linear-gradient(90deg, rgb(var(--accent-rgb) / 0.12), var(--ui-surface) 72%);
-  border-color: rgb(var(--accent-rgb) / 0.26);
+  color: var(--ui-ink);
+  background: var(--accent-50);
+  border-color: rgb(var(--accent-rgb) / 0.3);
+  box-shadow: 0 1px 2px rgba(24, 24, 27, 0.04), 0 4px 14px rgb(var(--accent-rgb) / 0.08);
 }
 
 .app-shell .session-copy {
-  gap: var(--ui-space-0);
+  flex: 1 1 auto;
+  min-width: 0;
+  gap: 2px;
 }
 
 .app-shell .session-copy strong {
   color: var(--ui-ink);
-  font-size: var(--ui-fs-sm);
+  font-size: 13px;
   font-weight: 600;
+  line-height: 1.45;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .app-shell .session-copy small {
   color: var(--ui-muted);
   font-size: var(--ui-fs-2xs);
+  line-height: 1.5;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .app-shell .session-dot {
-  width: 5px;
-  height: 5px;
-  margin-top: 5px;
-  background: #c2c2ca;
-  box-shadow: none;
+  flex: 0 0 auto;
+  width: 7px;
+  height: 7px;
+  margin-top: 0;
+  background: #c4c4cc;
+  box-shadow: 0 0 0 3px rgba(24, 24, 27, 0.05);
 }
 
 .app-shell .session-dot-done {
-  background: #3a9f7b;
-  box-shadow: none;
+  background: #2fa37c;
+  box-shadow: 0 0 0 3px rgba(47, 163, 124, 0.14);
 }
 
 .app-shell .session-delete {
-  right: 5px;
-  width: 24px;
-  height: 24px;
+  right: 8px;
+  width: 26px;
+  height: 26px;
   color: var(--ui-muted);
-  border-radius: var(--ui-radius-sm);
+  border-radius: 8px;
+  opacity: 0.6;
+}
+
+.app-shell .session-row:hover .session-delete,
+.app-shell .session-item-active + .session-delete,
+.app-shell .session-delete:focus-visible {
+  opacity: 1;
 }
 
 .app-shell .session-delete:hover:not(:disabled) {
@@ -3451,14 +3463,6 @@ body {
   margin-top: -9px;
   background: var(--accent-600);
   border-radius: 0 3px 3px 0;
-}
-
-.app-shell .session-item {
-  min-height: 48px;
-}
-
-.app-shell .session-item-active {
-  box-shadow: inset 3px 0 0 var(--accent-600), 0 4px 12px rgba(24, 24, 27, 0.045);
 }
 
 .app-shell .settings-modal .settings-tab {

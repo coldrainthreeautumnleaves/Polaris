@@ -2205,14 +2205,8 @@ button:disabled {
   border-right-color: #ebe3d9;
 }
 
-.app-shell[data-theme="clay"] .session-item:hover,
 .app-shell[data-theme="clay"] .sidebar-settings-button:hover {
   background: #f2ece4;
-}
-
-.app-shell[data-theme="clay"] .session-item-active {
-  background: #fffdfb;
-  border-color: #eadcd0;
 }
 
 /* ------------------------------------------------------------------ */
