@@ -420,6 +420,10 @@ pub mod terminal {
     pub const CAPABILITY_DISABLED: &str = "终端执行能力已在能力中心停用";
     pub const CANCEL_STATE_CORRUPTED: &str = "终端取消状态已损坏";
     pub const BACKGROUND_STATE_CORRUPTED: &str = "后台任务状态已损坏";
+    pub const INTERACTIVE_STATE_CORRUPTED: &str = "交互式终端状态已损坏";
+    pub const INTERACTIVE_NOT_RUNNING: &str = "交互式终端未运行";
+    pub const INTERACTIVE_INPUT_CORRUPTED: &str = "终端输入状态已损坏";
+    pub const INTERACTIVE_SESSION_ID_INVALID: &str = "终端会话 ID 无效";
     pub fn omitted_prefix(omitted: usize) -> String {
         format!("……前 {omitted} 个字符已省略")
     }
@@ -446,6 +450,15 @@ pub mod terminal {
     }
     pub fn wait_process_failed(error: impl std::fmt::Display) -> String {
         format!("等待终端进程失败：{error}")
+    }
+    pub fn interactive_write_failed(error: impl std::fmt::Display) -> String {
+        format!("写入终端失败：{error}")
+    }
+    pub fn interactive_flush_failed(error: impl std::fmt::Display) -> String {
+        format!("刷新终端输入失败：{error}")
+    }
+    pub fn interactive_resize_failed(error: impl std::fmt::Display) -> String {
+        format!("调整终端大小失败：{error}")
     }
 }
 

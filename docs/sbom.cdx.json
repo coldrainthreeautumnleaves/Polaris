@@ -3,7 +3,7 @@
   "specVersion": "1.5",
   "version": 1,
   "metadata": {
-    "timestamp": "2027-01-02T12:31:29.192Z",
+    "timestamp": "2027-01-02T13:08:50.875Z",
     "tools": {
       "components": [
         {
@@ -16,7 +16,7 @@
     "component": {
       "type": "application",
       "name": "desktop-agent-platform",
-      "version": "0.2.27"
+      "version": "0.2.28"
     },
     "properties": [
       {

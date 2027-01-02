@@ -1,11 +1,12 @@
 use chrono::Utc;
-use portable_pty::{CommandBuilder, PtySize, native_pty_system};
+use portable_pty::{ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_system};
 use serde::{Deserialize, Serialize};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+use tauri::Emitter;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -631,6 +632,330 @@ pub fn clear_finished_background_terminal_tasks(
             .unwrap_or(true)
     });
     Ok(before.saturating_sub(tasks.len()))
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InteractiveTerminalInfo {
+    pub session_id: String,
+    pub shell: String,
+    pub distro: Option<String>,
+    pub cwd: String,
+    pub pid: Option<u32>,
+}
+
+/// A long-lived shell attached to a real ConPTY. The interactive terminal tab
+/// streams raw bytes between this process and xterm.js, so keystrokes, Tab
+/// completion, history, Ctrl+C, full-screen programs and resizing all go
+/// through the real OS shell rather than one command per line.
+pub struct InteractiveTerminalSession {
+    session_id: String,
+    pid: Option<u32>,
+    writer: Arc<Mutex<Box<dyn Write + Send>>>,
+    killer: Box<dyn ChildKiller + Send + Sync>,
+    master: Box<dyn MasterPty>,
+}
+
+impl InteractiveTerminalSession {
+    fn terminate(mut self) {
+        if let Some(pid) = self.pid {
+            kill_process_tree(pid);
+        }
+        let _ = self.killer.kill();
+        drop(self.master);
+    }
+}
+
+fn append_terminal_audit(
+    state: &tauri::State<'_, crate::AppState>,
+    action: &str,
+    detail: serde_json::Value,
+) {
+    if let Ok(conn) = state.db.lock() {
+        let _ = crate::audit::append_audit(
+            &conn,
+            None,
+            "user",
+            action,
+            Some("L2"),
+            Some("allowed"),
+            Some(&detail),
+        );
+    }
+}
+
+/// Start a real, long-lived shell for the interactive terminal tab. Any
+/// previous interactive session is terminated first.
+#[tauri::command]
+pub fn start_interactive_terminal(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, crate::AppState>,
+    session_id: String,
+    shell: Option<String>,
+    distro: Option<String>,
+    cwd: Option<String>,
+) -> Result<InteractiveTerminalInfo, String> {
+    {
+        let conn = state
+            .db
+            .lock()
+            .map_err(|_| crate::messages::DB_LOCK_POISONED.to_string())?;
+        if !crate::capabilities::capability_enabled(&conn, "terminal.exec")? {
+            return Err(crate::messages::terminal::CAPABILITY_DISABLED.into());
+        }
+    }
+    let shell = shell
+        .unwrap_or_else(|| "powershell".into())
+        .trim()
+        .to_lowercase();
+    if !matches!(shell.as_str(), "powershell" | "pwsh" | "cmd" | "wsl") {
+        return Err(crate::messages::terminal::unsupported_shell(&shell));
+    }
+    let distro = distro
+        .map(|name| name.trim().to_string())
+        .filter(|name| !name.is_empty());
+    if shell == "wsl" {
+        crate::wsl::ensure_usable(distro.as_deref())?;
+    }
+    let program = resolve_shell_program(&shell).ok_or_else(|| {
+        if shell == "wsl" {
+            crate::messages::wsl::NOT_INSTALLED.to_string()
+        } else {
+            crate::messages::terminal::shell_program_not_found(&shell)
+        }
+    })?;
+    let cwd = cwd
+        .filter(|value| !value.trim().is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(default_cwd);
+    let linux_cwd = shell == "wsl" && cwd.to_string_lossy().starts_with('/');
+    if !linux_cwd && !cwd.is_dir() {
+        return Err(crate::messages::terminal::cwd_missing(cwd.display()));
+    }
+    if session_id.trim().is_empty() || session_id.chars().count() > 120 {
+        return Err(crate::messages::terminal::INTERACTIVE_SESSION_ID_INVALID.into());
+    }
+
+    let previous = {
+        let mut guard = state
+            .interactive_terminal
+            .lock()
+            .map_err(|_| crate::messages::terminal::INTERACTIVE_STATE_CORRUPTED.to_string())?;
+        guard.take()
+    };
+    if let Some(previous) = previous {
+        previous.terminate();
+    }
+
+    let pty_system = native_pty_system();
+    let pair = pty_system
+        .openpty(PtySize {
+            rows: 30,
+            cols: 100,
+            pixel_width: 0,
+            pixel_height: 0,
+        })
+        .map_err(crate::messages::terminal::open_conpty_failed)?;
+    let mut builder = CommandBuilder::new(&program);
+    match shell.as_str() {
+        "wsl" => {
+            builder.env("WSL_UTF8", "1");
+            if let Some(path) = crate::wsl::sanitized_path_env() {
+                builder.env("PATH", path);
+            }
+            if let Some(name) = distro.as_deref() {
+                builder.args(["-d", name]);
+            }
+            let cwd_text = cwd.to_string_lossy().into_owned();
+            builder.args(["--cd", cwd_text.as_str(), "--", "bash", "-l"]);
+            let process_dir = if cwd.is_dir() {
+                cwd.clone()
+            } else {
+                default_cwd()
+            };
+            builder.cwd(&process_dir);
+        }
+        "cmd" => {
+            builder.cwd(&cwd);
+        }
+        _ => {
+            // A real PowerShell console: load the user's profile like the
+            // system terminal does, only skip the logo banner.
+            builder.args(["-NoLogo"]);
+            builder.cwd(&cwd);
+        }
+    }
+    builder.env("TERM", "xterm-256color");
+    builder.env("COLORTERM", "truecolor");
+    let mut child = pair
+        .slave
+        .spawn_command(builder)
+        .map_err(crate::messages::terminal::start_process_failed)?;
+    drop(pair.slave);
+    let pid = child.process_id();
+    let killer = child.clone_killer();
+    let mut reader = pair
+        .master
+        .try_clone_reader()
+        .map_err(crate::messages::terminal::connect_output_failed)?;
+    let writer = Arc::new(Mutex::new(
+        pair.master
+            .take_writer()
+            .map_err(crate::messages::terminal::connect_input_failed)?,
+    ));
+    let session = InteractiveTerminalSession {
+        session_id: session_id.clone(),
+        pid,
+        writer,
+        killer,
+        master: pair.master,
+    };
+    {
+        let mut guard = state
+            .interactive_terminal
+            .lock()
+            .map_err(|_| crate::messages::terminal::INTERACTIVE_STATE_CORRUPTED.to_string())?;
+        *guard = Some(session);
+    }
+
+    let reader_app = app.clone();
+    let reader_session_id = session_id.clone();
+    std::thread::spawn(move || {
+        let mut buffer = [0u8; 8192];
+        loop {
+            match reader.read(&mut buffer) {
+                Ok(0) | Err(_) => break,
+                Ok(count) => {
+                    let _ = reader_app.emit(
+                        "interactive-terminal-event",
+                        serde_json::json!({
+                            "sessionId": reader_session_id,
+                            "kind": "output",
+                            "data": &buffer[..count]
+                        }),
+                    );
+                }
+            }
+        }
+    });
+    let wait_app = app;
+    let wait_session_id = session_id.clone();
+    std::thread::spawn(move || {
+        let status = child.wait();
+        let exit_code = status.ok().map(|status| status.exit_code() as i32);
+        let _ = wait_app.emit(
+            "interactive-terminal-event",
+            serde_json::json!({
+                "sessionId": wait_session_id,
+                "kind": "exit",
+                "exitCode": exit_code
+            }),
+        );
+    });
+
+    append_terminal_audit(
+        &state,
+        "terminal.interactive.start",
+        serde_json::json!({
+            "sessionId": session_id,
+            "shell": shell,
+            "distro": distro,
+            "cwd": cwd.to_string_lossy(),
+            "pid": pid
+        }),
+    );
+    Ok(InteractiveTerminalInfo {
+        session_id,
+        shell,
+        distro,
+        cwd: cwd.to_string_lossy().into_owned(),
+        pid,
+    })
+}
+
+#[tauri::command]
+pub fn write_interactive_terminal(
+    state: tauri::State<'_, crate::AppState>,
+    session_id: String,
+    data: String,
+) -> Result<(), String> {
+    let writer = {
+        let guard = state
+            .interactive_terminal
+            .lock()
+            .map_err(|_| crate::messages::terminal::INTERACTIVE_STATE_CORRUPTED.to_string())?;
+        let session = guard
+            .as_ref()
+            .filter(|session| session.session_id == session_id)
+            .ok_or_else(|| crate::messages::terminal::INTERACTIVE_NOT_RUNNING.to_string())?;
+        Arc::clone(&session.writer)
+    };
+    let mut writer = writer
+        .lock()
+        .map_err(|_| crate::messages::terminal::INTERACTIVE_INPUT_CORRUPTED.to_string())?;
+    writer
+        .write_all(data.as_bytes())
+        .map_err(crate::messages::terminal::interactive_write_failed)?;
+    writer
+        .flush()
+        .map_err(crate::messages::terminal::interactive_flush_failed)
+}
+
+#[tauri::command]
+pub fn resize_interactive_terminal(
+    state: tauri::State<'_, crate::AppState>,
+    session_id: String,
+    rows: u16,
+    cols: u16,
+) -> Result<(), String> {
+    let guard = state
+        .interactive_terminal
+        .lock()
+        .map_err(|_| crate::messages::terminal::INTERACTIVE_STATE_CORRUPTED.to_string())?;
+    let session = guard
+        .as_ref()
+        .filter(|session| session.session_id == session_id)
+        .ok_or_else(|| crate::messages::terminal::INTERACTIVE_NOT_RUNNING.to_string())?;
+    session
+        .master
+        .resize(PtySize {
+            rows: rows.clamp(4, 300),
+            cols: cols.clamp(10, 1000),
+            pixel_width: 0,
+            pixel_height: 0,
+        })
+        .map_err(crate::messages::terminal::interactive_resize_failed)
+}
+
+#[tauri::command]
+pub fn close_interactive_terminal(
+    state: tauri::State<'_, crate::AppState>,
+    session_id: Option<String>,
+) -> Result<bool, String> {
+    let mut guard = state
+        .interactive_terminal
+        .lock()
+        .map_err(|_| crate::messages::terminal::INTERACTIVE_STATE_CORRUPTED.to_string())?;
+    let should_close = guard.as_ref().is_some_and(|session| {
+        session_id
+            .as_deref()
+            .is_none_or(|wanted| session.session_id == wanted)
+    });
+    if !should_close {
+        return Ok(false);
+    }
+    let Some(session) = guard.take() else {
+        return Ok(false);
+    };
+    let closed_session_id = session.session_id.clone();
+    drop(guard);
+    session.terminate();
+    append_terminal_audit(
+        &state,
+        "terminal.interactive.close",
+        serde_json::json!({"sessionId": closed_session_id}),
+    );
+    Ok(true)
 }
 
 #[cfg(test)]

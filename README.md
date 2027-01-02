@@ -30,18 +30,20 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
   `terminal.exec` capability config `allowedPaths` list (absolute directory
   paths). This is a lexical guard, not a sandbox: computed/env-expanded paths
   are still covered by the per-call user approval boundary.
-- **Kernel terminal (settings → 终端)**: the 终端 page uses one terminal panel
-  with two tabs, 交互式终端 and 单次命令 (the command tab also lists background
-  tasks). Commands run as one process per command in a per-conversation,
-  per-shell kernel session: PowerShell, or a selected WSL distribution through
-  `wsl.exe` + `bash`. Within a session `cd` carries over to the next command
-  while environment variables do not. The interactive tab is an xterm.js
-  terminal driven by the same kernel commands, with a terminal-type selector
-  (PowerShell / WSL) and a WSL distribution selector. When WSL is missing or
-  has no distribution the WSL option is disabled and the reason is shown. Agent
-  `run_terminal` / `exec_command` accept `shell: "wsl"` and an optional
-  `distro`, and share the same shell sessions. The sessions live in memory for
-  the current app run only.
+- **Terminal (settings → 终端)**: the 终端 page uses one terminal panel with two
+  tabs, 交互式终端 and 单次命令 (the command tab also lists background tasks).
+  The interactive tab is a real long-lived system shell over ConPTY (PowerShell
+  by default, with an optional WSL distribution), attached byte-for-byte to
+  xterm.js: keystrokes, Tab completion, history, Ctrl+C, interactive programs,
+  live output and resizing work like the system terminal. The shell selector
+  (PowerShell / WSL) and WSL distribution selector apply to both tabs; when WSL
+  is missing or has no distribution the WSL option is disabled and the reason
+  is shown. Closing, restarting or leaving the session ends its process tree.
+  The 单次命令 tab, background tasks and Agent `run_terminal` / `exec_command`
+  run one process per command in per-conversation, per-shell kernel sessions
+  (PowerShell, or WSL through `wsl.exe` + `bash`); within a session `cd` carries
+  over while environment variables do not. Agent tools accept `shell: "wsl"` and
+  an optional `distro`. Sessions live in memory for the current app run only.
 - **Global memory** in local SQLite (schema v9):
   each item is `name + text + enabled`; add, edit, enable/disable, delete and
   export. Enabled items are injected on every turn as long-term background —

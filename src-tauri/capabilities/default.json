@@ -67,6 +67,10 @@
     "allow-list-background-terminal-tasks",
     "allow-cancel-background-terminal-task",
     "allow-clear-finished-background-terminal-tasks",
+    "allow-start-interactive-terminal",
+    "allow-write-interactive-terminal",
+    "allow-resize-interactive-terminal",
+    "allow-close-interactive-terminal",
     "allow-kernel-terminal-info",
     "allow-kernel-terminal-exec",
     "allow-wsl-status"

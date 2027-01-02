@@ -173,6 +173,19 @@ type KernelTerminalInfo = {
     distro: string | null;
     cwd: string;
 };
+type InteractiveTerminalInfo = {
+    sessionId: string;
+    shell: string;
+    distro: string | null;
+    cwd: string;
+    pid: number | null;
+};
+type InteractiveTerminalEvent = {
+    sessionId: string;
+    kind: "output" | "exit";
+    data?: number[];
+    exitCode?: number | null;
+};
 type ModelConfigView = {
     baseUrl: string;
     chatModel: string;
@@ -2397,10 +2410,8 @@ function TerminalPage({ defaultCwd, conversationId }: {
     const interactiveHostRef = useRef<HTMLDivElement | null>(null);
     const interactiveTerminalRef = useRef<XTerm | null>(null);
     const interactiveFitRef = useRef<FitAddon | null>(null);
-    const interactiveConnectedRef = useRef(false);
-    const terminalLineRef = useRef("");
+    const interactiveSessionIdRef = useRef<string | null>(null);
     const terminalCwdRef = useRef(cwd);
-    const terminalDataRef = useRef<(data: string) => void>(() => { });
     const refreshBackgroundTasks = useCallback(async () => {
         try {
             setBackgroundTasks(await invoke<BackgroundTerminalTask[]>("list_background_terminal_tasks"));
@@ -2440,9 +2451,12 @@ function TerminalPage({ defaultCwd, conversationId }: {
     // the conversation, shell or distribution changes, the view switches to
     // that session and shows its current directory.
     useEffect(() => {
-        interactiveConnectedRef.current = false;
+        const activeSession = interactiveSessionIdRef.current;
+        if (activeSession) {
+            interactiveSessionIdRef.current = null;
+            void invoke<boolean>("close_interactive_terminal", { sessionId: activeSession }).catch(() => { });
+        }
         setInteractiveConnected(false);
-        terminalLineRef.current = "";
         const terminal = interactiveTerminalRef.current;
         terminal?.reset();
         terminal?.clear();
@@ -2492,22 +2506,62 @@ function TerminalPage({ defaultCwd, conversationId }: {
             catch {
                 // The host is not laid out yet; ResizeObserver will retry.
             }
+            const sessionId = interactiveSessionIdRef.current;
+            if (sessionId && terminal.rows > 0 && terminal.cols > 0) {
+                void invoke("resize_interactive_terminal", {
+                    sessionId,
+                    rows: terminal.rows,
+                    cols: terminal.cols,
+                }).catch(() => { });
+            }
         };
         fit();
         const observer = new ResizeObserver(() => fit());
         observer.observe(host);
-        const dataDisposable = terminal.onData((data) => terminalDataRef.current(data));
+        const dataDisposable = terminal.onData((data) => {
+            const sessionId = interactiveSessionIdRef.current;
+            if (sessionId) {
+                void invoke("write_interactive_terminal", { sessionId, data }).catch(() => { });
+            }
+        });
+        let disposed = false;
+        let unlisten: (() => void) | undefined;
+        void listen<InteractiveTerminalEvent>("interactive-terminal-event", (event) => {
+            const payload = event.payload;
+            if (payload.sessionId !== interactiveSessionIdRef.current)
+                return;
+            if (payload.kind === "output" && payload.data) {
+                terminal.write(new Uint8Array(payload.data));
+                return;
+            }
+            if (payload.kind === "exit") {
+                interactiveSessionIdRef.current = null;
+                setInteractiveConnected(false);
+                terminal.write(`\r\n\r\n${t("ui_377")}\r\n`);
+            }
+        }).then((dispose) => {
+            if (disposed)
+                dispose();
+            else
+                unlisten = dispose;
+        }).catch(() => { });
         interactiveTerminalRef.current = terminal;
         interactiveFitRef.current = fitAddon;
         return () => {
+            disposed = true;
+            unlisten?.();
             observer.disconnect();
             dataDisposable.dispose();
             terminal.dispose();
             interactiveTerminalRef.current = null;
             interactiveFitRef.current = null;
+            const sessionId = interactiveSessionIdRef.current;
+            interactiveSessionIdRef.current = null;
+            if (sessionId) {
+                void invoke("close_interactive_terminal", { sessionId }).catch(() => { });
+            }
         };
     }, []);
-    const kernelPrompt = (dir: string) => shell === "wsl" ? `${dir} $ ` : `PS ${dir}> `;
     const refreshKernelCwd = async () => {
         try {
             const info = await invoke<KernelTerminalInfo>("kernel_terminal_info", {
@@ -2522,70 +2576,6 @@ function TerminalPage({ defaultCwd, conversationId }: {
         }
         catch {
             return terminalCwdRef.current;
-        }
-    };
-    const runKernelLine = async (line: string) => {
-        const terminal = interactiveTerminalRef.current;
-        if (!terminal)
-            return;
-        setInteractiveBusy(true);
-        try {
-            const response = await invoke<TerminalResult>("kernel_terminal_exec", {
-                conversationId,
-                command: line,
-                cwd: terminalCwdRef.current || null,
-                shell,
-                distro: selectedDistro,
-                timeoutMs: 120000,
-                runId: crypto.randomUUID(),
-            });
-            if (response.output)
-                terminal.write(stripAnsi(response.output).replace(/\r?\n/g, "\r\n") + "\r\n");
-            if (response.cancelled)
-                terminal.write(`[${t("ui_042")}]\r\n`);
-            else if (response.timedOut)
-                terminal.write(`[${t("ui_149")}]\r\n`);
-        }
-        catch (err) {
-            terminal.write(errorText(err).replace(/\r?\n/g, "\r\n") + "\r\n");
-        }
-        finally {
-            await refreshKernelCwd();
-            setInteractiveBusy(false);
-            if (interactiveConnectedRef.current) {
-                terminal.write(kernelPrompt(terminalCwdRef.current));
-                terminal.focus();
-            }
-        }
-    };
-    terminalDataRef.current = (data: string) => {
-        const terminal = interactiveTerminalRef.current;
-        if (!terminal || !interactiveConnectedRef.current)
-            return;
-        for (const ch of data) {
-            if (ch === "\r") {
-                terminal.write("\r\n");
-                const line = terminalLineRef.current;
-                terminalLineRef.current = "";
-                if (line.trim())
-                    void runKernelLine(line);
-                else
-                    terminal.write(kernelPrompt(terminalCwdRef.current));
-            }
-            else if (ch === "\x7f") {
-                if (terminalLineRef.current.length > 0) {
-                    terminalLineRef.current = terminalLineRef.current.slice(0, -1);
-                    terminal.write("\b \b");
-                }
-            }
-            else if (ch === "\x03") {
-                terminalLineRef.current = "";
-                terminal.write("^C\r\n" + kernelPrompt(terminalCwdRef.current));
-            }
-            else if (ch >= " ") {
-                terminalLineRef.current += ch;
-                terminal.write(ch);
-            }
         }
     };
     const run = async (event?: FormEvent) => {
@@ -2698,25 +2688,21 @@ function TerminalPage({ defaultCwd, conversationId }: {
         const terminal = interactiveTerminalRef.current;
         if (!terminal)
             return;
+        const sessionId = crypto.randomUUID();
+        interactiveSessionIdRef.current = sessionId;
         setInteractiveBusy(true);
         setInteractiveError(null);
+        terminal.reset();
+        terminal.clear();
+        terminal.focus();
         try {
-            const info = await invoke<KernelTerminalInfo>("kernel_terminal_info", {
-                conversationId,
-                defaultCwd: defaultCwd || null,
+            await invoke<InteractiveTerminalInfo>("start_interactive_terminal", {
+                sessionId,
                 shell,
                 distro: selectedDistro,
+                cwd: cwd.trim() || null,
             });
-            terminal.reset();
-            terminal.clear();
-            terminalCwdRef.current = info.cwd;
-            setCwd(info.cwd);
-            terminalLineRef.current = "";
-            interactiveConnectedRef.current = true;
             setInteractiveConnected(true);
-            const label = info.shell === "wsl" && info.distro ? `wsl (${info.distro})` : info.shell;
-            terminal.write(`Polaris kernel terminal · ${label} · ${info.cwd}\r\n`);
-            terminal.write(kernelPrompt(info.cwd));
             requestAnimationFrame(() => {
                 try {
                     interactiveFitRef.current?.fit();
@@ -2724,8 +2710,38 @@ function TerminalPage({ defaultCwd, conversationId }: {
                 catch {
                     // Ignore transient layout races while the panel is opening.
                 }
-                terminal.focus();
+                const current = interactiveTerminalRef.current;
+                if (current) {
+                    void invoke("resize_interactive_terminal", {
+                        sessionId,
+                        rows: current.rows,
+                        cols: current.cols,
+                    }).catch(() => { });
+                    current.focus();
+                }
             });
+        }
+        catch (err) {
+            if (interactiveSessionIdRef.current === sessionId)
+                interactiveSessionIdRef.current = null;
+            setInteractiveConnected(false);
+            setInteractiveError(errorText(err));
+        }
+        finally {
+            setInteractiveBusy(false);
+        }
+    };
+    const closeInteractive = async () => {
+        if (interactiveBusy)
+            return;
+        const sessionId = interactiveSessionIdRef.current;
+        interactiveSessionIdRef.current = null;
+        setInteractiveConnected(false);
+        setInteractiveBusy(true);
+        setInteractiveError(null);
+        try {
+            if (sessionId)
+                await invoke<boolean>("close_interactive_terminal", { sessionId });
         }
         catch (err) {
             setInteractiveError(errorText(err));
@@ -2733,16 +2749,6 @@ function TerminalPage({ defaultCwd, conversationId }: {
         finally {
             setInteractiveBusy(false);
         }
-    };
-    const closeInteractive = () => {
-        if (interactiveBusy)
-            return;
-        interactiveConnectedRef.current = false;
-        setInteractiveConnected(false);
-        terminalLineRef.current = "";
-        const terminal = interactiveTerminalRef.current;
-        terminal?.reset();
-        terminal?.clear();
     };
     const backgroundStatusLabel = (status: BackgroundTerminalTask["status"]) => status === "running"
         ? t("ui_148") : status === "completed"
@@ -2772,14 +2778,14 @@ function TerminalPage({ defaultCwd, conversationId }: {
         <div className="interactive-terminal-controls terminal-shared-controls">
           <label className="field terminal-shell-field">
             <span>{t("ui_646")}</span>
-            <select value={shell} disabled={interactiveBusy} onChange={(event) => setShell(event.target.value as "powershell" | "wsl")}>
+            <select value={shell} disabled={interactiveBusy || interactiveConnected} onChange={(event) => setShell(event.target.value as "powershell" | "wsl")}>
               <option value="powershell">PowerShell</option>
               <option value="wsl" disabled={wslStatus !== null && !wslUsable}>WSL</option>
             </select>
           </label>
           {shell === "wsl" ? (<label className="field terminal-shell-field">
               <span>{t("ui_647")}</span>
-              <select value={distro} disabled={!wslUsable || interactiveBusy} onChange={(event) => setDistro(event.target.value)}>
+              <select value={distro} disabled={!wslUsable || interactiveBusy || interactiveConnected} onChange={(event) => setDistro(event.target.value)}>
                 {wslStatus?.distros.map((item) => (<option key={item.name} value={item.name}>{item.name}</option>))}
               </select>
             </label>) : null}

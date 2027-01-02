@@ -327,6 +327,32 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
             error: null,
           };
         }
+        if (cmd === "start_interactive_terminal") {
+          window.__interactiveTerminalInputs = [];
+          emitTauri("interactive-terminal-event", {
+            sessionId: args.sessionId,
+            kind: "output",
+            data: Array.from(new TextEncoder().encode("Mock ConPTY ready\r\nPS> ")),
+          });
+          return {
+            sessionId: args.sessionId,
+            shell: args.shell ?? "powershell",
+            distro: args.distro ?? null,
+            cwd: args.cwd ?? "C:\\Users\\demo",
+            pid: 4242,
+          };
+        }
+        if (cmd === "write_interactive_terminal") {
+          window.__interactiveTerminalInputs = [...(window.__interactiveTerminalInputs ?? []), args.data];
+          emitTauri("interactive-terminal-event", {
+            sessionId: args.sessionId,
+            kind: "output",
+            data: Array.from(new TextEncoder().encode(`\r\nmock-input:${JSON.stringify(args.data)}\r\nPS> `)),
+          });
+          return null;
+        }
+        if (cmd === "resize_interactive_terminal") return null;
+        if (cmd === "close_interactive_terminal") return true;
         if (cmd === "kernel_terminal_info") {
           const shell = args.shell === "wsl" ? "wsl" : "powershell";
           return {
@@ -1665,7 +1691,7 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
   await browser.close();
 }
 
-// 23) The terminal panel is a view of the conversation's kernel terminal.
+// 23) Persistent interactive terminal renders xterm content and forwards keyboard input.
 {
   const { browser, page, errors } = await open(makeMocks());
   await page.waitForTimeout(300);
@@ -1675,14 +1701,14 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
   const xterm = page.locator(".interactive-terminal-host .xterm");
   await xterm.waitFor({ timeout: 3000 });
   await page.getByRole("button", { name: "启动终端" }).click();
-  await page.waitForTimeout(400);
+  await page.waitForTimeout(500);
   const panelText = (await page.locator(".interactive-terminal-panel").innerText()).replace(/\s+/g, " ");
   const hostText = await page.locator(".interactive-terminal-host").innerText();
   await page.locator(".xterm-helper-textarea").focus();
   await page.keyboard.type("dir");
   await page.keyboard.press("Enter");
-  await page.waitForTimeout(500);
-  const calls = await page.evaluate(() => window.__kernelTerminalCalls ?? []);
+  await page.waitForTimeout(400);
+  const inputs = await page.evaluate(() => window.__interactiveTerminalInputs ?? []);
   const echoed = await page.locator(".interactive-terminal-host").innerText();
   await page.screenshot({ path: path.join(outDir, "ui-27-interactive-terminal.png") });
   await page.getByRole("button", { name: "关闭终端" }).click();
@@ -1694,11 +1720,11 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
     "started:",
     panelText.includes("当前 Shell：powershell"),
     "banner:",
-    hostText.includes("Polaris kernel terminal"),
+    hostText.includes("Mock ConPTY ready"),
     "forwarded:",
-    calls.some((call) => call.command === "dir" && call.conversationId === "default"),
+    inputs.join("").includes("dir"),
     "echoed:",
-    echoed.includes("mock output: dir"),
+    echoed.includes("mock-input:"),
     "closed:",
     (await page.getByRole("button", { name: "启动终端" }).count()) === 1,
     "errors:",

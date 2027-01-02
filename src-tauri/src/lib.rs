@@ -31,6 +31,7 @@ pub struct AppState {
     pub pauses: Mutex<HashMap<String, Arc<AtomicBool>>>,
     pub terminal_cancellations: Mutex<HashMap<String, Arc<AtomicBool>>>,
     pub background_terminals: Mutex<HashMap<String, Arc<terminal::BackgroundTerminalHandle>>>,
+    pub interactive_terminal: Mutex<Option<terminal::InteractiveTerminalSession>>,
     pub kernel_terminal: Arc<kernel_terminal::KernelTerminal>,
     pub auto_memory: Arc<auto_memory::AutoMemoryRuntime>,
 }
@@ -94,6 +95,7 @@ pub fn run() {
                 pauses: Mutex::new(HashMap::new()),
                 terminal_cancellations: Mutex::new(HashMap::new()),
                 background_terminals: Mutex::new(HashMap::new()),
+                interactive_terminal: Mutex::new(None),
                 kernel_terminal: Arc::new(kernel_terminal::KernelTerminal::default()),
                 auto_memory: Arc::new(auto_memory::AutoMemoryRuntime::default()),
             });
@@ -152,6 +154,10 @@ pub fn run() {
             terminal::list_background_terminal_tasks,
             terminal::cancel_background_terminal_task,
             terminal::clear_finished_background_terminal_tasks,
+            terminal::start_interactive_terminal,
+            terminal::write_interactive_terminal,
+            terminal::resize_interactive_terminal,
+            terminal::close_interactive_terminal,
             kernel_terminal::kernel_terminal_info,
             kernel_terminal::kernel_terminal_exec,
             wsl::wsl_status,
