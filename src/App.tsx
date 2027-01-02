@@ -6,7 +6,7 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { check as checkForUpdate } from "@tauri-apps/plugin-updater";
 import { register as registerGlobalShortcut, unregister as unregisterGlobalShortcut } from "@tauri-apps/plugin-global-shortcut";
-import { Bell, BrainCircuit, Check, ChevronDown, Copy, Database, Download, Eye, EyeOff, HardDriveDownload, Mic, Minus, Palette, Paperclip, Plus, RefreshCw, RotateCcw, Save, Send, Server, Settings, Shapes, Sparkles, Square, SquareTerminal, Trash2, Upload, X, } from "lucide-react";
+import { Bell, BrainCircuit, Check, ChevronDown, Copy, Download, Eye, EyeOff, Info, Mic, Minus, Palette, Paperclip, Plus, RefreshCw, Save, Send, Server, Settings, Shapes, Sparkles, Square, SquareTerminal, Trash2, Upload, X, } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { Terminal as XTerm } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
@@ -14,7 +14,7 @@ import "@xterm/xterm/css/xterm.css";
 import "./App.css";
 import "./visual-refresh.css";
 import "./minimal.css";
-type SettingsTab = "provider" | "data" | "memory" | "terminal" | "capabilities" | "appearance" | "reminders";
+type SettingsTab = "provider" | "memory" | "terminal" | "capabilities" | "appearance" | "reminders" | "about";
 type ThemeId = "navy" | "mist" | "clay" | "ink" | "violet";
 type ThemePreset = {
     id: ThemeId;
@@ -92,12 +92,12 @@ type SettingsTabInfo = {
 };
 const SETTINGS_TABS: SettingsTabInfo[] = [
     { id: "provider", label: t("ui_011"), icon: Server, hint: t("ui_012") },
-    { id: "data", label: t("ui_013"), icon: Database, hint: t("ui_014") },
     { id: "memory", label: t("ui_015"), icon: BrainCircuit, hint: t("ui_016") },
     { id: "terminal", label: t("ui_019"), icon: SquareTerminal, hint: t("ui_020") },
     { id: "capabilities", label: t("ui_021"), icon: Shapes, hint: t("ui_022") },
     { id: "appearance", label: t("ui_023"), icon: Palette, hint: t("ui_024") },
     { id: "reminders", label: t("ui_441"), icon: Bell, hint: t("ui_442") },
+    { id: "about", label: t("ui_013"), icon: Info, hint: t("ui_014") },
 ];
 type Overview = {
     version: string;
@@ -131,23 +131,6 @@ type Capability = {
     health: string;
     createdAt: string;
     updatedAt: string;
-};
-type AuditEntry = {
-    id: number;
-    ts: string;
-    taskId: string | null;
-    actor: string;
-    action: string;
-    risk: string | null;
-    decision: string | null;
-    detail: unknown;
-};
-type AuditExportReport = {
-    fileName: string;
-    path: string;
-    entryCount: number;
-    redactedEntries: number;
-    exportedAt: string;
 };
 type TerminalResult = {
     output: string;
@@ -227,52 +210,6 @@ type AutoMemoryRunReport = {
     failed: number;
     message: string | null;
     results: AutoMemoryRunItem[];
-};
-type BackupInfo = {
-    fileName: string;
-    createdAt: string;
-    sizeBytes: number;
-};
-type RestoreReport = {
-    restoredFrom: string;
-    safetyBackup: string;
-};
-type FileBackupInfo = {
-    id: number;
-    taskId: string | null;
-    path: string;
-    previousExisted: boolean;
-    sizeBytes: number;
-    createdAt: string;
-    restoredAt: string | null;
-};
-type FileBackupRestoreResult = {
-    backupId: number;
-    path: string;
-    restoredExistingFile: boolean;
-};
-type AgentRunView = {
-    id: number;
-    taskId: string;
-    taskTitle: string | null;
-    traceId: string;
-    model: string;
-    startedAt: string;
-    finishedAt: string | null;
-    status: string;
-    estimatedTokens: number;
-    promptTokens: number | null;
-    completionTokens: number | null;
-    totalTokens: number | null;
-    messageCount: number;
-    tools: string[];
-    error: string | null;
-};
-type DiagnosticExportReport = {
-    fileName: string;
-    path: string;
-    runCount: number;
-    exportedAt: string;
 };
 type AgentToolCall = {
     id: string;
@@ -3604,24 +3541,7 @@ function ProviderSettingsPage() {
         </div>) : null}
     </div>);
 }
-function DataSettingsPage({ overview, refreshOverview, }: {
-    overview: Overview | null;
-    refreshOverview: () => Promise<void>;
-}) {
-    const [audit, setAudit] = useState<AuditEntry[]>([]);
-    const [backups, setBackups] = useState<BackupInfo[]>([]);
-    const [backupBusy, setBackupBusy] = useState(false);
-    const [restoreBusy, setRestoreBusy] = useState<string | null>(null);
-    const [backupNotice, setBackupNotice] = useState<string | null>(null);
-    const [fileBackups, setFileBackups] = useState<FileBackupInfo[]>([]);
-    const [fileRestoreBusy, setFileRestoreBusy] = useState<number | null>(null);
-    const [fileRestoreNotice, setFileRestoreNotice] = useState<string | null>(null);
-    const [runs, setRuns] = useState<AgentRunView[]>([]);
-    const [diagnosticBusy, setDiagnosticBusy] = useState(false);
-    const [diagnosticNotice, setDiagnosticNotice] = useState<string | null>(null);
-    const [auditExportBusy, setAuditExportBusy] = useState(false);
-    const [auditExportNotice, setAuditExportNotice] = useState<string | null>(null);
-    const [error, setError] = useState<string | null>(null);
+function AboutSettingsPage() {
     const [updateState, setUpdateState] = useState<"idle" | "checking" | "latest" | "available" | "installing" | "installed" | "error">("idle");
     const [updateInfo, setUpdateInfo] = useState<{
         version: string;
@@ -3632,134 +3552,6 @@ function DataSettingsPage({ overview, refreshOverview, }: {
     const [updateError, setUpdateError] = useState<string | null>(null);
     const [updateNotice, setUpdateNotice] = useState<string | null>(null);
     const pendingUpdateRef = useRef<Awaited<ReturnType<typeof checkForUpdate>>>(null);
-    const loadData = useCallback(async () => {
-        try {
-            const [auditEntries, backupEntries, fileBackupEntries, runEntries] = await Promise.all([
-                invoke<AuditEntry[]>("list_audit_log", { limit: 40 }),
-                invoke<BackupInfo[]>("list_backups"),
-                invoke<FileBackupInfo[]>("list_file_backups", { limit: 20 }),
-                invoke<AgentRunView[]>("list_agent_runs", { limit: 20 }),
-            ]);
-            setAudit(auditEntries);
-            setBackups(backupEntries);
-            setFileBackups(fileBackupEntries);
-            setRuns(runEntries);
-            setError(null);
-        }
-        catch (err) {
-            setError(errorText(err));
-        }
-    }, []);
-    useEffect(() => {
-        void loadData();
-    }, [loadData]);
-    const createBackup = async () => {
-        if (backupBusy)
-            return;
-        setBackupBusy(true);
-        setError(null);
-        setBackupNotice(null);
-        try {
-            const info = await invoke<BackupInfo>("create_backup");
-            setBackupNotice(t("ui_273", { p0: info.fileName, p1: Math.max(1, Math.round(info.sizeBytes / 1024)) }));
-            setBackups(await invoke<BackupInfo[]>("list_backups"));
-        }
-        catch (err) {
-            setError(errorText(err));
-        }
-        finally {
-            setBackupBusy(false);
-        }
-    };
-    const restoreBackup = async (backup: BackupInfo) => {
-        if (restoreBusy)
-            return;
-        if (!window.confirm(t("ui_274", { p0: backup.fileName }))) {
-            return;
-        }
-        setRestoreBusy(backup.fileName);
-        setError(null);
-        setBackupNotice(null);
-        try {
-            const result = await invoke<RestoreReport>("restore_backup", { fileName: backup.fileName });
-            setBackupNotice(t("ui_275", { p0: result.restoredFrom, p1: result.safetyBackup }));
-            await Promise.all([loadData(), refreshOverview()]);
-        }
-        catch (err) {
-            setError(errorText(err));
-        }
-        finally {
-            setRestoreBusy(null);
-        }
-    };
-    const restoreFileBackup = async (backup: FileBackupInfo) => {
-        if (fileRestoreBusy !== null)
-            return;
-        const prompt = backup.previousExisted
-            ? t("ui_276", { p0: backup.path }) : t("ui_277", { p0: backup.path });
-        if (!window.confirm(t("ui_278", { p0: prompt }))) {
-            return;
-        }
-        setFileRestoreBusy(backup.id);
-        setError(null);
-        setFileRestoreNotice(null);
-        try {
-            const result = await invoke<FileBackupRestoreResult>("restore_file_backup", {
-                id: backup.id,
-            });
-            setFileRestoreNotice(result.restoredExistingFile
-                ? t("ui_279", { p0: result.path }) : t("ui_280", { p0: result.path }));
-            await loadData();
-        }
-        catch (err) {
-            setError(errorText(err));
-        }
-        finally {
-            setFileRestoreBusy(null);
-        }
-    };
-    const exportDiagnostics = async () => {
-        if (diagnosticBusy)
-            return;
-        setDiagnosticBusy(true);
-        setError(null);
-        setDiagnosticNotice(null);
-        try {
-            const report = await invoke<DiagnosticExportReport>("export_diagnostics");
-            setDiagnosticNotice(t("ui_281", { p0: report.fileName, p1: report.runCount }));
-            await loadData();
-        }
-        catch (err) {
-            setError(errorText(err));
-        }
-        finally {
-            setDiagnosticBusy(false);
-        }
-    };
-    const exportAuditLog = async () => {
-        if (auditExportBusy)
-            return;
-        setAuditExportBusy(true);
-        setError(null);
-        setAuditExportNotice(null);
-        try {
-            const report = await invoke<AuditExportReport>("export_audit_log");
-            setAuditExportNotice(t("ui_282", { p0: report.fileName, p1: report.entryCount, p2: report.redactedEntries }));
-            await loadData();
-        }
-        catch (err) {
-            setError(errorText(err));
-        }
-        finally {
-            setAuditExportBusy(false);
-        }
-    };
-    const runStatusLabel = (status: string) => status === "completed"
-        ? t("ui_041") : status === "awaiting_approval"
-        ? t("ui_071") : status === "cancelled"
-        ? t("ui_042") : status === "error"
-        ? t("ui_150") : status === "running"
-        ? t("ui_148") : status;
     const checkUpdates = async () => {
         if (updateState === "checking" || updateState === "installing")
             return;
@@ -3807,23 +3599,6 @@ function DataSettingsPage({ overview, refreshOverview, }: {
         }
     };
     return (<div className="page-stack">
-      {overview ? (<div className="stats-grid">
-          <div className="stat-card">
-            <span className="small muted">{t("ui_099")}</span>
-            <strong>{overview.memoryCount}</strong>
-          </div>
-          <div className="stat-card">
-            <span className="small muted">{t("ui_285")}</span>
-            <strong>{overview.taskCount}</strong>
-          </div>
-          <div className="stat-card">
-            <span className="small muted">{t("ui_286")}</span>
-            <strong>{overview.version}</strong>
-          </div>
-        </div>) : null}
-
-      {error ? <Notice tone="error">{error}</Notice> : null}
-
       <section className="panel update-panel">
         <div className="panel-header">
           <div>
@@ -3845,180 +3620,7 @@ function DataSettingsPage({ overview, refreshOverview, }: {
           </div>) : null}
         {updateState === "installing" ? <p className="small muted">{t("ui_295")}</p> : null}
         {updateState === "installed" && updateNotice ? (<Notice tone="ok">{updateNotice}</Notice>) : null}
-        {updateError ? <Notice tone="error">{updateError}</Notice> : null}
-      </section>
-
-      <section className="panel">
-        <div className="panel-header">
-          <div>
-            <h3>{t("ui_296")}</h3>
-            <p className="muted">{t("ui_297")}</p>
-          </div>
-          <button className="button button-small" type="button" disabled={diagnosticBusy} onClick={() => void exportDiagnostics()}>
-            <HardDriveDownload size={14}/>
-            {diagnosticBusy ? t("ui_298") : t("ui_299")}
-          </button>
-        </div>
-        {diagnosticNotice ? (<div className="export-notice">
-            <Notice tone="ok">{diagnosticNotice}</Notice>
-          </div>) : null}
-        {runs.length === 0 ? (<Empty title={t("ui_300")}>{t("ui_301")}</Empty>) : (<div className="backup-list">
-            {runs.map((run) => (<div className="backup-row" key={run.id}>
-                <div className="backup-copy">
-                  <strong className="mono">{run.traceId}</strong>
-                  <span className="small muted">
-                    {run.taskTitle || t("ui_032")} · {formatDate(run.startedAt)}
-                    {run.finishedAt ? ` → ${formatDate(run.finishedAt)}` : ""}
-                    {run.totalTokens !== null && run.totalTokens !== undefined
-                    ? <>{t("ui_644")} {run.totalTokens}{t("ui_645", { p0: String(run.promptTokens ?? 0), p1: String(run.completionTokens ?? 0) })}</>
-                    : <>{t("ui_302")} {run.estimatedTokens} tokens</>}
-                    {" · "}{run.messageCount}{t("ui_303")}{run.tools.length > 0 ? t("ui_304", { p0: run.tools.join("、") }) : ""}
-                  </span>
-                  {run.error ? <span className="small muted">{t("ui_305")}{run.error}</span> : null}
-                </div>
-                <Tag tone={run.status === "completed"
-                    ? "ok"
-                    : run.status === "error"
-                        ? "warn"
-                        : "neutral"}>
-                  {runStatusLabel(run.status)}
-                </Tag>
-              </div>))}
-          </div>)}
-      </section>
-
-      <section className="panel">
-        <div className="panel-header">
-          <div>
-            <h3>{t("ui_306")}</h3>
-            <p className="muted">{t("ui_307")}</p>
-          </div>
-        </div>
-        <dl className="kv">
-          <dt>{t("ui_308")}</dt>
-          <dd className="mono">{overview?.dbPath ?? t("ui_309")}</dd>
-          <dt>{t("ui_310")}</dt>
-          <dd className="mono">{overview?.defaultCwd ?? "-"}</dd>
-          <dt>{t("ui_011")}</dt>
-          <dd>{t("ui_311")}</dd>
-          <dt>MCP / Skill</dt>
-          <dd>{t("ui_314")}</dd>
-        </dl>
-      </section>
-
-      <section className="panel">
-        <div className="panel-header">
-          <div>
-            <h3>{t("ui_315")}</h3>
-            <p className="muted">{t("ui_316")}</p>
-          </div>
-          <button className="button button-small" type="button" disabled={backupBusy} onClick={() => void createBackup()}>
-            <HardDriveDownload size={15}/>
-            {backupBusy ? t("ui_317") : t("ui_318")}
-          </button>
-        </div>
-        {backupNotice ? <div className="export-notice"><Notice tone="ok">{backupNotice}</Notice></div> : null}
-        {backups.length === 0 ? (<Empty title={t("ui_319")}>{t("ui_320")}</Empty>) : (<div className="backup-list">
-            {backups.map((backup) => (<div className="backup-row" key={backup.fileName}>
-                <div className="backup-copy">
-                  <strong className="mono">{backup.fileName}</strong>
-                  <span className="small muted">
-                    {formatDate(backup.createdAt)} · {Math.max(1, Math.round(backup.sizeBytes / 1024))} KB
-                  </span>
-                </div>
-                <button className="button button-small" type="button" disabled={restoreBusy !== null} onClick={() => void restoreBackup(backup)}>
-                  <RotateCcw size={13}/>
-                  {restoreBusy === backup.fileName ? t("ui_321") : t("ui_322")}
-                </button>
-              </div>))}
-          </div>)}
-      </section>
-
-      <section className="panel">
-        <div className="panel-header">
-          <div>
-            <h3>{t("ui_323")}</h3>
-            <p className="muted">{t("ui_324")}</p>
-          </div>
-        </div>
-        {fileRestoreNotice ? (<div className="export-notice">
-            <Notice tone="ok">{fileRestoreNotice}</Notice>
-          </div>) : null}
-        {fileBackups.length === 0 ? (<Empty title={t("ui_325")}>{t("ui_326")}</Empty>) : (<div className="backup-list">
-            {fileBackups.map((backup) => (<div className="backup-row" key={backup.id}>
-                <div className="backup-copy">
-                  <strong className="mono">{backup.path}</strong>
-                  <span className="small muted">
-                    {formatDate(backup.createdAt)} ·{" "}
-                    {backup.previousExisted
-                    ? t("ui_327", { p0: Math.max(1, Math.round(backup.sizeBytes / 1024)) }) : t("ui_328")}
-                    {backup.restoredAt ? t("ui_329", { p0: formatDate(backup.restoredAt) }) : ""}
-                  </span>
-                </div>
-                <button className="button button-small" type="button" disabled={fileRestoreBusy !== null || backup.restoredAt !== null} onClick={() => void restoreFileBackup(backup)}>
-                  <RotateCcw size={13}/>
-                  {backup.restoredAt
-                    ? t("ui_330") : fileRestoreBusy === backup.id
-                    ? t("ui_331") : t("ui_332")}
-                </button>
-              </div>))}
-          </div>)}
-      </section>
-
-      <section className="panel">
-        <div className="panel-header">
-          <div>
-            <h3>{t("ui_333")}</h3>
-            <p className="muted">{t("ui_334")}</p>
-          </div>
-        </div>
-        <ul className="check-list">
-          <li className="done">{t("ui_335")}</li>
-          <li className="done">{t("ui_336")}</li>
-          <li className="done">{t("ui_337")}</li>
-          <li className="done">{t("ui_338")}</li>
-          <li className="done">{t("ui_339")}</li>
-          <li className="done">{t("ui_340")}</li>
-          <li className="done">{t("ui_341")}</li>
-          <li className="done">{t("ui_342")}</li>
-        </ul>
-      </section>
-
-      <section className="panel">
-        <div className="panel-header">
-          <div>
-            <h3>{t("ui_343")}</h3>
-            <p className="muted">{t("ui_344")}</p>
-          </div>
-          <div className="header-actions">
-            <button className="button button-ghost button-small" type="button" disabled={auditExportBusy} onClick={() => void exportAuditLog()}>
-              <HardDriveDownload size={13}/>
-              {auditExportBusy ? t("ui_298") : t("ui_345")}
-            </button>
-            <button className="button button-ghost button-small" type="button" onClick={() => void loadData()}>
-              <RefreshCw size={13}/>{t("ui_190")}
-            </button>
-          </div>
-        </div>
-        {auditExportNotice ? (<div className="export-notice">
-            <Notice tone="ok">{auditExportNotice}</Notice>
-          </div>) : null}
-        {audit.length === 0 ? (<Empty title={t("ui_346")}>{t("ui_347")}</Empty>) : (<div className="audit-list">
-            {audit.map((entry) => (<details className="audit-row" key={entry.id}>
-                <summary>
-                  <span className="audit-main">
-                    <Tag tone={entry.decision === "denied" ? "warn" : "neutral"}>{entry.action}</Tag>
-                    <span className="small muted">
-                      {entry.actor}
-                      {entry.risk ? ` · ${entry.risk}` : ""}
-                      {entry.decision ? ` · ${entry.decision}` : ""}
-                    </span>
-                  </span>
-                  <span className="small muted">{formatDate(entry.ts)}</span>
-                </summary>
-                {entry.detail ? <pre className="audit-detail">{JSON.stringify(entry.detail, null, 2)}</pre> : null}
-              </details>))}
-          </div>)}
+        {updateError ? (<Notice tone="error">{updateError}</Notice>) : null}
       </section>
     </div>);
 }
@@ -4181,7 +3783,7 @@ function SettingsHub({ tab, onTabChange, overview, refreshOverview, theme, onThe
             </header>
             <div className="settings-body">
               {tab === "provider" ? <ProviderSettingsPage /> : null}
-              {tab === "data" ? <DataSettingsPage overview={overview} refreshOverview={refreshOverview}/> : null}
+              {tab === "about" ? <AboutSettingsPage /> : null}
               {tab === "memory" ? <MemoryPage refreshOverview={refreshOverview}/> : null}
               {tab === "terminal" ? <TerminalPage defaultCwd={overview?.defaultCwd ?? ""} conversationId={activeTaskId ?? "default"}/> : null}
               {tab === "capabilities" ? <CapabilitiesPage /> : null}

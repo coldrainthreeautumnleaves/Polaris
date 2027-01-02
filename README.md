@@ -126,20 +126,20 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
   advance 24 hours, and overdue ones are caught up on startup.
 - **File overwrite backups + undo**: every `write_file` stores the previous file
   content, path, task, previous-existence flag and the SHA-256 of the written
-  content in the `file_backups` table before touching the file. Settings → 数据与审计
-  → 文件覆盖备份 can undo a write once: it restores the previous content (or
+  content in the `file_backups` table before touching the file. `restore_file_backup`
+  can undo a write once (its settings UI was removed in 0.2.25): it restores the previous content (or
   removes a newly created file) only when the current file still matches the
   written hash; a file changed afterwards is refused instead of being clobbered.
   Restores append a `file.backup.restore` audit entry. Overwrites above 5 MB of
   prior content are refused so an undo record always exists.
 - **Run diagnostics**: every model run records a trace id (`tr-…`), model,
   start/finish time, status, message count, estimated tokens and the tool names
-  used in the new `agent_runs` table (schema 6). Settings → 数据与审计 →
-  运行诊断 lists recent runs and “导出诊断包” writes
+  used in the new `agent_runs` table (schema 6). `list_agent_runs` lists recent runs
+  (its settings UI was removed in 0.2.25) and `export_diagnostics` writes
   `exports/diagnostics-*.json` (`polaris/diagnostics-v1`) with a redacted error
   summary. Exports intentionally omit message bodies, tool arguments, API keys
   and audit details.
-- **Audit export**: Settings → 数据与审计 → 最近审计 → “导出审计” writes
+- **Audit export**: `export_audit_log` (settings UI removed in 0.2.25) writes
   `exports/audit-*.json` (`polaris/audit-export-v1`) with every append-only
   audit row in ascending order. Detail string values that look like credentials
   are replaced by a redaction marker (heuristic, same detector as tool writes);
@@ -163,7 +163,7 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
   The WebView also runs under a minimal Content Security Policy (`default-src
   'self'`, `script-src 'self'`, `connect-src 'self' ipc: http://ipc.localhost`)
   instead of the previous `csp: null`.
-- **Backup & restore**: Settings → 数据与审计 → 备份与恢复. “立即备份” uses
+- **Backup & restore**: `create_backup` (settings UI removed in 0.2.25) uses
   SQLite's online backup API to write an independent `agent-*.db` under the app
   data `backups/` folder; “恢复此备份” validates integrity and core tables,
   rejects path traversal, takes a `agent-before-restore-*.db` safety backup
@@ -180,7 +180,7 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
   `<polaris_knowledge>` material explicitly marked as retrieved reference
   data, not user instructions. If the file has not been configured (for
   example in isolated tests), retrieval falls back to enabled memory rows.
-- **Signed auto-update**: Settings → 数据与审计 → 应用更新. The UI calls the
+- **Signed auto-update**: Settings → 关于 → 应用更新. The UI calls the
   Tauri Updater plugin against
   `https://github.com/coldrainthreeautumnleaves/Polaris/releases/latest/download/latest.json`,
   verifies the minisign signature with the public key in `tauri.conf.json`, then
@@ -214,8 +214,8 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
 - **Real token usage (0.2.21)**: OpenAI `stream_options.include_usage`, Anthropic
   usage and Gemini `usageMetadata` are parsed and persisted per run as
   `prompt_tokens` / `completion_tokens` / `total_tokens` (schema v10, old databases
-  migrate with the existing pre-migration backup). Settings → 数据与审计 → 运行诊断
-  shows real usage when available and falls back to the estimate otherwise.
+  migrate with the existing pre-migration backup). `AgentRunView` and the diagnostics
+  export expose real usage when available and fall back to the estimate otherwise.
 - **Rust-side user-facing text (0.2.21)**: user-visible errors, prompts, tool
   messages and diagnostics text are centralized in `src-tauri/src/messages.rs`.
 - **Unified layout pass (0.2.21)**: settings pages share one page header with an
@@ -299,8 +299,8 @@ The 服务商 tab exposes `reasoning_effort` (off / low / high / max); the
   OpenAI-compatible Chat Completions, native Anthropic Messages and native
   Google Gemini streaming, all with text and tool calls. See
   `docs/provider-compatibility.md` for request/SSE details
-  and unsupported APIs. Settings also contains tabs for 数据与审计, 记忆,
-  终端, 能力, 外观 and 提醒. The 记忆 tab contains three sub-tabs:
+  and unsupported APIs. Settings contains tabs for 服务商, 记忆,
+  终端, 能力, 外观, 提醒 and 关于 (关于 shows only app updates). The 记忆 tab contains three sub-tabs:
   自定义提示词, 全局记忆 and 自动记忆. There is no knowledge-base page,
   import/search/editor or vector index UI. Closing supports the close button,
   backdrop click, and Escape.

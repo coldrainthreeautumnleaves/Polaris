@@ -690,8 +690,8 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
   );
   await page.keyboard.press("Escape");
   await page.waitForTimeout(150);
-  for (const tab of ["data", "memory", "terminal", "capabilities", "appearance"]) {
-    await page.locator(".settings-tab").filter({ hasText: { data: "数据与审计", memory: "记忆", terminal: "终端", capabilities: "能力", appearance: "外观" }[tab] }).click();
+  for (const tab of ["about", "memory", "terminal", "capabilities", "appearance"]) {
+    await page.locator(".settings-tab").filter({ hasText: { about: "关于", memory: "记忆", terminal: "终端", capabilities: "能力", appearance: "外观" }[tab] }).click();
     await page.waitForTimeout(250);
     await page.screenshot({ path: path.join(outDir, `ui-03-settings-${tab}.png`) });
     console.log(`tab ${tab}:`, (await page.locator(".settings-content").innerText()).slice(0, 300));
@@ -1289,7 +1289,7 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
   const { browser, page, errors } = await open(makeMocks());
   await page.waitForTimeout(250);
   await page.locator(".sidebar-settings-button").click();
-  await page.locator(".settings-tab").filter({ hasText: "数据与审计" }).click();
+  await page.locator(".settings-tab").filter({ hasText: "关于" }).click();
   await page.waitForTimeout(150);
   await page.getByRole("button", { name: "检查更新" }).click();
   await page.waitForTimeout(200);
@@ -1379,52 +1379,6 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
     "errors:",
     errors,
   );
-  await browser.close();
-}
-
-// 16) Undo a file overwrite from Data & Audit.
-{
-  const mocks = makeMocks();
-  mocks.list_file_backups = [
-    {
-      id: 77,
-      taskId: null,
-      path: "notes/readme.txt",
-      previousExisted: true,
-      sizeBytes: 6,
-      createdAt: now,
-      restoredAt: null,
-    },
-  ];
-  const { browser, page, errors } = await open(mocks);
-  await page.waitForTimeout(250);
-  await page.locator(".sidebar-settings-button").click();
-  await page.locator(".settings-tab").filter({ hasText: "数据与审计" }).click();
-  await page.waitForTimeout(300);
-  const panel = page.locator(".settings-content");
-  const visible = (await panel.innerText()).includes("文件覆盖备份");
-  const undoButton = page.getByRole("button", { name: "撤销覆盖" });
-  const enabledBefore = await undoButton.isEnabled();
-  page.once("dialog", async (dialog) => {
-    console.log("file-backup-dialog:", dialog.message().split("\n")[0]);
-    await dialog.accept();
-  });
-  await undoButton.click();
-  await page.waitForTimeout(350);
-  const afterText = (await panel.innerText()).replace(/\s+/g, " ");
-  console.log(
-    "file-backup-undo:",
-    visible,
-    "enabledBefore:",
-    enabledBefore,
-    "notice:",
-    afterText.includes("已恢复「notes/readme.txt」的写入前内容。"),
-    "restoredDisabled:",
-    await page.getByRole("button", { name: "已撤销" }).isDisabled(),
-    "errors:",
-    errors,
-  );
-  await page.screenshot({ path: path.join(outDir, "ui-19-file-backup-restored.png") });
   await browser.close();
 }
 
@@ -1574,7 +1528,7 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
   let modalWidth = 0;
   let modalWithinViewport = true;
   let modalBottomWithinViewport = true;
-  for (const tab of ["服务商", "数据与审计", "记忆", "终端", "能力", "外观", "提醒"]) {
+  for (const tab of ["服务商", "关于", "记忆", "终端", "能力", "外观", "提醒"]) {
     await page.locator(".settings-tab").filter({ hasText: tab }).click();
     await page.waitForTimeout(160);
     const metrics = await page.evaluate(() => {
@@ -1613,91 +1567,6 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
   await page.waitForTimeout(160);
   await page.screenshot({ path: path.join(outDir, "ui-23-reflow-640-memory.png") });
   console.log("reflow-640:", JSON.stringify(chatMetrics), JSON.stringify({ ...settingsMetrics, contentOverflow: tabContentOverflow }), "errors:", errors);
-  await browser.close();
-}
-
-// 20) Run diagnostics show trace/token/tool metadata and export.
-{
-  const mocks = makeMocks();
-  mocks.list_agent_runs = [
-    {
-      id: 11,
-      taskId: "task-1",
-      taskTitle: "健康检查",
-      traceId: "tr-test-001",
-      model: "test-model",
-      startedAt: now,
-      finishedAt: now,
-      status: "completed",
-      estimatedTokens: 321,
-      messageCount: 4,
-      tools: ["run_terminal"],
-      error: null,
-    },
-  ];
-  const { browser, page, errors } = await open(mocks);
-  await page.waitForTimeout(250);
-  await page.locator(".sidebar-settings-button").click();
-  await page.locator(".settings-tab").filter({ hasText: "数据与审计" }).click();
-  await page.waitForTimeout(300);
-  const content = page.locator(".settings-content");
-  const before = (await content.innerText()).replace(/\s+/g, " ");
-  const hasRun =
-    before.includes("运行诊断") &&
-    before.includes("tr-test-001") &&
-    before.includes("321 tokens") &&
-    before.includes("run_terminal");
-  await page.getByRole("button", { name: "导出诊断包" }).click();
-  await page.waitForTimeout(300);
-  const after = (await content.innerText()).replace(/\s+/g, " ");
-  console.log(
-    "diagnostics:",
-    "hasRun:",
-    hasRun,
-    "exported:",
-    after.includes("已导出诊断包：diagnostics-test.json"),
-    "errors:",
-    errors,
-  );
-  await page.screenshot({ path: path.join(outDir, "ui-24-diagnostics.png") });
-  await browser.close();
-}
-
-// 21) Export the append-only audit log with a redaction report.
-{
-  const mocks = makeMocks();
-  mocks.list_audit_log = [
-    {
-      id: 9,
-      ts: now,
-      taskId: null,
-      actor: "user",
-      action: "terminal.exec",
-      risk: "L2",
-      decision: "allowed",
-      detail: { command: "Get-ChildItem" },
-    },
-  ];
-  const { browser, page, errors } = await open(mocks);
-  await page.waitForTimeout(250);
-  await page.locator(".sidebar-settings-button").click();
-  await page.locator(".settings-tab").filter({ hasText: "数据与审计" }).click();
-  await page.waitForTimeout(300);
-  const content = page.locator(".settings-content");
-  const before = (await content.innerText()).replace(/\s+/g, " ");
-  await page.getByRole("button", { name: "导出审计" }).click();
-  await page.waitForTimeout(300);
-  const after = (await content.innerText()).replace(/\s+/g, " ");
-  console.log(
-    "audit-export:",
-    "rowVisible:",
-    before.includes("terminal.exec"),
-    "exported:",
-    after.includes("已导出审计日志：audit-export-test.json（1 条，脱敏 1 条）。"),
-    "errors:",
-    errors,
-  );
-  await page.screenshot({ path: path.join(outDir, "ui-25-audit-export.png") });
   await browser.close();
 }
 
@@ -2413,7 +2282,7 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
   targets.push(["chat", await auditTargets()]);
   await page.locator(".sidebar-settings-button").click();
   await page.waitForTimeout(250);
-  for (const [tab, name] of [["provider", "服务商"], ["data", "数据与审计"], ["memory", "记忆"], ["terminal", "终端"], ["capabilities", "能力"], ["appearance", "外观"], ["reminders", "提醒"]]) {
+  for (const [tab, name] of [["provider", "服务商"], ["about", "关于"], ["memory", "记忆"], ["terminal", "终端"], ["capabilities", "能力"], ["appearance", "外观"], ["reminders", "提醒"]]) {
     await page.locator(".settings-tab").filter({ hasText: name }).click();
     await page.waitForTimeout(200);
     targets.push([tab, await auditTargets()]);
