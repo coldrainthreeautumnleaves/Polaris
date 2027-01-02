@@ -317,6 +317,7 @@ pub mod kernel_terminal {
     pub const COMMAND_EMPTY: &str = "命令不能为空";
     pub const CONVERSATION_ID_EMPTY: &str = "对话 ID 不能为空";
     pub const SESSION_STATE_CORRUPTED: &str = "内核终端会话状态已损坏";
+    pub const SESSION_BUSY: &str = "终端会话正在执行上一条命令，请先等待其结束";
     pub const POWERSHELL_NOT_FOUND: &str = "找不到 PowerShell（当前系统未安装或不在 PATH）";
     pub const COMMAND_SESSION_STATE_CORRUPTED: &str = "终端会话状态已损坏";
     pub const SESSION_NOT_FOUND_OR_ENDED: &str = "终端会话不存在或已结束";

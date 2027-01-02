@@ -190,17 +190,10 @@ pub fn sanitized_path_env() -> Option<String> {
         .map(|joined| joined.to_string_lossy().into_owned())
 }
 
-/// One bash command followed by a report of the Linux directory it ended in,
-/// using the same marker protocol as the PowerShell kernel session script.
-pub fn script_for(command: &str) -> String {
-    format!(
-        "{command}\n__polaris_status=$?\nprintf '\\n__POLARIS_CWD__%s\\n' \"$PWD\"\nexit $__polaris_status\n"
-    )
-}
-
 /// Launcher handed to `bash -lc`: the script is base64-encoded so Windows
 /// quoting cannot alter it, and sourced in the current shell so stdin stays
-/// the PTY (for exec_command) and the command's exit status is preserved.
+/// the PTY (for the background terminal) and the command's exit status is
+/// preserved.
 pub fn launcher_for(script: &str) -> String {
     format!(
         "source <(printf %s {} | base64 -d)",

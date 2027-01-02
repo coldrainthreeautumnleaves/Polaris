@@ -608,7 +608,7 @@ dependencies = [
 
 [[package]]
 name = "desktop-agent-platform"
-version = "0.2.28"
+version = "0.2.29"
 dependencies = [
  "chrono",
  "keyring-core",

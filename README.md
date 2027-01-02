@@ -39,11 +39,18 @@ base, and an OpenAI-compatible model adapter (BYOK) in progress.
   (PowerShell / WSL) and WSL distribution selector apply to both tabs; when WSL
   is missing or has no distribution the WSL option is disabled and the reason
   is shown. Closing, restarting or leaving the session ends its process tree.
-  The 单次命令 tab, background tasks and Agent `run_terminal` / `exec_command`
-  run one process per command in per-conversation, per-shell kernel sessions
-  (PowerShell, or WSL through `wsl.exe` + `bash`); within a session `cd` carries
-  over while environment variables do not. Agent tools accept `shell: "wsl"` and
-  an optional `distro`. Sessions live in memory for the current app run only.
+  The 单次命令 tab and Agent `run_terminal` / `exec_command` share long-lived
+  per-conversation, per-shell kernel sessions: one persistent PowerShell or
+  bash driver process (PowerShell, or WSL through `wsl.exe` + `bash`) is started
+  on the first command and reused afterwards. Commands are sent over stdin and
+  delimited by inline markers carrying the exit code and working directory, so
+  once the driver is warm a command turn-around is a few milliseconds instead
+  of a new process start. Working directory, environment variables and runspace
+  state carry over within a session until it ends or the driver exits (for
+  example an `exit` command); the next command then starts a new driver in the
+  last known directory. Background tasks still run as one process per task.
+  Agent tools accept `shell: "wsl"` and an optional `distro`. Sessions live in
+  memory for the current app run only.
 - **Global memory** in local SQLite (schema v9):
   each item is `name + text + enabled`; add, edit, enable/disable, delete and
   export. Enabled items are injected on every turn as long-term background —

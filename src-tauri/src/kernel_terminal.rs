@@ -1,39 +1,37 @@
 //! Kernel terminal: the execution core of the application.
 //!
-//! Every conversation owns one terminal session. Commands the model or the
-//! user run are executed inside that session, so the working directory carries
-//! over from one command to the next within the same conversation, while
-//! different conversations stay isolated from each other.
+//! Every conversation owns one terminal session per shell (PowerShell, or a
+//! WSL distribution). Commands the model or the user run are executed inside
+//! that session, so the working directory carries over from one command to the
+//! next within the same conversation, while different conversations stay
+//! isolated from each other.
 //!
-//! Following the behaviour of the established terminal agents (Claude Code,
-//! Codex, Gemini CLI) only the working directory is allowed to carry over.
-//! Exported environment variables do not persist: a shell that keeps them
-//! accumulates unpredictable state that is hard to reproduce.
-//!
-//! Each command runs as its own PowerShell process started in the session's
-//! current directory. This is deliberate: a long-lived shell cannot read from
-//! a ConPTY reliably, which makes it impossible to know where one command's
-//! output ends. A dedicated process per command gives an exact exit code and
-//! an exact end of output every time, while the session keeps the directory
-//! between commands so the conversation still behaves like one terminal.
+//! Each session keeps one long-lived PowerShell or bash driver process (started
+//! once, then reused) attached to its stdin/stdout pipes. Commands are sent to
+//! the driver as base64 lines and executed in its runspace; the driver prints
+//! begin/end markers around the output and the end marker carries the exit
+//! code and working directory. This keeps a command turn-around in the
+//! millisecond range instead of paying a PowerShell process start per command.
 
-use portable_pty::{Child, ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_system};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::PathBuf;
+use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 /// How long an idle conversation session is kept before it is forgotten.
 const IDLE_RECLAIM: Duration = Duration::from_secs(30 * 60);
 /// Poll interval while a command is running.
-const POLL_INTERVAL: Duration = Duration::from_millis(25);
+const POLL_INTERVAL: Duration = Duration::from_millis(10);
 /// Largest amount of raw output kept for one command.
 const MAX_RAW_OUTPUT_BYTES: usize = 2 * 1024 * 1024;
 /// Hard ceiling for one command even when the caller asks for more.
 const MAX_TIMEOUT_MS: u64 = 3_600_000;
+/// Prefix of the command lines written to a driver process stdin.
+const SHELL_CMD_PREFIX: &str = "__POLARIS_CMD__ ";
 
 /// Callback receiving raw output chunks as a command produces them.
 pub type KernelOutputCallback = Arc<dyn Fn(&str) + Send + Sync>;
@@ -65,7 +63,7 @@ pub struct KernelExecResult {
     pub cwd: String,
 }
 
-/// A command started through `exec_command` that may still be running.
+/// A command started through exec_command that may still be running.
 #[derive(Debug, Clone)]
 pub struct KernelCommandRequest {
     pub conversation_id: String,
@@ -88,71 +86,6 @@ struct CommandStatus {
     exit_code: Option<i32>,
     timed_out: bool,
     cancelled: bool,
-}
-
-/// The state one conversation keeps between its commands.
-struct KernelSession {
-    cwd: Mutex<String>,
-    last_used: Mutex<Instant>,
-}
-
-impl KernelSession {
-    fn touch(&self) {
-        if let Ok(mut used) = self.last_used.lock() {
-            *used = Instant::now();
-        }
-    }
-}
-
-/// One command started through `exec_command` and possibly still running.
-struct CommandSession {
-    /// Key of the kernel session this command belongs to. PowerShell sessions
-    /// use the conversation id; WSL sessions add shell and distribution.
-    session_key: String,
-    command: String,
-    shell: String,
-    cwd: String,
-    output: Arc<Mutex<Vec<u8>>>,
-    status: Arc<Mutex<CommandStatus>>,
-    input_tx: Mutex<Option<mpsc::Sender<Vec<u8>>>>,
-    cancel: Arc<AtomicBool>,
-    started: Instant,
-}
-
-impl CommandSession {
-    fn write_input(&self, data: &[u8]) -> Result<(), String> {
-        let sender = self
-            .input_tx
-            .lock()
-            .map_err(|_| crate::messages::kernel_terminal::INPUT_STATE_CORRUPTED.to_string())?
-            .clone()
-            .ok_or_else(|| crate::messages::kernel_terminal::SESSION_ENDED.to_string())?;
-        sender
-            .send(data.to_vec())
-            .map_err(|_| crate::messages::kernel_terminal::SESSION_ENDED.to_string())
-    }
-}
-
-pub struct KernelTerminal {
-    sessions: Arc<Mutex<HashMap<String, Arc<KernelSession>>>>,
-    commands: Mutex<HashMap<i32, Arc<CommandSession>>>,
-    next_command_id: AtomicI32,
-}
-
-impl Default for KernelTerminal {
-    fn default() -> Self {
-        Self {
-            sessions: Arc::new(Mutex::new(HashMap::new())),
-            commands: Mutex::new(HashMap::new()),
-            next_command_id: AtomicI32::new(1),
-        }
-    }
-}
-
-impl Drop for KernelTerminal {
-    fn drop(&mut self) {
-        self.close_all();
-    }
 }
 
 fn default_cwd() -> PathBuf {
@@ -230,9 +163,8 @@ fn kill_process_tree(pid: u32) {
 #[cfg(not(windows))]
 fn kill_process_tree(_pid: u32) {}
 
-/// Encode text as Base64 of its UTF-16LE form, what PowerShell's
-/// `-EncodedCommand` expects. Sending the command this way avoids every
-/// quoting problem a command line can introduce.
+/// Encode text as Base64 of its UTF-16LE form, what PowerShell -EncodedCommand
+/// expects.
 fn encode_command(command: &str) -> String {
     let utf16: Vec<u8> = command
         .encode_utf16()
@@ -266,23 +198,6 @@ fn b64(input: &[u8]) -> String {
         });
     }
     out
-}
-
-/// The script that runs one command and then reports where it ended up, so
-/// the session can carry the new directory over to the next command.
-fn build_session_script(command: &str) -> String {
-    let escaped = command.replace('\'', "''");
-    format!(
-        "$global:LASTEXITCODE = $null; \
-         $ok = $true; \
-         try {{ & ([scriptblock]::Create('{escaped}')) }} \
-         catch {{ $ok = $false; Write-Output ($_ | Out-String) }}; \
-         $code = if ($null -ne $global:LASTEXITCODE) {{ $global:LASTEXITCODE }} \
-                elseif ($ok -and $?) {{ 0 }} else {{ 1 }}; \
-         Write-Output (''); \
-         Write-Output ('__POLARIS_CWD__' + (Get-Location).Path); \
-         exit $code"
-    )
 }
 
 /// Strip the ANSI escape sequences a PTY adds (colours, cursor moves, window
@@ -322,198 +237,630 @@ pub fn strip_ansi(text: &str) -> String {
     out
 }
 
-/// A process attached to a pseudo terminal, ready to run one command.
-struct SpawnedProcess {
-    child: Box<dyn Child + Send + Sync>,
-    killer: Box<dyn ChildKiller + Send + Sync>,
-    pid: Option<u32>,
-    reader: Box<dyn Read + Send>,
-    writer: Box<dyn Write + Send>,
-    master: Box<dyn MasterPty + Send>,
+/// Shared state of the long-lived driver process of one kernel session.
+#[derive(Debug, Default)]
+struct ProcState {
+    /// The begin marker of the current command has been seen.
+    begun: bool,
+    /// Raw bytes of the current command output (after its begin marker).
+    buf: Vec<u8>,
+    /// Start index of the end marker in buf once it has been detected.
+    end_start: Option<usize>,
+    /// The shell reported the end of the command through its end marker.
+    finished: bool,
+    exit_code: Option<i32>,
+    cwd: Option<String>,
+    /// The driver process is still running.
+    alive: bool,
+    /// Both output readers reached EOF.
+    eof: bool,
+    stdout_done: bool,
+    stderr_done: bool,
+    /// Exit code of the driver process itself once it exits.
+    proc_exit: Option<i32>,
 }
 
-fn spawn_pty_process(
-    program: &PathBuf,
-    script: &str,
-    cwd: &PathBuf,
+/// A long-lived PowerShell or bash driver attached to pipes. The driver reads
+/// one base64-wrapped command per line from stdin, executes it in its own
+/// runspace and prints begin/end markers around the output.
+struct ShellProc {
+    token: String,
+    pid: u32,
+    stdin: Mutex<Option<std::process::ChildStdin>>,
+    state: Mutex<ProcState>,
+    cv: Condvar,
+}
+
+fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    if needle.is_empty() || haystack.len() < needle.len() {
+        return None;
+    }
+    haystack
+        .windows(needle.len())
+        .position(|window| window == needle)
+}
+
+impl ShellProc {
+    fn usable(&self) -> bool {
+        let state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        state.alive && !state.eof
+    }
+
+    fn begin_command(&self, command: &str) -> Result<(), ()> {
+        {
+            let mut state = self
+                .state
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            state.begun = false;
+            state.buf.clear();
+            state.end_start = None;
+            state.finished = false;
+            state.exit_code = None;
+            state.cwd = None;
+        }
+        let line = format!("{SHELL_CMD_PREFIX}{}\n", b64(command.as_bytes()));
+        let mut guard = self
+            .stdin
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let Some(stdin) = guard.as_mut() else {
+            return Err(());
+        };
+        stdin
+            .write_all(line.as_bytes())
+            .and_then(|_| stdin.flush())
+            .map_err(|_| ())
+    }
+
+    fn write_input(&self, data: &[u8]) -> Result<(), String> {
+        let mut guard = self
+            .stdin
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let Some(stdin) = guard.as_mut() else {
+            return Err(crate::messages::kernel_terminal::SESSION_ENDED.into());
+        };
+        stdin
+            .write_all(data)
+            .and_then(|_| stdin.flush())
+            .map_err(|_| crate::messages::kernel_terminal::SESSION_ENDED.to_string())
+    }
+
+    fn mark_reader_done(&self, stdout: bool) {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if stdout {
+            state.stdout_done = true;
+        } else {
+            state.stderr_done = true;
+        }
+        state.eof = state.stdout_done && state.stderr_done;
+        self.cv.notify_all();
+    }
+
+    /// Feed raw output of the driver: detect the begin marker, collect the
+    /// output and parse the end marker (exit code and working directory).
+    fn feed(&self, chunk: &[u8]) {
+        let begin_marker = format!("__POLARIS_BEGIN_{}__", self.token);
+        let end_prefix = format!("__POLARIS_END_{}__:", self.token);
+        let sep_needle = format!("\n{end_prefix}");
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if !state.begun {
+            state.buf.extend_from_slice(chunk);
+            if let Some(pos) = find_subslice(&state.buf, begin_marker.as_bytes()) {
+                state.buf.drain(..pos + begin_marker.len());
+                state.begun = true;
+            } else if state.buf.len() > begin_marker.len() * 2 {
+                let keep = begin_marker.len() - 1;
+                let drain = state.buf.len() - keep;
+                state.buf.drain(..drain);
+            }
+        } else if !state.finished {
+            state.buf.extend_from_slice(chunk);
+        }
+        if state.begun && !state.finished {
+            if state.end_start.is_none() {
+                if let Some(pos) = find_subslice(&state.buf, sep_needle.as_bytes()) {
+                    state.end_start = Some(pos);
+                } else if let Some(pos) = find_subslice(&state.buf, end_prefix.as_bytes()) {
+                    state.end_start = Some(pos);
+                }
+            }
+            if let Some(start) = state.end_start {
+                let marker_from = if state.buf.get(start) == Some(&10) {
+                    start + 1
+                } else {
+                    start
+                };
+                let prefix_len = end_prefix.len();
+                if state.buf.len() >= marker_from + prefix_len
+                    && &state.buf[marker_from..marker_from + prefix_len] == end_prefix.as_bytes()
+                {
+                    let rest_from = marker_from + prefix_len;
+                    if let Some(newline) =
+                        state.buf[rest_from..].iter().position(|byte| *byte == 10)
+                    {
+                        let line =
+                            String::from_utf8_lossy(&state.buf[rest_from..rest_from + newline])
+                                .into_owned();
+                        let line = line.trim_end_matches('\r');
+                        let mut parts = line.splitn(2, ':');
+                        state.exit_code = parts.next().and_then(|value| value.parse::<i32>().ok());
+                        state.cwd = parts.next().map(|value| value.trim().to_string());
+                        state.finished = true;
+                        state.buf.truncate(start);
+                        state.end_start = None;
+                    }
+                } else {
+                    state.end_start = None;
+                }
+            }
+        }
+        let keep_len = state.end_start.unwrap_or(state.buf.len());
+        if keep_len > MAX_RAW_OUTPUT_BYTES {
+            let excess = keep_len - MAX_RAW_OUTPUT_BYTES;
+            state.buf.drain(..excess);
+            if let Some(start) = state.end_start {
+                state.end_start = Some(start - excess);
+            }
+        }
+        self.cv.notify_all();
+    }
+}
+
+/// Output of the current command without ANSI escapes. While the command is
+/// running, a trailing partial end marker is held back so it is never shown.
+fn live_view(state: &ProcState, end_prefix: &str) -> String {
+    if !state.begun {
+        return String::new();
+    }
+    let buf = &state.buf;
+    let slice = if let Some(start) = state.end_start {
+        &buf[..start.min(buf.len())]
+    } else {
+        let sep = format!("\n{end_prefix}");
+        let sep_bytes = sep.as_bytes();
+        let mut hold = 0usize;
+        let max_hold = sep_bytes.len().min(buf.len());
+        if max_hold >= 2 {
+            for len in (2..=max_hold).rev() {
+                if buf[buf.len() - len..] == sep_bytes[..len] {
+                    hold = len;
+                    break;
+                }
+            }
+        }
+        if hold == 0 {
+            let ep = end_prefix.as_bytes();
+            let max_ep = ep.len().min(buf.len());
+            for len in (1..=max_ep).rev() {
+                if buf[buf.len() - len..] == ep[..len] {
+                    hold = len;
+                    break;
+                }
+            }
+        }
+        &buf[..buf.len() - hold]
+    };
+    strip_ansi(&String::from_utf8_lossy(slice))
+}
+
+#[derive(Debug)]
+struct CommandView {
+    output: String,
+    finished: bool,
+    exit_code: Option<i32>,
+    cwd: Option<String>,
+}
+
+fn poll_view(proc: &ShellProc) -> CommandView {
+    let end_prefix = format!("__POLARIS_END_{}__:", proc.token);
+    let state = proc
+        .state
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let output = live_view(&state, &end_prefix);
+    let dead = state.eof && !state.alive;
+    let finished = state.finished || dead;
+    let exit_code = if state.finished {
+        state.exit_code
+    } else if dead {
+        state.proc_exit
+    } else {
+        None
+    };
+    let cwd = if state.finished {
+        state.cwd.clone()
+    } else {
+        None
+    };
+    CommandView {
+        output,
+        finished,
+        exit_code,
+        cwd,
+    }
+}
+
+/// PowerShell driver: reads base64 commands from stdin, runs each in its own
+/// runspace and prints the markers around the output.
+fn powershell_driver_script(token: &str) -> String {
+    r#"$ErrorActionPreference = 'Continue'
+$utf8 = New-Object System.Text.UTF8Encoding($false)
+try { [Console]::InputEncoding = $utf8; [Console]::OutputEncoding = $utf8 } catch { }
+while ($true) {
+    $line = [Console]::In.ReadLine()
+    if ($null -eq $line) { break }
+    if (-not $line.StartsWith('__POLARIS_CMD__ ')) { continue }
+    $b64 = $line.Substring(16)
+    $cmd = $utf8.GetString([Convert]::FromBase64String($b64))
+    $global:LASTEXITCODE = $null
+    $ok = $true
+    [Console]::Out.Write('__POLARIS_BEGIN_@TOKEN@__')
+    [Console]::Out.Flush()
+    try { & ([scriptblock]::Create($cmd)) } catch { $ok = $false; [Console]::Out.WriteLine(($_ | Out-String).TrimEnd()) }
+    $code = if ($null -ne $global:LASTEXITCODE) { $global:LASTEXITCODE } elseif ($ok -and $?) { 0 } else { 1 }
+    [Console]::Out.Write([string][char]10 + '__POLARIS_END_@TOKEN@__:' + $code + ':' + (Get-Location).Path + [string][char]10)
+    [Console]::Out.Flush()
+}
+"#
+    .replace("@TOKEN@", token)
+}
+
+/// Bash driver for WSL: same protocol as the PowerShell driver.
+fn wsl_driver_script(token: &str) -> String {
+    r#"while IFS= read -r __polaris_line; do
+  case "$__polaris_line" in
+    __POLARIS_CMD__\ *) __polaris_b64="$(printf '%s' "$__polaris_line" | cut -d' ' -f2-)" ;;
+    *) continue ;;
+  esac
+  __polaris_cmd="$(printf '%s' "$__polaris_b64" | base64 -d)"
+  printf '__POLARIS_BEGIN_@TOKEN@__'
+  eval "$__polaris_cmd"
+  __polaris_code=$?
+  printf '\n__POLARIS_END_@TOKEN@__:%s:%s\n' "$__polaris_code" "$PWD"
+done
+"#
+    .replace("@TOKEN@", token)
+}
+
+/// Spawn one long-lived driver process for a kernel session.
+fn spawn_shell_proc(
     shell: &str,
     distro: Option<&str>,
-) -> Result<SpawnedProcess, String> {
-    let pty_system = native_pty_system();
-    let pair = pty_system
-        .openpty(PtySize {
-            rows: 40,
-            cols: 160,
-            pixel_width: 0,
-            pixel_height: 0,
-        })
-        .map_err(crate::messages::kernel_terminal::open_failed)?;
-    let mut builder = CommandBuilder::new(program);
-    if shell == "wsl" {
-        builder.env("WSL_UTF8", "1");
-        if let Some(path) = crate::wsl::sanitized_path_env() {
-            builder.env("PATH", path);
-        }
+    cwd: &str,
+) -> Result<Arc<ShellProc>, String> {
+    let token = uuid::Uuid::new_v4().simple().to_string();
+    let mut command = if shell == "wsl" {
+        crate::wsl::ensure_usable(distro)?;
+        let program = crate::terminal::resolve_shell_program("wsl")
+            .ok_or_else(|| crate::messages::wsl::NOT_INSTALLED.to_string())?;
+        let script = wsl_driver_script(&token);
+        let launcher = crate::wsl::launcher_for(&script);
+        let mut command = std::process::Command::new(program);
         if let Some(name) = distro {
-            builder.args(["-d", name]);
+            command.args(["-d", name]);
         }
-        let cwd_text = cwd.to_string_lossy().into_owned();
-        // Plain-ASCII launcher (base64 inside a process substitution): Windows
-        // -> WSL quoting cannot alter the script and stdin stays the PTY.
-        let launcher = crate::wsl::launcher_for(script);
-        builder.args([
-            "--cd",
-            cwd_text.as_str(),
-            "--",
-            "bash",
-            "-lc",
-            launcher.as_str(),
-        ]);
-        // wsl.exe itself must run from an existing Windows directory; the
-        // Linux working directory is selected with --cd.
-        let process_dir = if cwd.is_dir() {
-            cwd.clone()
+        command.args(["--cd", cwd, "--", "bash", "--noprofile", "--norc", "-c"]);
+        command.arg(launcher);
+        command.env("WSL_UTF8", "1");
+        if let Some(path) = crate::wsl::sanitized_path_env() {
+            command.env("PATH", path);
+        }
+        let cwd_path = PathBuf::from(cwd);
+        let process_dir = if cwd_path.is_dir() {
+            cwd_path
         } else {
             default_cwd()
         };
-        builder.cwd(&process_dir);
+        command.current_dir(process_dir);
+        command
     } else {
-        // No profile and no interactive prompt: a profile may print a banner or
-        // redefine built-in cmdlets, and a prompt would echo the command into
-        // the output.
-        builder.args([
+        let program = crate::terminal::resolve_shell_program("powershell")
+            .ok_or_else(|| crate::messages::kernel_terminal::POWERSHELL_NOT_FOUND.to_string())?;
+        let script = powershell_driver_script(&token);
+        let encoded = encode_command(&script);
+        let mut command = std::process::Command::new(program);
+        command.args([
             "-NoLogo",
             "-NoProfile",
             "-NonInteractive",
             "-EncodedCommand",
-            &encode_command(script),
+            &encoded,
         ]);
-        builder.cwd(cwd);
+        let cwd_path = PathBuf::from(cwd);
+        let process_dir = if cwd_path.is_dir() {
+            cwd_path
+        } else {
+            default_cwd()
+        };
+        command.current_dir(process_dir);
+        command
+    };
+    command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
     }
-    builder.env("TERM", "xterm-256color");
-    let child = pair
-        .slave
-        .spawn_command(builder)
-        .map_err(crate::messages::kernel_terminal::start_process_failed)?;
-    drop(pair.slave);
-    let killer = child.clone_killer();
-    let pid = child.process_id();
-    let reader = pair
-        .master
-        .try_clone_reader()
-        .map_err(crate::messages::kernel_terminal::connect_output_failed)?;
-    let writer = pair
-        .master
-        .take_writer()
-        .map_err(crate::messages::kernel_terminal::connect_input_failed)?;
-    let master = pair.master;
-    Ok(SpawnedProcess {
-        child,
-        killer,
+    let mut child = command
+        .spawn()
+        .map_err(crate::messages::terminal::start_process_failed)?;
+    let pid = child.id();
+    let stdin = child.stdin.take();
+    let stdout = child.stdout.take();
+    let stderr = child.stderr.take();
+    let proc = Arc::new(ShellProc {
+        token,
         pid,
-        reader,
-        writer,
-        master,
-    })
+        stdin: Mutex::new(stdin),
+        state: Mutex::new(ProcState {
+            alive: true,
+            ..Default::default()
+        }),
+        cv: Condvar::new(),
+    });
+    match stdout {
+        Some(mut reader) => {
+            let proc = Arc::clone(&proc);
+            std::thread::spawn(move || {
+                let mut chunk = [0u8; 8192];
+                loop {
+                    match reader.read(&mut chunk) {
+                        Ok(0) | Err(_) => break,
+                        Ok(count) => proc.feed(&chunk[..count]),
+                    }
+                }
+                proc.mark_reader_done(true);
+            });
+        }
+        None => proc.mark_reader_done(true),
+    }
+    match stderr {
+        Some(mut reader) => {
+            let proc = Arc::clone(&proc);
+            std::thread::spawn(move || {
+                let mut chunk = [0u8; 8192];
+                loop {
+                    match reader.read(&mut chunk) {
+                        Ok(0) | Err(_) => break,
+                        Ok(count) => proc.feed(&chunk[..count]),
+                    }
+                }
+                proc.mark_reader_done(false);
+            });
+        }
+        None => proc.mark_reader_done(false),
+    }
+    let proc_wait = Arc::clone(&proc);
+    std::thread::spawn(move || {
+        let code = child.wait().ok().and_then(|status| status.code());
+        let mut state = proc_wait
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        state.proc_exit = code;
+        state.alive = false;
+        proc_wait.cv.notify_all();
+    });
+    Ok(proc)
+}
+/// The state one conversation keeps between its commands.
+struct KernelSession {
+    cwd: Mutex<String>,
+    last_used: Mutex<Instant>,
+    proc: Mutex<Option<Arc<ShellProc>>>,
+    busy: Mutex<bool>,
 }
 
-/// Read output from the PTY on its own thread. A ConPTY child asks the
-/// terminal for the cursor position with ESC [ 6 n and waits for an answer,
-/// so every query is answered here; without it PowerShell never starts
-/// running the command. Reading also blocks until output arrives and does not
-/// return when the child exits, which is why it cannot share the command's
-/// thread.
-fn spawn_reader(
-    mut reader: Box<dyn Read + Send>,
-    writer: Arc<Mutex<Box<dyn Write + Send>>>,
-    master: Box<dyn MasterPty + Send>,
-    mut on_chunk: impl FnMut(Vec<u8>) + Send + 'static,
-) {
-    std::thread::spawn(move || {
-        let _master = master;
-        let mut chunk = [0u8; 4096];
-        let mut seen: Vec<u8> = Vec::new();
-        let mut answered = 0usize;
-        loop {
-            match reader.read(&mut chunk) {
-                Ok(0) => break,
-                Ok(n) => {
-                    seen.extend_from_slice(&chunk[..n]);
-                    let queries = seen.windows(4).filter(|w| *w == b"\x1b[6n").count();
-                    if queries > answered {
-                        if let Ok(mut writer) = writer.lock() {
-                            for _ in answered..queries {
-                                let _ = writer.write_all(b"\x1b[1;1R");
-                                let _ = writer.flush();
-                            }
-                        }
-                        answered = queries;
-                    }
-                    on_chunk(chunk[..n].to_vec());
-                }
-                Err(_) => break,
-            }
+impl KernelSession {
+    fn touch(&self) {
+        if let Ok(mut used) = self.last_used.lock() {
+            *used = Instant::now();
         }
+    }
+
+    /// Ask for the right to run one command on this session.
+    fn try_begin(&self) -> Result<(), String> {
+        let mut busy = self
+            .busy
+            .lock()
+            .map_err(|_| crate::messages::kernel_terminal::SESSION_STATE_CORRUPTED.to_string())?;
+        if *busy {
+            return Err(crate::messages::kernel_terminal::SESSION_BUSY.to_string());
+        }
+        *busy = true;
+        Ok(())
+    }
+
+    fn release(&self) {
+        if let Ok(mut busy) = self.busy.lock() {
+            *busy = false;
+        }
+    }
+
+    fn drop_proc(&self, proc: &Arc<ShellProc>) {
+        if let Ok(mut slot) = self.proc.lock()
+            && slot
+                .as_ref()
+                .is_some_and(|current| Arc::ptr_eq(current, proc))
+        {
+            *slot = None;
+        }
+    }
+
+    fn shutdown(&self) {
+        let proc = self.proc.lock().ok().and_then(|mut slot| slot.take());
+        if let Some(proc) = proc {
+            kill_process_tree(proc.pid);
+        }
+        self.release();
+    }
+}
+
+/// Send one command to the session long-lived driver, spawning the driver
+/// first when needed. The caller must hold the session busy right.
+fn send_command(
+    session: &Arc<KernelSession>,
+    shell: &str,
+    distro: Option<&str>,
+    command: &str,
+) -> Result<Arc<ShellProc>, String> {
+    let mut slot = session
+        .proc
+        .lock()
+        .map_err(|_| crate::messages::kernel_terminal::SESSION_STATE_CORRUPTED.to_string())?;
+    let cwd = session
+        .cwd
+        .lock()
+        .map_err(|_| crate::messages::kernel_terminal::SESSION_STATE_CORRUPTED.to_string())?
+        .clone();
+    for _ in 0..2 {
+        let needs_spawn = match slot.as_ref() {
+            Some(proc) => !proc.usable(),
+            None => true,
+        };
+        if needs_spawn {
+            let proc = spawn_shell_proc(shell, distro, &cwd)?;
+            *slot = Some(proc);
+        }
+        let proc = Arc::clone(slot.as_ref().expect("driver present"));
+        if proc.begin_command(command).is_ok() {
+            return Ok(proc);
+        }
+        *slot = None;
+    }
+    Err(crate::messages::kernel_terminal::SESSION_ENDED.to_string())
+}
+
+/// One command started through exec_command and possibly still running.
+struct CommandSession {
+    session_key: String,
+    session: Arc<KernelSession>,
+    proc: Arc<ShellProc>,
+    command: String,
+    shell: String,
+    cwd: String,
+    output: Arc<Mutex<String>>,
+    status: Arc<Mutex<CommandStatus>>,
+    cancel: Arc<AtomicBool>,
+    started: Instant,
+    timeout: Duration,
+}
+
+impl CommandSession {
+    fn write_input(&self, data: &[u8]) -> Result<(), String> {
+        self.proc.write_input(data)
+    }
+}
+
+pub struct KernelTerminal {
+    sessions: Arc<Mutex<HashMap<String, Arc<KernelSession>>>>,
+    commands: Mutex<HashMap<i32, Arc<CommandSession>>>,
+    next_command_id: AtomicI32,
+}
+
+impl Default for KernelTerminal {
+    fn default() -> Self {
+        Self {
+            sessions: Arc::new(Mutex::new(HashMap::new())),
+            commands: Mutex::new(HashMap::new()),
+            next_command_id: AtomicI32::new(1),
+        }
+    }
+}
+
+impl Drop for KernelTerminal {
+    fn drop(&mut self) {
+        self.close_all();
+    }
+}
+
+/// Watch one async command until it finishes, is cancelled or times out, then
+/// release the session for the next command.
+fn spawn_command_supervisor(cmd_session: Arc<CommandSession>) {
+    std::thread::spawn(move || {
+        let proc = Arc::clone(&cmd_session.proc);
+        let mut emitted = 0usize;
+        let mut cancelled = false;
+        let mut timed_out = false;
+        let mut final_exit: Option<i32> = None;
+        let mut final_cwd: Option<String> = None;
+        let mut finished_ok = false;
+        loop {
+            let view = poll_view(&proc);
+            let total = view.output.chars().count();
+            if total > emitted {
+                let delta: String = view.output.chars().skip(emitted).collect();
+                emitted = total;
+                if let Ok(mut buffer) = cmd_session.output.lock() {
+                    buffer.push_str(&delta);
+                }
+            }
+            if view.finished {
+                final_exit = view.exit_code;
+                final_cwd = view.cwd.clone();
+                finished_ok = true;
+                break;
+            }
+            if cmd_session.cancel.load(Ordering::SeqCst) {
+                cancelled = true;
+                break;
+            }
+            if cmd_session.started.elapsed() >= cmd_session.timeout {
+                timed_out = true;
+                break;
+            }
+            let state = proc
+                .state
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let _ = proc.cv.wait_timeout(state, POLL_INTERVAL);
+        }
+        if cancelled || timed_out {
+            kill_process_tree(proc.pid);
+            cmd_session.session.drop_proc(&proc);
+        } else if !proc.usable() {
+            cmd_session.session.drop_proc(&proc);
+        }
+        if let Some(new_cwd) = final_cwd.as_deref()
+            && usable_session_dir(&cmd_session.shell, new_cwd)
+            && let Ok(mut current) = cmd_session.session.cwd.lock()
+        {
+            *current = session_dir(&cmd_session.shell, new_cwd);
+        }
+        cmd_session.session.release();
+        cmd_session.session.touch();
+        let mut status = cmd_session
+            .status
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        status.running = false;
+        status.exit_code = if cancelled || timed_out || !finished_ok {
+            None
+        } else {
+            final_exit
+        };
+        status.timed_out = timed_out;
+        status.cancelled = cancelled;
     });
 }
 
-fn cap_output(text: String, max_chars: usize) -> (String, bool) {
-    let total = text.chars().count();
-    if total <= max_chars {
-        return (text, false);
-    }
-    let mut capped: String = text.chars().take(max_chars).collect();
-    capped.push('…');
-    (capped, true)
-}
-
-/// Split the directory report off the end of a command's output.
-fn split_cwd_report(cleaned: &str) -> (String, String) {
-    match cleaned.rfind("__POLARIS_CWD__") {
-        Some(index) => (
-            cleaned[..index].trim_end().to_string(),
-            cleaned[index + "__POLARIS_CWD__".len()..]
-                .trim()
-                .to_string(),
-        ),
-        None => (cleaned.trim_end().to_string(), String::new()),
-    }
-}
-
-const CWD_MARKER: &str = "__POLARIS_CWD__";
-
-/// Remove the internal directory report from command output. Async commands
-/// return their output in pieces, so the report can arrive in any piece; it is
-/// never part of what the model or the user should see.
-fn strip_cwd_report(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(index) = rest.find(CWD_MARKER) {
-        out.push_str(&rest[..index]);
-        let after = &rest[index + CWD_MARKER.len()..];
-        rest = match after.find('\n') {
-            Some(newline) => &after[newline + 1..],
-            None => "",
-        };
-    }
-    out.push_str(rest);
-    out.trim_end().to_string()
-}
-
-/// A chunk can end in the middle of the directory marker. Hold those bytes
-/// back so the next poll reads the marker whole instead of leaking a fragment.
-fn hold_back_partial_marker(data: &[u8], end: usize) -> usize {
-    let marker = CWD_MARKER.as_bytes();
-    for keep in (1..marker.len()).rev() {
-        if end >= keep && data[end - keep..end] == marker[..keep] {
-            return end - keep;
-        }
-    }
-    end
-}
-
 impl KernelTerminal {
-    /// Run a command inside the conversation's session and return its output.
+    /// Run a command inside the conversation session and return its output.
     pub fn exec(
         &self,
         request: KernelExecRequest,
@@ -546,180 +893,116 @@ impl KernelTerminal {
         {
             *current = dir.to_string();
         }
-        let cwd = session
+        let start_cwd = session
             .cwd
             .lock()
             .map_err(|_| crate::messages::kernel_terminal::SESSION_STATE_CORRUPTED.to_string())?
             .clone();
-        let result = self.run_command(
-            &command,
+        session.try_begin()?;
+        let outcome = self.run_in_session(
+            &session,
             &shell,
             distro.as_deref(),
-            &cwd,
+            &command,
+            &start_cwd,
             request.timeout_ms,
             cancel,
             on_output,
-        )?;
-        // Carry the directory the command ended in over to the next command.
-        let ended_in = result.cwd.trim();
-        if usable_session_dir(&shell, ended_in)
-            && let Ok(mut current) = session.cwd.lock()
-        {
-            *current = session_dir(&shell, ended_in);
-        }
+        );
+        session.release();
         session.touch();
-        Ok(KernelExecResult {
-            cwd: session
-                .cwd
-                .lock()
-                .map(|cwd| cwd.clone())
-                .unwrap_or_default(),
-            ..result
-        })
+        outcome
     }
 
-    /// Start the command as its own process attached to a PTY and wait for it.
     #[allow(clippy::too_many_arguments)]
-    fn run_command(
+    fn run_in_session(
         &self,
-        command: &str,
+        session: &Arc<KernelSession>,
         shell: &str,
         distro: Option<&str>,
-        cwd: &str,
+        command: &str,
+        start_cwd: &str,
         timeout_ms: Option<u64>,
         cancel: Option<Arc<AtomicBool>>,
         on_output: Option<&(dyn Fn(&str) + Send + Sync)>,
     ) -> Result<KernelExecResult, String> {
-        let program = if shell == "wsl" {
-            crate::terminal::resolve_shell_program("wsl")
-                .ok_or_else(|| crate::messages::wsl::NOT_INSTALLED.to_string())?
-        } else {
-            crate::terminal::resolve_shell_program("powershell")
-                .ok_or_else(|| crate::messages::kernel_terminal::POWERSHELL_NOT_FOUND.to_string())?
-        };
-        let cwd_path = PathBuf::from(cwd);
-        let cwd_path = if (shell == "wsl" && cwd_path.to_string_lossy().starts_with('/'))
-            || cwd_path.is_dir()
-        {
-            cwd_path
-        } else {
-            default_cwd()
-        };
-        let script = if shell == "wsl" {
-            crate::wsl::script_for(command)
-        } else {
-            build_session_script(command)
-        };
-
-        let SpawnedProcess {
-            mut child,
-            mut killer,
-            pid,
-            reader,
-            writer,
-            master,
-        } = spawn_pty_process(&program, &script, &cwd_path, shell, distro)?;
-        let writer = Arc::new(Mutex::new(writer));
-
-        let (tx, rx) = mpsc::channel::<Vec<u8>>();
-        let tx_reader = tx.clone();
-        spawn_reader(reader, writer, master, move |data| {
-            let _ = tx_reader.send(data);
-        });
-        drop(tx);
-
-        // A PTY reader does not report the end of a command when the child
-        // exits, so a dedicated thread waits for the process itself and
-        // signals the command loop with the real exit code.
-        let (exit_tx, exit_rx) = mpsc::channel::<Option<i32>>();
-        std::thread::spawn(move || {
-            let code = child.wait().ok().map(|status| status.exit_code() as i32);
-            let _ = exit_tx.send(code);
-        });
-
+        let proc = send_command(session, shell, distro, command)?;
         let started = Instant::now();
         let timeout =
             Duration::from_millis(timeout_ms.unwrap_or(300_000).clamp(1_000, MAX_TIMEOUT_MS));
-        let mut raw: Vec<u8> = Vec::new();
-        let mut exit_code: Option<i32> = None;
-        let mut cancelled = false;
-        let mut timed_out = false;
+        let mut emitted = 0usize;
         loop {
-            if let Ok(code) = exit_rx.try_recv() {
-                exit_code = code;
-                break;
-            }
-            match rx.recv_timeout(POLL_INTERVAL) {
-                Ok(data) => {
-                    if raw.len() + data.len() > MAX_RAW_OUTPUT_BYTES {
-                        let overflow = raw.len() + data.len() - MAX_RAW_OUTPUT_BYTES;
-                        raw.drain(..overflow.min(raw.len()));
-                    }
-                    raw.extend_from_slice(&data);
-                    if let Some(callback) = on_output {
-                        callback(&strip_ansi(&String::from_utf8_lossy(&data)));
-                    }
-                }
-                Err(mpsc::RecvTimeoutError::Timeout) => {}
-                Err(mpsc::RecvTimeoutError::Disconnected) => {
-                    // The reader closed before the exit signal arrived: wait
-                    // briefly for the process to report its code.
-                    if let Ok(code) = exit_rx.recv_timeout(Duration::from_secs(2)) {
-                        exit_code = code;
-                    }
-                    break;
+            let view = poll_view(&proc);
+            if let Some(callback) = on_output {
+                let total = view.output.chars().count();
+                if total > emitted {
+                    let delta: String = view.output.chars().skip(emitted).collect();
+                    emitted = total;
+                    callback(&delta);
                 }
             }
-            if let Some(flag) = &cancel
-                && flag.load(Ordering::SeqCst)
+            if view.finished {
+                if let Some(new_cwd) = view.cwd.as_deref()
+                    && usable_session_dir(shell, new_cwd)
+                    && let Ok(mut current) = session.cwd.lock()
+                {
+                    *current = session_dir(shell, new_cwd);
+                }
+                if !proc.usable() {
+                    session.drop_proc(&proc);
+                }
+                let cwd_after = session
+                    .cwd
+                    .lock()
+                    .map(|cwd| cwd.clone())
+                    .unwrap_or_else(|_| start_cwd.to_string());
+                return Ok(KernelExecResult {
+                    output: view.output.trim_end().to_string(),
+                    exit_code: view.exit_code,
+                    timed_out: false,
+                    cancelled: false,
+                    duration_ms: started.elapsed().as_millis() as u64,
+                    cwd: cwd_after,
+                });
+            }
+            if cancel
+                .as_ref()
+                .is_some_and(|flag| flag.load(Ordering::SeqCst))
             {
-                if let Some(pid) = pid {
-                    kill_process_tree(pid);
-                }
-                let _ = killer.kill();
-                cancelled = true;
-                break;
+                kill_process_tree(proc.pid);
+                session.drop_proc(&proc);
+                return Ok(KernelExecResult {
+                    output: view.output.trim_end().to_string(),
+                    exit_code: None,
+                    timed_out: false,
+                    cancelled: true,
+                    duration_ms: started.elapsed().as_millis() as u64,
+                    cwd: start_cwd.to_string(),
+                });
             }
             if started.elapsed() >= timeout {
-                if let Some(pid) = pid {
-                    kill_process_tree(pid);
-                }
-                let _ = killer.kill();
-                timed_out = true;
-                break;
+                kill_process_tree(proc.pid);
+                session.drop_proc(&proc);
+                return Ok(KernelExecResult {
+                    output: view.output.trim_end().to_string(),
+                    exit_code: None,
+                    timed_out: true,
+                    cancelled: false,
+                    duration_ms: started.elapsed().as_millis() as u64,
+                    cwd: start_cwd.to_string(),
+                });
             }
+            let state = proc
+                .state
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let _ = proc.cv.wait_timeout(state, POLL_INTERVAL);
         }
-        // Output written just before the process exited may still be in
-        // flight; give the reader a moment and collect it.
-        if !cancelled && !timed_out {
-            std::thread::sleep(Duration::from_millis(40));
-            while let Ok(data) = rx.try_recv() {
-                if raw.len() + data.len() > MAX_RAW_OUTPUT_BYTES {
-                    let overflow = raw.len() + data.len() - MAX_RAW_OUTPUT_BYTES;
-                    raw.drain(..overflow.min(raw.len()));
-                }
-                raw.extend_from_slice(&data);
-                if let Some(callback) = on_output {
-                    callback(&strip_ansi(&String::from_utf8_lossy(&data)));
-                }
-            }
-        }
-
-        let cleaned = strip_ansi(&String::from_utf8_lossy(&raw));
-        let (output, new_cwd) = split_cwd_report(&cleaned);
-        Ok(KernelExecResult {
-            output,
-            exit_code,
-            timed_out,
-            cancelled,
-            duration_ms: started.elapsed().as_millis() as u64,
-            cwd: new_cwd,
-        })
     }
 
     /// Start a command that may outlive this call. It runs in the
-    /// conversation's session directory; when it finishes, the directory it
-    /// ended in becomes the session's directory.
+    /// conversation session directory; when it finishes, the directory it
+    /// ended in becomes the session directory.
     pub fn exec_command(
         &self,
         request: KernelCommandRequest,
@@ -757,187 +1040,73 @@ impl KernelTerminal {
             .map_err(|_| crate::messages::kernel_terminal::SESSION_STATE_CORRUPTED.to_string())?
             .clone();
         session.touch();
-
-        let program = if shell == "wsl" {
-            crate::terminal::resolve_shell_program("wsl")
-                .ok_or_else(|| crate::messages::wsl::NOT_INSTALLED.to_string())?
-        } else {
-            crate::terminal::resolve_shell_program("powershell")
-                .ok_or_else(|| crate::messages::kernel_terminal::POWERSHELL_NOT_FOUND.to_string())?
-        };
-        let cwd_path = PathBuf::from(&cwd);
-        let cwd_path = if (shell == "wsl" && cwd_path.to_string_lossy().starts_with('/'))
-            || cwd_path.is_dir()
-        {
-            cwd_path
-        } else {
-            default_cwd()
-        };
-        let script = if shell == "wsl" {
-            crate::wsl::script_for(&command)
-        } else {
-            build_session_script(&command)
-        };
-        let SpawnedProcess {
-            child,
-            killer,
-            pid,
-            reader,
-            writer,
-            master,
-        } = spawn_pty_process(&program, &script, &cwd_path, &shell, distro.as_deref())?;
-
-        let output = Arc::new(Mutex::new(Vec::<u8>::new()));
-        let status = Arc::new(Mutex::new(CommandStatus {
-            running: true,
-            ..Default::default()
-        }));
-        let cancel = Arc::new(AtomicBool::new(false));
-        let (input_tx, input_rx) = mpsc::channel::<Vec<u8>>();
-        let writer = Arc::new(Mutex::new(writer));
-
-        // Reader: buffer everything the command prints and answer cursor
-        // queries so the child can start.
-        let reader_output = Arc::clone(&output);
-        spawn_reader(reader, Arc::clone(&writer), master, move |data| {
-            if let Ok(mut buffer) = reader_output.lock() {
-                buffer.extend_from_slice(&data);
-            }
-        });
-        // Writer: feed input sent through `write_stdin`.
-        let writer_input = Arc::clone(&writer);
-        std::thread::spawn(move || {
-            for data in input_rx {
-                let Ok(mut writer) = writer_input.lock() else {
-                    break;
-                };
-                if writer.write_all(&data).is_err() {
-                    break;
-                }
-                let _ = writer.flush();
-            }
-        });
-
-        let id = self.next_command_id.fetch_add(1, Ordering::SeqCst);
-        let started = Instant::now();
-        let session = Arc::new(CommandSession {
-            session_key: key.clone(),
-            command: command.clone(),
-            shell: shell.clone(),
-            cwd: cwd.clone(),
-            output: Arc::clone(&output),
-            status: Arc::clone(&status),
-            input_tx: Mutex::new(Some(input_tx)),
-            cancel: Arc::clone(&cancel),
-            started,
-        });
-        if let Ok(mut commands) = self.commands.lock() {
-            commands.insert(id, Arc::clone(&session));
-        }
-
-        // Supervisor: notices the process exit, cancellation or timeout, and
-        // carries the final directory over to the conversation's session.
-        let timeout = Duration::from_millis(
-            request
-                .timeout_ms
-                .unwrap_or(300_000)
-                .clamp(1_000, MAX_TIMEOUT_MS),
-        );
-        let supervisor_status = Arc::clone(&status);
-        let supervisor_cancel = Arc::clone(&cancel);
-        let supervisor_output = Arc::clone(&output);
-        let supervisor_killer = Arc::new(Mutex::new(killer));
-        let supervisor_session_key = key.clone();
-        let supervisor_shell = shell.clone();
-        let supervisor_sessions = Arc::clone(&self.sessions);
-        let mut child = child;
-        std::thread::spawn(move || {
-            let mut exit_code: Option<i32> = None;
-            let mut cancelled = false;
-            let mut timed_out = false;
-            loop {
-                match child.try_wait() {
-                    Ok(Some(exit)) => {
-                        exit_code = Some(exit.exit_code() as i32);
-                        break;
-                    }
-                    Ok(None) => {}
-                    Err(_) => {
-                        exit_code = Some(1);
-                        break;
-                    }
-                }
-                if supervisor_cancel.load(Ordering::SeqCst) {
-                    if let Some(pid) = pid {
-                        kill_process_tree(pid);
-                    }
-                    if let Ok(mut killer) = supervisor_killer.lock() {
-                        let _ = killer.kill();
-                    }
-                    cancelled = true;
-                    break;
-                }
-                if started.elapsed() >= timeout {
-                    if let Some(pid) = pid {
-                        kill_process_tree(pid);
-                    }
-                    if let Ok(mut killer) = supervisor_killer.lock() {
-                        let _ = killer.kill();
-                    }
-                    timed_out = true;
-                    break;
-                }
-                std::thread::sleep(POLL_INTERVAL);
-            }
-            // Give the reader a moment to flush the last output, then keep the
-            // directory the command ended in for the next command. Only then is
-            // the command marked finished, so callers never observe a finished
-            // command whose final output or directory has not landed yet.
-            std::thread::sleep(Duration::from_millis(40));
-            let text = {
-                let data = supervisor_output.lock().unwrap_or_else(|e| e.into_inner());
-                strip_ansi(&String::from_utf8_lossy(&data))
-            };
-            let (_, ended_in) = split_cwd_report(&text);
-            if usable_session_dir(&supervisor_shell, &ended_in)
-                && let Ok(sessions) = supervisor_sessions.lock()
-                && let Some(session) = sessions.get(&supervisor_session_key)
-                && let Ok(mut current) = session.cwd.lock()
+        session.try_begin()?;
+        let result = (|| -> Result<crate::terminal::TerminalSessionOutcome, String> {
+            let proc = send_command(&session, &shell, distro.as_deref(), &command)?;
+            let started = Instant::now();
+            let timeout = Duration::from_millis(
+                request
+                    .timeout_ms
+                    .unwrap_or(300_000)
+                    .clamp(1_000, MAX_TIMEOUT_MS),
+            );
+            let output = Arc::new(Mutex::new(String::new()));
+            let status = Arc::new(Mutex::new(CommandStatus {
+                running: true,
+                ..Default::default()
+            }));
+            let cancel = Arc::new(AtomicBool::new(false));
+            let id = self.next_command_id.fetch_add(1, Ordering::SeqCst);
+            let cmd_session = Arc::new(CommandSession {
+                session_key: key.clone(),
+                session: Arc::clone(&session),
+                proc: Arc::clone(&proc),
+                command: command.clone(),
+                shell: shell.clone(),
+                cwd: cwd.clone(),
+                output: Arc::clone(&output),
+                status: Arc::clone(&status),
+                cancel: Arc::clone(&cancel),
+                started,
+                timeout,
+            });
             {
-                *current = session_dir(&supervisor_shell, &ended_in);
+                let mut commands = self.commands.lock().map_err(|_| {
+                    crate::messages::kernel_terminal::COMMAND_SESSION_STATE_CORRUPTED.to_string()
+                })?;
+                commands.insert(id, Arc::clone(&cmd_session));
             }
-            let mut current = supervisor_status.lock().unwrap_or_else(|e| e.into_inner());
-            current.running = false;
-            current.exit_code = exit_code;
-            current.cancelled = cancelled;
-            current.timed_out = timed_out;
-        });
-
-        let (text, state) =
-            self.wait_command(&session, 0, request.yield_time_ms, on_output.as_ref());
-        let running = state.running;
-        if !running {
-            self.apply_command_cwd(&session);
-            self.remove_command(id);
+            spawn_command_supervisor(Arc::clone(&cmd_session));
+            let (text, state) =
+                self.wait_command(&cmd_session, 0, request.yield_time_ms, on_output.as_ref());
+            let running = state.running;
+            if !running {
+                self.remove_command(id);
+            }
+            let (capped, truncated) =
+                cap_output(text.trim_end().to_string(), request.max_output_chars);
+            Ok(crate::terminal::TerminalSessionOutcome {
+                session_id: if running { Some(id) } else { None },
+                command,
+                shell,
+                cwd,
+                output: capped,
+                output_truncated: truncated,
+                running,
+                exit_code: state.exit_code,
+                timed_out: state.timed_out,
+                cancelled: state.cancelled,
+                duration_ms: started.elapsed().as_millis() as u64,
+            })
+        })();
+        if result.is_err() {
+            session.release();
         }
-        let (capped, truncated) = cap_output(strip_cwd_report(&text), request.max_output_chars);
-        Ok(crate::terminal::TerminalSessionOutcome {
-            session_id: if running { Some(id) } else { None },
-            command,
-            shell,
-            cwd,
-            output: capped,
-            output_truncated: truncated,
-            running,
-            exit_code: state.exit_code,
-            timed_out: state.timed_out,
-            cancelled: state.cancelled,
-            duration_ms: started.elapsed().as_millis() as u64,
-        })
+        result
     }
 
     /// Wait for a running command, optionally writing input first. Returns
-    /// the output produced since `offset`.
+    /// the output produced since offset.
     fn wait_command(
         &self,
         session: &Arc<CommandSession>,
@@ -949,22 +1118,21 @@ impl KernelTerminal {
         let mut emitted = offset;
         loop {
             let (text, next_offset, state) = {
-                let data = session.output.lock().unwrap_or_else(|e| e.into_inner());
-                let state = *session.status.lock().unwrap_or_else(|e| e.into_inner());
-                // While the command is still running a chunk can end in the
-                // middle of the directory marker: keep those bytes for the
-                // next poll instead of emitting a fragment.
-                let next_offset = if state.running {
-                    hold_back_partial_marker(&data, data.len()).max(emitted)
-                } else {
-                    data.len()
-                };
-                let text = if next_offset > emitted {
-                    String::from_utf8_lossy(&data[emitted..next_offset]).into_owned()
+                let data = session
+                    .output
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                let state = *session
+                    .status
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                let end = data.len();
+                let text = if end > emitted {
+                    data[emitted..end].to_string()
                 } else {
                     String::new()
                 };
-                (text, next_offset, state)
+                (text, end, state)
             };
             if !text.is_empty() {
                 if let Some(callback) = on_output {
@@ -973,35 +1141,18 @@ impl KernelTerminal {
                 emitted = next_offset;
             }
             if !state.running || Instant::now() >= deadline {
-                let data = session.output.lock().unwrap_or_else(|e| e.into_inner());
+                let data = session
+                    .output
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
                 let text = if data.len() > offset {
-                    String::from_utf8_lossy(&data[offset..]).into_owned()
+                    data[offset..].to_string()
                 } else {
                     String::new()
                 };
                 return (text, state);
             }
-            std::thread::sleep(POLL_INTERVAL);
-        }
-    }
-
-    /// Carry the directory a finished command ended in over to the
-    /// conversation's session. Done synchronously before the caller gets the
-    /// final result, so the next command already starts in the new directory.
-    fn apply_command_cwd(&self, session: &CommandSession) {
-        let text = {
-            let data = session.output.lock().unwrap_or_else(|e| e.into_inner());
-            strip_ansi(&String::from_utf8_lossy(&data))
-        };
-        let (_, ended_in) = split_cwd_report(&text);
-        if !usable_session_dir(&session.shell, &ended_in) {
-            return;
-        }
-        if let Ok(sessions) = self.sessions.lock()
-            && let Some(parent) = sessions.get(&session.session_key)
-            && let Ok(mut current) = parent.cwd.lock()
-        {
-            *current = session_dir(&session.shell, &ended_in);
+            std::thread::sleep(Duration::from_millis(4));
         }
     }
 
@@ -1022,21 +1173,25 @@ impl KernelTerminal {
                 crate::messages::kernel_terminal::SESSION_NOT_FOUND_OR_ENDED.to_string()
             })?
         };
+        let running_now = session
+            .status
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .running;
+        if !chars.is_empty() && running_now {
+            session.write_input(chars.as_bytes())?;
+        }
         let offset = session
             .output
             .lock()
-            .unwrap_or_else(|e| e.into_inner())
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
             .len();
-        if !chars.is_empty() {
-            session.write_input(chars.as_bytes())?;
-        }
         let (text, state) = self.wait_command(&session, offset, yield_time_ms, on_output.as_ref());
         let running = state.running;
         if !running {
-            self.apply_command_cwd(&session);
             self.remove_command(session_id);
         }
-        let (capped, truncated) = cap_output(strip_cwd_report(&text), max_output_chars);
+        let (capped, truncated) = cap_output(text.trim_end().to_string(), max_output_chars);
         Ok(crate::terminal::TerminalSessionOutcome {
             session_id: Some(session_id),
             command: session.command.clone(),
@@ -1083,14 +1238,14 @@ impl KernelTerminal {
         }
     }
 
-    /// Directory the conversation's session is currently in.
+    /// Directory the conversation session is currently in.
     pub fn current_dir(&self, conversation_id: &str) -> Option<String> {
         let sessions = self.sessions.lock().ok()?;
         let session = sessions.get(conversation_id)?;
         session.cwd.lock().ok().map(|cwd| cwd.clone())
     }
 
-    /// Directory a conversation's session for a specific shell is in.
+    /// Directory a conversation session for a specific shell is in.
     pub fn current_dir_for(
         &self,
         conversation_id: &str,
@@ -1105,7 +1260,7 @@ impl KernelTerminal {
         session.cwd.lock().ok().map(|cwd| cwd.clone())
     }
 
-    /// Set the conversation's current directory (used by the terminal panel).
+    /// Set the conversation current directory (used by the terminal panel).
     pub fn set_dir(&self, conversation_id: &str, dir: &str) -> bool {
         let Ok(sessions) = self.sessions.lock() else {
             return false;
@@ -1120,7 +1275,7 @@ impl KernelTerminal {
         true
     }
 
-    /// Close one conversation's session and any commands it still runs.
+    /// Close one conversation session and any commands it still runs.
     pub fn close(&self, conversation_id: &str) {
         let prefix = format!("{conversation_id}::");
         let ids: Vec<i32> = {
@@ -1139,8 +1294,22 @@ impl KernelTerminal {
         for id in ids {
             self.cancel_command(id);
         }
-        if let Ok(mut sessions) = self.sessions.lock() {
-            sessions.retain(|key, _| key != conversation_id && !key.starts_with(&prefix));
+        let removed: Vec<Arc<KernelSession>> = {
+            if let Ok(mut sessions) = self.sessions.lock() {
+                let keys: Vec<String> = sessions
+                    .keys()
+                    .filter(|key| *key == conversation_id || key.starts_with(&prefix))
+                    .cloned()
+                    .collect();
+                keys.into_iter()
+                    .filter_map(|key| sessions.remove(&key))
+                    .collect()
+            } else {
+                Vec::new()
+            }
+        };
+        for session in removed {
+            session.shutdown();
         }
     }
 
@@ -1152,8 +1321,13 @@ impl KernelTerminal {
                 session.cancel.store(true, Ordering::SeqCst);
             }
         }
-        if let Ok(mut sessions) = self.sessions.lock() {
-            sessions.clear();
+        let removed: Vec<Arc<KernelSession>> = if let Ok(mut sessions) = self.sessions.lock() {
+            sessions.drain().map(|(_, session)| session).collect()
+        } else {
+            Vec::new()
+        };
+        for session in removed {
+            session.shutdown();
         }
     }
 
@@ -1199,6 +1373,8 @@ impl KernelTerminal {
         let session = Arc::new(KernelSession {
             cwd: Mutex::new(start),
             last_used: Mutex::new(Instant::now()),
+            proc: Mutex::new(None),
+            busy: Mutex::new(false),
         });
         if let Ok(mut sessions) = self.sessions.lock() {
             sessions.insert(key.to_string(), Arc::clone(&session));
@@ -1256,8 +1432,8 @@ pub fn kernel_terminal_info(
     })
 }
 
-/// Run one command in the conversation's kernel terminal from the settings
-/// panel. It shares the session directory with the chat tools, so a `cd` in
+/// Run one command in the conversation kernel terminal from the settings
+/// panel. It shares the session directory with the chat tools, so a cd in
 /// either place is visible in the other.
 #[allow(clippy::too_many_arguments)]
 #[tauri::command]
@@ -1355,6 +1531,17 @@ pub async fn kernel_terminal_exec(
     })
 }
 
+/// Truncate output to a maximum number of characters.
+fn cap_output(text: String, max_chars: usize) -> (String, bool) {
+    let total = text.chars().count();
+    if total <= max_chars {
+        return (text, false);
+    }
+    let mut capped: String = text.chars().take(max_chars).collect();
+    capped.push('…');
+    (capped, true)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1372,6 +1559,47 @@ mod tests {
     fn strips_ansi_sequences_and_carriage_returns() {
         let raw = "\x1b]0;title\x07\x1b[32mok\x1b[0m\r\ndone\r\n";
         assert_eq!(strip_ansi(raw), "ok\ndone\n");
+    }
+
+    #[test]
+    fn live_view_hides_partial_end_marker_and_returns_output() {
+        let end_prefix = "__POLARIS_END_tok__:";
+        let mut state = ProcState {
+            begun: true,
+            buf: b"plain output".to_vec(),
+            ..Default::default()
+        };
+        assert_eq!(live_view(&state, end_prefix), "plain output");
+        state.buf = b"hello\nworld\n__POLARIS_END_tok__".to_vec();
+        assert_eq!(live_view(&state, end_prefix), "hello\nworld");
+        state.buf = b"hello\n__POLARIS_E".to_vec();
+        assert_eq!(live_view(&state, end_prefix), "hello");
+    }
+
+    #[test]
+    fn parses_driver_markers_and_reports_exit_code_and_cwd() {
+        let proc = ShellProc {
+            token: "tok".into(),
+            pid: 0,
+            stdin: Mutex::new(None),
+            state: Mutex::new(ProcState {
+                alive: true,
+                ..Default::default()
+            }),
+            cv: Condvar::new(),
+        };
+        proc.feed(b"startup banner\n__POLARIS_BEGIN_tok__hello");
+        {
+            let state = proc.state.lock().unwrap();
+            assert!(state.begun);
+            assert_eq!(String::from_utf8_lossy(&state.buf), "hello");
+        }
+        proc.feed(b" world\n__POLARIS_END_tok__:3:C:\\work\n");
+        let view = poll_view(&proc);
+        assert_eq!(view.output, "hello world");
+        assert!(view.finished);
+        assert_eq!(view.exit_code, Some(3));
+        assert_eq!(view.cwd.as_deref(), Some("C:\\work"));
     }
 
     /// Runs real PowerShell processes: this is the behaviour the whole kernel
@@ -1448,6 +1676,53 @@ mod tests {
     }
 
     #[test]
+    fn persistent_powershell_process_is_reused_between_commands() {
+        let terminal = KernelTerminal::default();
+        let request = |command: &str| KernelExecRequest {
+            conversation_id: "ps-reuse".into(),
+            command: command.into(),
+            shell: None,
+            distro: None,
+            cwd: None,
+            timeout_ms: Some(30_000),
+        };
+        let first = terminal
+            .exec(request("Write-Output $PID"), None, None)
+            .expect("first command");
+        let second = terminal
+            .exec(request("Write-Output $PID"), None, None)
+            .expect("second command");
+        let pid1 = first.output.trim().to_string();
+        let pid2 = second.output.trim().to_string();
+        assert!(
+            !pid1.is_empty() && pid1.chars().all(|c| c.is_ascii_digit()),
+            "pid1: {:?}",
+            first.output
+        );
+        assert_eq!(
+            pid1, pid2,
+            "the second command must reuse the same PowerShell process"
+        );
+        eprintln!(
+            "powershell persistent first={}ms second={}ms",
+            first.duration_ms, second.duration_ms
+        );
+        // Environment variables also persist inside the long-lived runspace.
+        terminal
+            .exec(request("$env:POLARIS_KERNEL_PERSIST = 'yes'"), None, None)
+            .expect("set env");
+        let env = terminal
+            .exec(
+                request("Write-Output $env:POLARIS_KERNEL_PERSIST"),
+                None,
+                None,
+            )
+            .expect("read env");
+        assert!(env.output.contains("yes"), "output: {:?}", env.output);
+        terminal.close_all();
+    }
+
+    #[test]
     fn real_command_session_can_be_waited_and_keeps_directory() {
         let terminal = KernelTerminal::default();
         let temp = std::env::temp_dir().join("polaris-kernel-async");
@@ -1486,8 +1761,8 @@ mod tests {
             finished.output
         );
         assert!(
-            !finished.output.contains(CWD_MARKER),
-            "the internal directory report must never reach the output: {:?}",
+            !finished.output.contains("__POLARIS_"),
+            "the internal markers must never reach the output: {:?}",
             finished.output
         );
 
@@ -1556,9 +1831,27 @@ mod tests {
             first.output
         );
         assert!(
-            !first.output.contains(CWD_MARKER),
+            !first.output.contains("__POLARIS_"),
             "internal marker leaked: {:?}",
             first.output
+        );
+
+        // The bash driver process is reused between commands.
+        let pid1 = terminal
+            .exec(request("echo $$"), None, None)
+            .expect("wsl pid 1");
+        let pid2 = terminal
+            .exec(request("echo $$"), None, None)
+            .expect("wsl pid 2");
+        assert_eq!(
+            pid1.output.trim(),
+            pid2.output.trim(),
+            "the WSL driver must be reused"
+        );
+        assert!(!pid1.output.trim().is_empty(), "pid1: {:?}", pid1.output);
+        eprintln!(
+            "wsl persistent first={}ms second={}ms",
+            first.duration_ms, pid2.duration_ms
         );
 
         let failing = terminal
@@ -1654,8 +1947,8 @@ mod tests {
             finished.output
         );
         assert!(
-            !finished.output.contains(CWD_MARKER),
-            "the internal directory report must never reach the output: {:?}",
+            !finished.output.contains("__POLARIS_"),
+            "the internal markers must never reach the output: {:?}",
             finished.output
         );
 
@@ -1701,24 +1994,5 @@ mod tests {
             .unwrap_err();
         assert!(error.contains("Polaris-Missing-Distro"), "error: {error}");
         terminal.close_all();
-    }
-
-    #[test]
-    fn cwd_report_is_stripped_from_async_output() {
-        let text = "kernel-async-ok\n\n__POLARIS_CWD__C:\\Users\\demo\n";
-        assert_eq!(strip_cwd_report(text), "kernel-async-ok");
-        let plain = "just output\n";
-        assert_eq!(strip_cwd_report(plain), "just output");
-        // A chunk ending in the middle of the marker is held back.
-        let chunk = b"hello __POLARIS_C";
-        assert_eq!(
-            hold_back_partial_marker(chunk, chunk.len()),
-            chunk.len() - "__POLARIS_C".len()
-        );
-        let complete = b"hello __POLARIS_CWD__C:\\x\n";
-        assert_eq!(
-            hold_back_partial_marker(complete, complete.len()),
-            complete.len()
-        );
     }
 }
