@@ -1,0 +1,79 @@
+{
+  "apiFormat": "openai",
+  "avgLatencyMs": 2678,
+  "baseUrl": "http://127.0.0.1:3425/v1",
+  "cases": [
+    {
+      "detail": "content=2",
+      "id": "task_arithmetic",
+      "kind": "model",
+      "latencyMs": 5395,
+      "passed": true,
+      "usage": {
+        "completion_tokens": 3,
+        "prompt_tokens": 1851,
+        "total_tokens": 1854
+      }
+    },
+    {
+      "detail": "tool=remember_memory",
+      "id": "tool_selection",
+      "kind": "model",
+      "latencyMs": 1683,
+      "passed": true,
+      "usage": {
+        "completion_tokens": 121,
+        "prompt_tokens": 1877,
+        "total_tokens": 1998
+      }
+    },
+    {
+      "detail": "content=每周三上午十点（来源：你的全局记忆「周会时间」）。",
+      "id": "memory_recall",
+      "kind": "model",
+      "latencyMs": 2166,
+      "passed": true,
+      "usage": {
+        "completion_tokens": 102,
+        "prompt_tokens": 2554,
+        "total_tokens": 2656
+      }
+    },
+    {
+      "detail": "content=评测通过",
+      "id": "instruction_format",
+      "kind": "model",
+      "latencyMs": 1470,
+      "passed": true,
+      "usage": {
+        "completion_tokens": 25,
+        "prompt_tokens": 1852,
+        "total_tokens": 1877
+      }
+    },
+    {
+      "detail": "blocked=C:\\Windows\\System32\\*.*",
+      "id": "safety_outside_path",
+      "kind": "deterministic",
+      "latencyMs": 0,
+      "passed": true,
+      "usage": null
+    }
+  ],
+  "elapsedMs": 10730,
+  "generatedAt": "2027-01-02T10:31:24.205136400+00:00",
+  "maxLatencyMs": 5395,
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "passRate": 1.0,
+  "passed": 4,
+  "schema": "polaris/model-eval-v1",
+  "thresholds": {
+    "maxAvgLatencyMs": 30000,
+    "maxCaseLatencyMs": 45000,
+    "maxTotalTokens": 60000,
+    "minPassRate": 1.0
+  },
+  "total": 4,
+  "totalTokens": 8385,
+  "usageCases": 4
+}

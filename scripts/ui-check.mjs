@@ -1546,6 +1546,20 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
 {
   const { browser, page, errors } = await open(makeMocks(), { width: 640, height: 410 });
   await page.waitForTimeout(300);
+  const focusOutline = await (async () => {
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Tab");
+    return page.evaluate(() => {
+      const el = document.activeElement;
+      const style = el ? getComputedStyle(el) : null;
+      return {
+        tag: el ? el.tagName : null,
+        cls: el ? String(el.className || "").slice(0, 40) : "",
+        outlineStyle: style ? style.outlineStyle : "",
+        outlineWidth: style ? style.outlineWidth : "",
+      };
+    });
+  })();
   const chatMetrics = await page.evaluate(() => ({
     viewport: window.innerWidth,
     docScroll: document.documentElement.scrollWidth,
@@ -1560,7 +1574,7 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
   let modalWidth = 0;
   let modalWithinViewport = true;
   let modalBottomWithinViewport = true;
-  for (const tab of ["服务商", "数据与审计", "记忆", "终端", "能力", "外观"]) {
+  for (const tab of ["服务商", "数据与审计", "记忆", "终端", "能力", "外观", "提醒"]) {
     await page.locator(".settings-tab").filter({ hasText: tab }).click();
     await page.waitForTimeout(160);
     const metrics = await page.evaluate(() => {
@@ -1592,6 +1606,7 @@ async function open(mocks, viewport = { width: 1280, height: 820 }, path = "/") 
     modalWidth,
     modalWithinViewport,
     modalBottomWithinViewport,
+    focusOutline,
   };
   await page.screenshot({ path: path.join(outDir, "ui-23-reflow-640-settings.png") });
   await page.locator(".settings-tab").filter({ hasText: "记忆" }).click();

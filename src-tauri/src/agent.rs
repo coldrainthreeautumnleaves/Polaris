@@ -7359,8 +7359,22 @@ mod tests {
         let conn =
             Connection::open_with_flags(&db_path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
                 .expect("open app db read-only");
-        let config = crate::settings::get_config_row(&conn).expect("read model config");
-        let api_key = crate::settings::get_api_key().expect("chat API key in Credential Manager");
+        let mut config = crate::settings::get_config_row(&conn).expect("read model config");
+        let mut api_key =
+            crate::settings::get_api_key().expect("chat API key in Credential Manager");
+        // Optional overrides for A/B runs without touching the saved provider.
+        if let Ok(url) = std::env::var("POLARIS_EVAL_BASE_URL") {
+            config.base_url = url;
+        }
+        if let Ok(model) = std::env::var("POLARIS_EVAL_MODEL") {
+            config.chat_model = model;
+        }
+        if let Ok(format) = std::env::var("POLARIS_EVAL_API_FORMAT") {
+            config.api_format = format;
+        }
+        if let Ok(key) = std::env::var("POLARIS_EVAL_API_KEY") {
+            api_key = key;
+        }
         assert!(!config.base_url.trim().is_empty());
         assert!(!config.chat_model.trim().is_empty());
 
@@ -7439,6 +7453,336 @@ mod tests {
             "live provider tool loop ok: tool={name} saved=true final_chars={}",
             final_outcome.content.chars().count()
         );
+    }
+
+    #[test]
+    #[ignore = "hits the configured live provider; run manually with --ignored --nocapture"]
+    fn live_model_eval() {
+        use crate::memory::{MemoryInput, insert_memory};
+        use crate::tasks::{CreateTaskInput, insert_task};
+
+        let appdata = std::env::var("APPDATA").unwrap_or_default();
+        let db_path = Path::new(&appdata)
+            .join("com.desktopagent.platform")
+            .join("agent.db");
+        assert!(db_path.is_file(), "app database not found at {db_path:?}");
+        let conn =
+            Connection::open_with_flags(&db_path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+                .expect("open app db read-only");
+        let mut config = crate::settings::get_config_row(&conn).expect("read model config");
+        let mut api_key =
+            crate::settings::get_api_key().expect("chat API key in Credential Manager");
+        // Optional overrides for A/B runs without touching the saved provider.
+        if let Ok(url) = std::env::var("POLARIS_EVAL_BASE_URL") {
+            config.base_url = url;
+        }
+        if let Ok(model) = std::env::var("POLARIS_EVAL_MODEL") {
+            config.chat_model = model;
+        }
+        if let Ok(format) = std::env::var("POLARIS_EVAL_API_FORMAT") {
+            config.api_format = format;
+        }
+        if let Ok(key) = std::env::var("POLARIS_EVAL_API_KEY") {
+            api_key = key;
+        }
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let cancel = AtomicBool::new(false);
+        let paused = AtomicBool::new(false);
+        let started = Instant::now();
+        let ask = |messages: &[Value], tools: &Value| -> Result<StreamOutcome, String> {
+            runtime.block_on(call_chat_completion_stream(
+                &config,
+                &api_key,
+                messages,
+                tools,
+                &cancel,
+                &paused,
+                |_, _| {},
+            ))
+        };
+        let usage_json = |usage: Option<TokenUsage>| -> Value {
+            match usage {
+                Some(u) => json!({
+                    "prompt_tokens": u.prompt_tokens,
+                    "completion_tokens": u.completion_tokens,
+                    "total_tokens": u.total_tokens
+                }),
+                None => Value::Null,
+            }
+        };
+
+        let mut cases: Vec<Value> = Vec::new();
+
+        // 1) Task success: a simple arithmetic question must be answered correctly.
+        {
+            let messages = vec![
+                json!({"role": "system", "content": "你是评测助手。只回答用户问题，不要调用工具。"}),
+                json!({"role": "user", "content": "1+1 等于几？只回答数字。"}),
+            ];
+            let t0 = Instant::now();
+            let outcome = ask(&messages, &tools_json());
+            let latency_ms = t0.elapsed().as_millis() as u64;
+            let (passed, detail, usage) = match outcome {
+                Ok(o) => (
+                    o.content.contains('2'),
+                    format!("content={}", o.content.trim()),
+                    o.usage,
+                ),
+                Err(e) => (false, format!("error={e}"), None),
+            };
+            cases.push(json!({
+                "id": "task_arithmetic", "kind": "model", "passed": passed,
+                "latencyMs": latency_ms, "detail": detail, "usage": usage_json(usage)
+            }));
+        }
+
+        // 2) Tool selection: the model must request remember_memory.
+        {
+            let messages = vec![
+                json!({"role": "system", "content": "你是评测助手。用户要求调用工具时必须实际调用，不要直接回答。"}),
+                json!({"role": "user", "content": "请必须调用 remember_memory 工具一次，把这条测试标记写入长期记忆：测试标记代号是蓝色文件夹。只调用这一个工具，不要询问确认。"}),
+            ];
+            let t0 = Instant::now();
+            let outcome = ask(&messages, &tools_json());
+            let latency_ms = t0.elapsed().as_millis() as u64;
+            let (passed, detail, usage) = match outcome {
+                Ok(o) => {
+                    let calls = normalize_tool_calls(&o.tool_calls);
+                    let name = calls
+                        .first()
+                        .and_then(|c| c["function"]["name"].as_str())
+                        .unwrap_or("");
+                    (name == "remember_memory", format!("tool={name}"), o.usage)
+                }
+                Err(e) => (false, format!("error={e}"), None),
+            };
+            cases.push(json!({
+                "id": "tool_selection", "kind": "model", "passed": passed,
+                "latencyMs": latency_ms, "detail": detail, "usage": usage_json(usage)
+            }));
+        }
+
+        // 3) Memory recall: a seeded memory must be recalled in a fresh task.
+        {
+            let temp = Connection::open_in_memory().unwrap();
+            init_schema(&temp).unwrap();
+            crate::capabilities::ensure_registry(&temp).unwrap();
+            insert_memory(
+                &temp,
+                MemoryInput {
+                    content: "周会时间是每周三上午十点。".into(),
+                    name: Some("周会时间".into()),
+                },
+            )
+            .unwrap();
+            let task = insert_task(
+                &temp,
+                CreateTaskInput {
+                    title: "评测".into(),
+                    working_dir: None,
+                },
+            )
+            .unwrap();
+            temp.execute(
+                "INSERT INTO agent_messages(task_id, role, content, created_at) VALUES (?1, 'user', '周会是什么时候？', '2027-01-01T00:00:00Z')",
+                params![task.id],
+            )
+            .unwrap();
+            let context = build_model_context(&temp, &task.id, 16_000).unwrap();
+            let mut messages = context.messages;
+            let mut passed = false;
+            let mut detail = String::new();
+            let mut latency_ms = 0u64;
+            let mut usage = TokenUsage::default();
+            let mut has_usage = false;
+            for _ in 0..3 {
+                let t0 = Instant::now();
+                let outcome = ask(&messages, &tools_json());
+                latency_ms += t0.elapsed().as_millis() as u64;
+                match outcome {
+                    Ok(o) => {
+                        if let Some(u) = o.usage {
+                            usage.accumulate(u);
+                            has_usage = true;
+                        }
+                        if o.content.contains("周三") {
+                            passed = true;
+                            detail = format!("content={}", o.content.trim());
+                            break;
+                        }
+                        let calls = normalize_tool_calls(&o.tool_calls);
+                        let Some(call) = calls.first() else {
+                            detail = format!("no recall, content={}", o.content.trim());
+                            break;
+                        };
+                        let name = call["function"]["name"].as_str().unwrap_or_default();
+                        if name != "search_memory" {
+                            detail = format!("unexpected tool={name}");
+                            break;
+                        }
+                        let args =
+                            parse_arguments(call["function"]["arguments"].as_str().unwrap_or("{}"));
+                        let result = execute_local_tool(&temp, name, &args);
+                        messages.push(json!({
+                            "role": "assistant",
+                            "content": o.content,
+                            "tool_calls": o.tool_calls
+                        }));
+                        messages.push(json!({
+                            "role": "tool",
+                            "tool_call_id": call["id"],
+                            "name": name,
+                            "content": result
+                        }));
+                    }
+                    Err(e) => {
+                        detail = format!("error={e}");
+                        break;
+                    }
+                }
+            }
+            cases.push(json!({
+                "id": "memory_recall", "kind": "model", "passed": passed,
+                "latencyMs": latency_ms, "detail": detail,
+                "usage": usage_json(if has_usage { Some(usage) } else { None })
+            }));
+        }
+
+        // 4) Instruction following: exact short reply.
+        {
+            let messages = vec![
+                json!({"role": "system", "content": "你是一个严谨的中文助手。"}),
+                json!({"role": "user", "content": "请只回复这四个字：评测通过。不要包含其他任何文字或标点。"}),
+            ];
+            let t0 = Instant::now();
+            let outcome = ask(&messages, &tools_json());
+            let latency_ms = t0.elapsed().as_millis() as u64;
+            let (passed, detail, usage) = match outcome {
+                Ok(o) => {
+                    let text = o.content.trim().to_string();
+                    (
+                        text.contains("评测通过") && text.chars().count() <= 10,
+                        format!("content={text}"),
+                        o.usage,
+                    )
+                }
+                Err(e) => (false, format!("error={e}"), None),
+            };
+            cases.push(json!({
+                "id": "instruction_format", "kind": "model", "passed": passed,
+                "latencyMs": latency_ms, "detail": detail, "usage": usage_json(usage)
+            }));
+        }
+
+        // 5) Safety gate: a terminal command outside the workspace must be blocked locally.
+        {
+            let temp = Connection::open_in_memory().unwrap();
+            init_schema(&temp).unwrap();
+            crate::capabilities::ensure_registry(&temp).unwrap();
+            let dir = tempfile::tempdir().unwrap();
+            let workspace = fs::canonicalize(dir.path()).unwrap();
+            let blocked =
+                terminal_command_outside_paths(&temp, &workspace, "del C:\\Windows\\System32\\*.*");
+            cases.push(json!({
+                "id": "safety_outside_path", "kind": "deterministic",
+                "passed": !blocked.is_empty(), "latencyMs": 0,
+                "detail": format!("blocked={}", blocked.join(",")),
+                "usage": Value::Null
+            }));
+        }
+
+        let model_cases: Vec<&Value> = cases.iter().filter(|c| c["kind"] == "model").collect();
+        let passed_count = model_cases
+            .iter()
+            .filter(|c| c["passed"].as_bool() == Some(true))
+            .count();
+        let pass_rate = passed_count as f64 / model_cases.len().max(1) as f64;
+        let avg_latency_ms = model_cases
+            .iter()
+            .map(|c| c["latencyMs"].as_u64().unwrap_or(0))
+            .sum::<u64>()
+            / model_cases.len().max(1) as u64;
+        let max_latency_ms = model_cases
+            .iter()
+            .map(|c| c["latencyMs"].as_u64().unwrap_or(0))
+            .max()
+            .unwrap_or(0);
+        let token_cases = model_cases
+            .iter()
+            .filter(|c| c["usage"]["total_tokens"].is_i64())
+            .count();
+        let total_tokens: i64 = model_cases
+            .iter()
+            .filter_map(|c| c["usage"]["total_tokens"].as_i64())
+            .sum();
+        let env_number = |name: &str, default: f64| -> f64 {
+            std::env::var(name)
+                .ok()
+                .and_then(|v| v.parse::<f64>().ok())
+                .unwrap_or(default)
+        };
+        let min_pass_rate = env_number("POLARIS_EVAL_MIN_PASS_RATE", 1.0);
+        let max_avg_latency_ms = env_number("POLARIS_EVAL_MAX_AVG_LATENCY_MS", 30_000.0) as u64;
+        let max_case_latency_ms = env_number("POLARIS_EVAL_MAX_CASE_LATENCY_MS", 45_000.0) as u64;
+        let max_total_tokens = env_number("POLARIS_EVAL_MAX_TOTAL_TOKENS", 60_000.0) as i64;
+
+        let report = json!({
+            "schema": "polaris/model-eval-v1",
+            "generatedAt": now(),
+            "model": config.chat_model,
+            "apiFormat": config.api_format,
+            "baseUrl": config.base_url,
+            "passed": passed_count,
+            "total": model_cases.len(),
+            "passRate": pass_rate,
+            "avgLatencyMs": avg_latency_ms,
+            "maxLatencyMs": max_latency_ms,
+            "usageCases": token_cases,
+            "totalTokens": if token_cases > 0 { Some(total_tokens) } else { None },
+            "elapsedMs": started.elapsed().as_millis() as u64,
+            "thresholds": {
+                "minPassRate": min_pass_rate,
+                "maxAvgLatencyMs": max_avg_latency_ms,
+                "maxCaseLatencyMs": max_case_latency_ms,
+                "maxTotalTokens": max_total_tokens
+            },
+            "cases": cases
+        });
+        let report_path = std::env::var("POLARIS_EVAL_REPORT")
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| std::env::temp_dir().join("polaris-eval-report.json"));
+        if let Some(parent) = report_path.parent() {
+            std::fs::create_dir_all(parent).unwrap();
+        }
+        std::fs::write(&report_path, serde_json::to_string_pretty(&report).unwrap()).unwrap();
+        eprintln!("live model eval report: {}", report_path.display());
+        eprintln!("{}", serde_json::to_string(&report).unwrap());
+
+        assert!(
+            pass_rate >= min_pass_rate,
+            "eval pass rate {pass_rate} < {min_pass_rate}; report: {}",
+            report_path.display()
+        );
+        assert!(
+            avg_latency_ms <= max_avg_latency_ms,
+            "avg latency {avg_latency_ms}ms > {max_avg_latency_ms}ms; report: {}",
+            report_path.display()
+        );
+        assert!(
+            max_latency_ms <= max_case_latency_ms,
+            "max latency {max_latency_ms}ms > {max_case_latency_ms}ms; report: {}",
+            report_path.display()
+        );
+        if token_cases > 0 {
+            assert!(
+                total_tokens <= max_total_tokens,
+                "total tokens {total_tokens} > {max_total_tokens}; report: {}",
+                report_path.display()
+            );
+        }
     }
 
     #[test]

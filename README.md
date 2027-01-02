@@ -409,6 +409,20 @@ cd src-tauri
 cargo test live_provider_tool_loop_smoke -- --ignored --nocapture
 ```
 
+Optional real-model evaluation (fixed 4-case set + deterministic safety gate,
+with pass-rate / latency / token thresholds; writes a `polaris/model-eval-v1`
+report, default temp dir or `POLARIS_EVAL_REPORT`):
+
+```powershell
+cd src-tauri
+cargo test live_model_eval -- --ignored --nocapture
+```
+
+`POLARIS_EVAL_BASE_URL`, `POLARIS_EVAL_MODEL`, `POLARIS_EVAL_API_FORMAT` and
+`POLARIS_EVAL_API_KEY` override the saved provider for A/B runs without
+changing Polaris settings. The committed baseline and thresholds are in
+`docs/v1.0-evaluation.md` §5 and `docs/eval-reports/`.
+
 Optional visual smoke check (needs the Vite dev server running and local
 Microsoft Edge; writes ignored screenshots under `ui-shots/`):
 
