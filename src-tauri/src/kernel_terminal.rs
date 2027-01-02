@@ -1546,6 +1546,14 @@ fn cap_output(text: String, max_chars: usize) -> (String, bool) {
 mod tests {
     use super::*;
 
+    /// PowerShell reports long paths while std::env::temp_dir() may return an
+    /// 8.3 short path on Windows CI runners; resolve it before comparing.
+    fn long_display_path(path: &std::path::Path) -> String {
+        let raw = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        let text = raw.to_string_lossy().into_owned();
+        text.strip_prefix(r"\\?\").unwrap_or(&text).to_string()
+    }
+
     #[test]
     fn base64_encoder_matches_the_standard() {
         assert_eq!(b64(b""), "");
@@ -1636,6 +1644,7 @@ mod tests {
         // this is what makes the conversation behave like one terminal.
         let temp = std::env::temp_dir().join("polaris-kernel-it");
         std::fs::create_dir_all(&temp).expect("temp dir");
+        let temp_long = long_display_path(&temp);
         let cd = format!("Set-Location -LiteralPath '{}'", temp.display());
         terminal.exec(request(&cd), None, None).expect("cd runs");
         let here = terminal
@@ -1644,10 +1653,10 @@ mod tests {
         assert!(
             here.output
                 .to_lowercase()
-                .contains(&temp.to_string_lossy().to_lowercase()),
+                .contains(&temp_long.to_lowercase()),
             "expected {:?} to contain {:?}",
             here.output,
-            temp
+            temp_long
         );
         // A different conversation is unaffected by the first one's directory.
         let other = terminal
@@ -1668,7 +1677,7 @@ mod tests {
             !other
                 .output
                 .to_lowercase()
-                .contains(&temp.to_string_lossy().to_lowercase()),
+                .contains(&temp_long.to_lowercase()),
             "other conversation must not inherit the directory: {:?}",
             other.output
         );
@@ -1727,6 +1736,7 @@ mod tests {
         let terminal = KernelTerminal::default();
         let temp = std::env::temp_dir().join("polaris-kernel-async");
         std::fs::create_dir_all(&temp).expect("temp dir");
+        let temp_long = long_display_path(&temp);
         let command = format!(
             "Set-Location -LiteralPath '{}'; Start-Sleep -Milliseconds 400; Write-Output 'later-output'",
             temp.display()
@@ -1785,10 +1795,10 @@ mod tests {
         assert!(
             here.output
                 .to_lowercase()
-                .contains(&temp.to_string_lossy().to_lowercase()),
+                .contains(&temp_long.to_lowercase()),
             "expected {:?} to contain {:?}",
             here.output,
-            temp
+            temp_long
         );
         terminal.close_all();
     }
