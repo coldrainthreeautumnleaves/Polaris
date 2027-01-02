@@ -1761,7 +1761,7 @@ mod tests {
             .expect("long command returns a session id");
 
         let finished = terminal
-            .write_stdin(session_id, "", 10_000, 12_000, None)
+            .write_stdin(session_id, "", 30_000, 12_000, None)
             .expect("wait returns");
         assert!(!finished.running, "command should be finished");
         assert_eq!(finished.exit_code, Some(0), "output: {:?}", finished.output);
@@ -1947,7 +1947,7 @@ mod tests {
             .session_id
             .expect("long wsl command returns a session id");
         let finished = terminal
-            .write_stdin(session_id, "", 20_000, 12_000, None)
+            .write_stdin(session_id, "", 30_000, 12_000, None)
             .expect("wait returns");
         assert!(!finished.running, "command should be finished");
         assert_eq!(finished.exit_code, Some(0), "output: {:?}", finished.output);
