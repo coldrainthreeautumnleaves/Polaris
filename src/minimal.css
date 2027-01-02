@@ -3378,29 +3378,12 @@ body {
 }
 
 .app-shell .settings-modal .settings-nav {
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
   gap: 14px;
   padding: 14px 10px;
 }
 
 .app-shell .settings-modal .settings-tabs {
-  display: flex;
-  flex-direction: column;
-  flex: 1 1 auto;
-  min-height: 0;
   gap: 2px;
-}
-
-.app-shell .settings-modal .settings-tab:last-child {
-  margin-top: auto;
-  color: var(--ui-muted);
-}
-
-.app-shell .settings-modal .settings-tab:last-child:not(.settings-tab-active) strong {
-  color: var(--ui-muted);
-  font-weight: 500;
 }
 
 .app-shell .settings-modal .settings-tab {
